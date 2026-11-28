@@ -518,7 +518,7 @@ fn main() {
         Ok(Ok(())) => {}
         Ok(Err(message)) => {
             eprintln!("error: {message}");
-            std::process::exit(1);
+            std::process::exit(record::failure_exit_code());
         }
         Err(_) => {
             eprintln!("error: CLI runtime thread panicked");

@@ -38,6 +38,15 @@ also have a fixed `AutomationId` that stays the same in every language:
 - On failure the process exits non-zero, and in JSON mode the last object carries an `error` field.
 - `record` and `export` stream newline-delimited JSON events.
 
+### Low disk space
+
+`frameever record` watches free space on the recording's drive, like the FrameEver app. It refuses to start
+when 512 MB or less is free, and emits a `{"type":"storage","status":"low",...}` event when space runs low.
+Before saving would no longer fit, it stops by itself, saves everything captured so far, emits `stopped` with
+`"reason":"lowStorage"` and then an `error` event with `"code":"lowStorage"`, and exits `3`. The saved project
+is complete: validate and export it as usual. A detached recording records the same in its session
+(`storageLow`, `stopReason` in `frameever record status`), and `frameever record stop` reports it and exits `3`.
+
 ## Environment variables
 
 | Variable                   | Used by               | Notes                                                    |
