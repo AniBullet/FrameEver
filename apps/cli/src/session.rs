@@ -36,6 +36,8 @@ pub struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<ErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub storage_low: bool,
@@ -45,6 +47,12 @@ pub struct Session {
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
     LowStorage,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    StillFinishing,
 }
 
 pub fn now_unix() -> Option<u64> {

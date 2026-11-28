@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::{
     OutputFormat, resolve_format,
-    session::{self, Session, SessionStatus, StopReason},
+    session::{self, ErrorCode, Session, SessionStatus, StopReason},
     write_json, write_json_line,
 };
 
@@ -159,8 +159,7 @@ pub(crate) fn failure_exit_code() -> i32 {
 }
 
 fn failure_code() -> Option<&'static str> {
-    #[cfg(windows)]
-    if STUDIO_STILL_FINISHING.load(Ordering::SeqCst) {
+    if session_error_code().is_some() || STILL_FINISHING_REPORTED.load(Ordering::SeqCst) {
         return Some(STILL_FINISHING_CODE);
     }
     LOW_STORAGE_FAILURE
@@ -168,11 +167,21 @@ fn failure_code() -> Option<&'static str> {
         .then_some(LOW_STORAGE_CODE)
 }
 
-#[cfg(windows)]
+fn session_error_code() -> Option<ErrorCode> {
+    #[cfg(windows)]
+    if STUDIO_STILL_FINISHING.load(Ordering::SeqCst) {
+        return Some(ErrorCode::StillFinishing);
+    }
+    None
+}
+
 const STILL_FINISHING_CODE: &str = "stillFinishing";
 
-#[cfg(windows)]
+static STILL_FINISHING_REPORTED: AtomicBool = AtomicBool::new(false);
+
 const STUDIO_FINISH_WAIT: Duration = Duration::from_secs(120);
+
+const RECORD_STOP_WAIT: Duration = STUDIO_FINISH_WAIT.saturating_add(Duration::from_secs(60));
 
 #[cfg(windows)]
 static STUDIO_STILL_FINISHING: AtomicBool = AtomicBool::new(false);
@@ -400,7 +409,7 @@ pub struct RecordStopArgs {
     #[arg(long)]
     path: Option<PathBuf>,
     /// Seconds to wait for the recording to finalize before giving up
-    #[arg(long, default_value_t = 30.0)]
+    #[arg(long, default_value_t = RECORD_STOP_WAIT.as_secs_f64())]
     timeout: f64,
     /// Output format for status events
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -664,6 +673,7 @@ impl SessionRunArgs {
                         .or_else(session::now_unix),
                     recording_meta_exists: None,
                     error: Some(error.clone()),
+                    error_code: session_error_code(),
                     stop_reason: None,
                     storage_low: prior.as_ref().is_some_and(|s| s.storage_low),
                     recording_id,
@@ -694,6 +704,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         started_at,
         recording_meta_exists: None,
         error: None,
+        error_code: None,
         stop_reason: None,
         storage_low,
     };
@@ -726,6 +737,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         started_at,
         recording_meta_exists: Some(recording_meta_exists),
         error: None,
+        error_code: None,
         stop_reason,
         storage_low: stop_reason.is_some(),
     })
@@ -770,14 +782,21 @@ impl RecordStopArgs {
                 }
                 SessionStatus::Error => {
                     cleanup_session(&id, &current.path);
-                    return Err(current
-                        .error
-                        .unwrap_or_else(|| "recording failed".to_string()));
+                    let (error, code) = errored_session_failure(&current);
+                    if code.is_some() {
+                        STILL_FINISHING_REPORTED.store(true, Ordering::SeqCst);
+                    }
+                    return Err(error);
                 }
                 SessionStatus::Recording => {}
             }
 
             if !current.worker_running() {
+                if session::read_session(&id)
+                    .is_ok_and(|latest| latest.status != SessionStatus::Recording)
+                {
+                    continue;
+                }
                 let recording_meta_exists = current.path.join("recording-meta.json").exists();
                 if !recording_meta_exists {
                     return fail_dead_session(
@@ -835,6 +854,17 @@ fn finish_stopped_session(format: OutputFormat, session: &Session) -> Result<(),
     }
 }
 
+fn errored_session_failure(session: &Session) -> (String, Option<&'static str>) {
+    let error = session
+        .error
+        .clone()
+        .unwrap_or_else(|| "recording failed".to_string());
+    let code = session.error_code.map(|code| match code {
+        ErrorCode::StillFinishing => STILL_FINISHING_CODE,
+    });
+    (error, code)
+}
+
 fn stop_timeout(timeout: f64) -> Result<Duration, String> {
     Duration::try_from_secs_f64(timeout)
         .map_err(|_| "--timeout must be finite, non-negative, and representable".to_string())
@@ -851,6 +881,7 @@ fn fail_dead_session(session: Session, error: String) -> Result<(), String> {
     let _ = session::write_session(&Session {
         status: SessionStatus::Error,
         error: Some(error.clone()),
+        error_code: None,
         ..session
     });
     Err(error)
@@ -1729,6 +1760,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn record_stop_waits_past_the_detached_recordings_own_finish_wait_by_default() {
+        #[derive(clap::Parser)]
+        struct Stop {
+            #[command(flatten)]
+            args: RecordStopArgs,
+        }
+        let args = <Stop as clap::Parser>::try_parse_from(["stop"])
+            .unwrap()
+            .args;
+        let waits = stop_timeout(args.timeout).unwrap();
+        assert!(
+            waits >= STUDIO_FINISH_WAIT + Duration::from_secs(30),
+            "record stop waits {waits:?}"
+        );
+    }
+
     #[tokio::test]
     async fn invalid_stop_timeout_is_rejected_before_session_lookup() {
         let args = RecordStopArgs {
@@ -1814,6 +1862,43 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_recording_still_finishing_reaches_record_stop_with_its_code() {
+        let errored = Session {
+            recording_id: "abc".to_string(),
+            pid: 123,
+            pid_started_at: None,
+            path: PathBuf::from("late.ever"),
+            status: SessionStatus::Error,
+            started_at: Some(1),
+            recording_meta_exists: None,
+            error: Some("Recording is still finishing after 120s.".to_string()),
+            error_code: Some(ErrorCode::StillFinishing),
+            stop_reason: None,
+            storage_low: false,
+        };
+        let json = serde_json::to_value(&errored).unwrap();
+        assert_eq!(json["errorCode"], "stillFinishing");
+        let loaded: Session = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            errored_session_failure(&loaded),
+            (
+                "Recording is still finishing after 120s.".to_string(),
+                Some(STILL_FINISHING_CODE)
+            )
+        );
+
+        let failed = Session {
+            error: None,
+            error_code: None,
+            ..loaded
+        };
+        assert_eq!(
+            errored_session_failure(&failed),
+            ("recording failed".to_string(), None)
+        );
+    }
+
+    #[test]
     fn low_storage_session_round_trips_and_older_sessions_still_load() {
         let stopped = Session {
             recording_id: "abc".to_string(),
@@ -1824,6 +1909,7 @@ mod tests {
             started_at: Some(1),
             recording_meta_exists: Some(true),
             error: None,
+            error_code: None,
             stop_reason: Some(StopReason::LowStorage),
             storage_low: true,
         };
@@ -1889,6 +1975,7 @@ mod tests {
             started_at: Some(1),
             recording_meta_exists: None,
             error: None,
+            error_code: None,
             stop_reason: None,
             storage_low: false,
         };
@@ -2396,6 +2483,7 @@ mod tests {
             started_at: Some(1),
             recording_meta_exists: None,
             error: None,
+            error_code: None,
             stop_reason: None,
             storage_low: false,
         };
@@ -2436,6 +2524,7 @@ mod tests {
                 started_at: Some(1),
                 recording_meta_exists: None,
                 error: None,
+                error_code: None,
                 stop_reason: None,
                 storage_low: false,
             },
