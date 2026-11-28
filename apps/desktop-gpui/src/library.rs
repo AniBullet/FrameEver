@@ -496,6 +496,9 @@ pub fn rename_project(project: &Path, name: &str) -> Result<String, String> {
     if name.is_empty() {
         return Err("a project needs a name".to_string());
     }
+    if saving::is_saving(project) {
+        return Err("the recording is still saving".to_string());
+    }
     let mut meta = RecordingMeta::load_for_project(project).map_err(|error| error.to_string())?;
     meta.pretty_name = name.to_string();
     meta.save_for_project()
@@ -2281,6 +2284,22 @@ mod tests {
 
         assert!(rename_project(&studio, "   ").is_err());
         assert_eq!(entries_in(&[dir.path().to_path_buf()], &[])[0].name, "Demo");
+    }
+
+    #[test]
+    fn a_recording_still_saving_cannot_be_renamed_until_the_save_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let studio = write_studio_bundle(dir.path(), "Demo", 1);
+
+        let saving = saving::Saving::begin(&studio);
+        assert!(rename_project(&studio, "Launch take 2").is_err());
+        assert_eq!(entries_in(&[dir.path().to_path_buf()], &[])[0].name, "Demo");
+
+        drop(saving);
+        assert_eq!(
+            rename_project(&studio, "Launch take 2").as_deref(),
+            Ok("Launch take 2")
+        );
     }
 
     #[test]

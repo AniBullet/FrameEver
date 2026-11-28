@@ -102,7 +102,11 @@ impl Target {
             Self::Many { saving, .. } => saving,
             Self::Blank | Self::Folders(_) | Self::Folder { .. } => false,
         };
-        saving && matches!(command, Command::Open | Command::Export | Command::Delete)
+        saving
+            && matches!(
+                command,
+                Command::Open | Command::Export | Command::Rename | Command::Delete
+            )
     }
 }
 
@@ -871,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_still_saving_keeps_open_export_and_delete_greyed_out() {
+    fn a_recording_still_saving_keeps_open_export_rename_and_delete_greyed_out() {
         let saving = Target::One(ItemActions {
             opens: true,
             copyable: true,
@@ -882,7 +886,15 @@ mod tests {
             .into_iter()
             .filter(|command| saving.waits_for_save(*command))
             .collect();
-        assert_eq!(greyed, [Command::Open, Command::Export, Command::Delete]);
+        assert_eq!(
+            greyed,
+            [
+                Command::Open,
+                Command::Export,
+                Command::Rename,
+                Command::Delete
+            ]
+        );
 
         let several = Target::Many {
             compressible: false,

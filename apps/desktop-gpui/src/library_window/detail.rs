@@ -133,6 +133,10 @@ impl LibraryWindow {
         let detail = &mut self.library.detail;
         let new_project = detail.project.as_ref() != Some(&entry.path);
         let untouched = detail.name_input.read(cx).text() == detail.shown_name;
+        let saving = library::saving::is_saving(&entry.path);
+        detail
+            .name_input
+            .update(cx, |input, cx| input.set_disabled(saving, cx));
         let latest_export = entry.latest_export().map(|export| export.path.clone());
         if new_project || latest_export != detail.latest_export {
             detail.preview.stop();
@@ -170,7 +174,11 @@ impl LibraryWindow {
     }
 
     pub(super) fn rename_library_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.library.selection.single().is_some() {
+        if self
+            .library
+            .single_entry()
+            .is_some_and(|entry| !library::saving::is_saving(&entry.path))
+        {
             self.library
                 .detail
                 .name_input
@@ -231,7 +239,7 @@ impl LibraryWindow {
         if typed == self.library.detail.shown_name {
             return;
         }
-        if typed.is_empty() {
+        if typed.is_empty() || library::saving::is_saving(&project) {
             let name = self.library.detail.shown_name.clone();
             input.update(cx, |input, cx| input.set_text(name, cx));
             return;
@@ -1287,11 +1295,21 @@ impl LibraryWindow {
                                 .gap(px(2.))
                                 .child(
                                     div()
+                                        .id("library-detail-name-field")
                                         .mx(px(-6.))
                                         .rounded(px(4.))
                                         .border_1()
                                         .border_color(gpui::transparent_black())
-                                        .hover(move |style| style.border_color(theme.input))
+                                        .when(saving, |this| {
+                                            until_saved(
+                                                this.opacity(0.4),
+                                                theme,
+                                                super::context::saving_reason(Command::Rename),
+                                            )
+                                        })
+                                        .when(!saving, |this| {
+                                            this.hover(move |style| style.border_color(theme.input))
+                                        })
                                         .child(name),
                                 )
                                 .child(self.render_detail_meta(&entry)),

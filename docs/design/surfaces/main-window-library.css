@@ -868,6 +868,14 @@ main > section .seg {
 	border-color: var(--input);
 }
 
+.name-edit:disabled {
+	opacity: 0.4;
+}
+
+.name-edit:disabled:hover {
+	border-color: transparent;
+}
+
 .actions {
 	display: flex;
 	gap: 8px;
