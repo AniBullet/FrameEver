@@ -615,36 +615,36 @@ pub fn spawn_cursor_recorder(
                 }
             };
 
-            let Some(cursor_id) = cursor_id else {
-                continue;
-            };
-            if previous_cursor_id
-                .as_deref()
-                .is_some_and(|previous| previous != cursor_id)
-            {
-                last_cursor_activity = Instant::now();
-            }
-
-            if records_cursor_move(position_changed, previous_cursor_id.as_deref(), &cursor_id) {
-                let cropped_norm_pos = position
-                    .relative_to_display(display)
-                    .and_then(|p| p.normalize())
-                    .map(|p| p.with_crop(crop_bounds))
-                    .map(|p| (p.x(), p.y()));
-
-                if let Some((x, y)) = cropped_norm_pos {
-                    let mouse_event = CursorMoveEvent {
-                        active_modifiers: vec![],
-                        cursor_id: cursor_id.clone(),
-                        time_ms: elapsed,
-                        x,
-                        y,
-                    };
-                    response.moves.push(mouse_event);
+            if let Some(cursor_id) = cursor_id {
+                if previous_cursor_id
+                    .as_deref()
+                    .is_some_and(|previous| previous != cursor_id)
+                {
+                    last_cursor_activity = Instant::now();
                 }
-            }
 
-            clicks.record(epoch, elapsed, &cursor_id, &mut response.clicks);
+                if records_cursor_move(position_changed, previous_cursor_id.as_deref(), &cursor_id)
+                {
+                    let cropped_norm_pos = position
+                        .relative_to_display(display)
+                        .and_then(|p| p.normalize())
+                        .map(|p| p.with_crop(crop_bounds))
+                        .map(|p| (p.x(), p.y()));
+
+                    if let Some((x, y)) = cropped_norm_pos {
+                        let mouse_event = CursorMoveEvent {
+                            active_modifiers: vec![],
+                            cursor_id: cursor_id.clone(),
+                            time_ms: elapsed,
+                            x,
+                            y,
+                        };
+                        response.moves.push(mouse_event);
+                    }
+                }
+
+                clicks.record(epoch, elapsed, &cursor_id, &mut response.clicks);
+            }
 
             if has_incremental_outputs && last_flush.elapsed() >= flush_interval {
                 let snapshot = || IncrementalSnapshot::capture(&incremental_outputs, &response);

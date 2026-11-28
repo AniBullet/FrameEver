@@ -186,7 +186,15 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Add track", "添加轨道"),
     ("Clear all", "全部清除"),
     ("Add zooms automatically", "自动添加缩放"),
-    ("Generating…", "生成中…"),
+    ("Generating…", "正在生成…"),
+    (
+        "Keys pressed in this recording appear here",
+        "这段录制里按下的键会出现在这里",
+    ),
+    (
+        "Turns the key presses saved with this recording into segments",
+        "把这段录制保存的按键变成片段",
+    ),
     ("Generate", "生成"),
     (
         "Add cinematic 3D shots to your recording",

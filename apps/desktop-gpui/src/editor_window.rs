@@ -392,6 +392,7 @@ pub struct ProjectSummary {
     /// The cursor tab is disabled on `!meta().hasRecordedCursorData`
     /// (`ConfigSidebar.tsx:610`).
     pub has_cursor_data: bool,
+    pub has_keyboard_data: bool,
     /// The asset family the recorded cursor shapes belong to, which the style
     /// picker highlights as "Recorded" and falls back to while the project's
     /// own type is `Auto`.
@@ -573,6 +574,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
         duration: duration.max(0.0),
         has_camera,
         has_cursor_data: has_recorded_cursor_data(&meta, studio.as_ref()),
+        has_keyboard_data: frameever_project::has_recorded_keyboard_events(&meta),
         recorded_cursor_family: recorded_cursor_family(studio.as_ref()),
         clip_display_durations,
         chapter_markers,
@@ -12586,6 +12588,13 @@ impl EditorWindow {
     ) -> impl IntoElement {
         let theme = self.theme;
         let camera3d_preview = self.camera3d_auto_preview();
+        let display = self.display_timeline_model();
+        let model = display.as_ref().unwrap_or(&self.timeline);
+        let keyboard_prompt = model.segments(TrackKind::Keyboard).is_empty()
+            && self
+                .summary()
+                .is_some_and(|summary| summary.has_keyboard_data)
+            && self.transport.is_some();
         let ui = timeline::SegmentUi {
             selection: self.selection.as_ref(),
             split_mode: self.split_mode,
@@ -12596,14 +12605,11 @@ impl EditorWindow {
                 _ => None,
             },
             hovering_generate_zoom: self.hovering_generate_zoom,
+            keyboard_generate_prompt: keyboard_prompt,
             scene_preview_time: self.scene_preview_time,
             camera3d_preview: &camera3d_preview,
             camera3d_editing_end: self.sidebar.editing_end_pose,
         };
-        // The ghost trim and its release animation draw from a patched copy
-        // of the model; everything else draws the real one.
-        let display = self.display_timeline_model();
-        let model = display.as_ref().unwrap_or(&self.timeline);
         let mut rows = div()
             .flex()
             .flex_col()
@@ -12930,6 +12936,70 @@ impl EditorWindow {
                                             }),
                                         ),
                                     ),
+                            )
+                    }))
+                    .children((kind == TrackKind::Keyboard && keyboard_prompt).then(|| {
+                        let generating = self.generating_keyboard;
+                        let message = self
+                            .keyboard_generation_message
+                            .clone()
+                            .unwrap_or_else(|| t!("Keys pressed in this recording appear here").into());
+                        div()
+                            .id("keyboard-generate-prompt")
+                            .absolute()
+                            .left(px(timeline::TRACK_GUTTER))
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(10.))
+                            .px(px(10.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(Hsla::from(if row_hovered {
+                                theme.editor.text_2
+                            } else {
+                                theme.editor.text_3
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                            )
+                            .child(
+                                div()
+                                    .id("keyboard-generate-message")
+                                    .min_w_0()
+                                    .truncate()
+                                    .tooltip(move |_, cx| {
+                                        ui::Tooltip::new(
+                                            &theme,
+                                            t!("Turns the key presses saved with this recording into segments"),
+                                        )
+                                        .view(cx)
+                                    })
+                                    .child(message),
+                            )
+                            .child(
+                                ui::Button::plain(
+                                    &theme,
+                                    "keyboard-generate-button",
+                                    ui::ButtonVariant::Gray,
+                                    ui::ButtonSize::Sm,
+                                )
+                                .label(if generating {
+                                    t!("Generating…")
+                                } else {
+                                    t!("Generate Keyboard Segments")
+                                })
+                                .height(px(20.))
+                                .radius(px(5.))
+                                .disabled(generating)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.generate_keyboard_segments_clicked(window, cx);
+                                })),
                             )
                     }))
                     .children((kind == TrackKind::ThreeD && camera3d_prompt).then(|| {
