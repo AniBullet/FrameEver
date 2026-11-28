@@ -6,7 +6,10 @@ use std::{
     ffi::CString,
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -51,6 +54,7 @@ impl CodecFailureHistory {
 struct SinkProbe<'a, S: ?Sized> {
     inner: &'a mut S,
     failed: bool,
+    written: u64,
 }
 
 impl<'a, S: PacketSink + ?Sized> SinkProbe<'a, S> {
@@ -58,6 +62,7 @@ impl<'a, S: PacketSink + ?Sized> SinkProbe<'a, S> {
         Self {
             inner,
             failed: false,
+            written: 0,
         }
     }
 }
@@ -70,6 +75,7 @@ impl<S: PacketSink + ?Sized> PacketSink for SinkProbe<'_, S> {
     fn write_packet(&mut self, packet: ffmpeg::Packet) -> Result<(), ffmpeg::Error> {
         let result = self.inner.write_packet(packet);
         self.failed |= result.is_err();
+        self.written += u64::from(result.is_ok());
         result
     }
 }
@@ -169,6 +175,7 @@ pub struct SegmentedVideoEncoder {
     pending_fallback: Option<EncoderFallback>,
     unrecovered_codec_failure: Option<(String, ffmpeg::Error)>,
     flush_failure: Option<EncoderFlushFailure>,
+    packets_written: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone)]
@@ -427,6 +434,7 @@ impl SegmentedVideoEncoder {
             pending_fallback: None,
             unrecovered_codec_failure: None,
             flush_failure: None,
+            packets_written: Arc::new(AtomicU64::new(0)),
         };
 
         instance.write_in_progress_manifest();
@@ -499,6 +507,8 @@ impl SegmentedVideoEncoder {
         let mut sink = SinkProbe::new(&mut self.output);
         let result = self.encoder.queue_frame_to(frame, timestamp, &mut sink);
         let sink_failed = sink.failed;
+        self.packets_written
+            .fetch_add(sink.written, Ordering::Relaxed);
         match result {
             Ok(()) => self.codec_failures.record(false),
             Err(EncodeError::Encode(error)) if !sink_failed => {
@@ -586,6 +596,14 @@ impl SegmentedVideoEncoder {
 
     pub fn take_flush_failure(&mut self) -> Option<EncoderFlushFailure> {
         self.flush_failure.take()
+    }
+
+    pub fn packets_written(&self) -> u64 {
+        self.packets_written.load(Ordering::Relaxed)
+    }
+
+    pub fn packets_written_counter(&self) -> Arc<AtomicU64> {
+        self.packets_written.clone()
     }
 
     #[cfg(test)]
@@ -711,6 +729,8 @@ impl SegmentedVideoEncoder {
         let mut sink = SinkProbe::new(&mut self.output);
         let flush_result = self.encoder.flush_to(&mut sink);
         let sink_failed = sink.failed;
+        self.packets_written
+            .fetch_add(sink.written, Ordering::Relaxed);
         let flush_result = match flush_result {
             Err(error) if tolerate_codec_flush_failure && !sink_failed => {
                 let encoder = self.encoder.codec_name();
@@ -1877,6 +1897,11 @@ mod encoder_fallback_tests {
             decoded.frames,
             total_frames as usize - HARDWARE_FAILURES_BEFORE_FALLBACK as usize
         );
+        assert_eq!(
+            encoder.packets_written(),
+            decoded.frames as u64,
+            "the frame that triggered the switch is not counted as written"
+        );
         assert!(
             (decoded.last_pts_secs - (total_frames - 1) as f64 / 30.0).abs() < 0.01,
             "frames after the switch keep the capture timeline, last pts {:.3}s",
@@ -1979,6 +2004,7 @@ mod encoder_fallback_tests {
         assert!(encoder.take_encoder_fallback().is_none());
         let decoded = decode_every_packet(&recorded_track(temp.path()));
         assert!(decoded.frames >= 89);
+        assert_eq!(encoder.packets_written(), decoded.frames as u64);
     }
 
     #[test]
@@ -1996,6 +2022,14 @@ mod encoder_fallback_tests {
         assert_eq!(manifest["is_complete"], true);
         assert!(manifest.get("encoder_tail_lost").is_none());
         assert!(encoder.take_flush_failure().is_none());
+        assert_eq!(encoder.packets_written(), 90);
+        assert_eq!(
+            encoder
+                .packets_written_counter()
+                .load(std::sync::atomic::Ordering::Relaxed),
+            90,
+            "a counter taken from the encoder follows its writes"
+        );
     }
 
     #[test]
