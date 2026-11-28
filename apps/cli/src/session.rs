@@ -10,6 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use frameever_recording::screen_capture::frame_accounting::ScreenFrameTotals;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,48 @@ pub struct Session {
     pub stop_reason: Option<StopReason>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub storage_low: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_frames: Option<SessionFrames>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFrames {
+    displayed: u64,
+    delivered: u64,
+    handed_to_encoder: u64,
+    written: u64,
+    lost_in_capture: u64,
+    lost_before_encoder: u64,
+    lost_in_encoder: u64,
+}
+
+impl From<ScreenFrameTotals> for SessionFrames {
+    fn from(totals: ScreenFrameTotals) -> Self {
+        Self {
+            displayed: totals.displayed,
+            delivered: totals.delivered,
+            handed_to_encoder: totals.handed_to_encoder,
+            written: totals.written,
+            lost_in_capture: totals.lost_in_capture,
+            lost_before_encoder: totals.lost_before_encoder,
+            lost_in_encoder: totals.lost_in_encoder,
+        }
+    }
+}
+
+impl From<SessionFrames> for ScreenFrameTotals {
+    fn from(frames: SessionFrames) -> Self {
+        Self {
+            displayed: frames.displayed,
+            delivered: frames.delivered,
+            handed_to_encoder: frames.handed_to_encoder,
+            written: frames.written,
+            lost_in_capture: frames.lost_in_capture,
+            lost_before_encoder: frames.lost_before_encoder,
+            lost_in_encoder: frames.lost_in_encoder,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

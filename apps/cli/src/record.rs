@@ -676,6 +676,7 @@ impl SessionRunArgs {
                     error_code: session_error_code(),
                     stop_reason: None,
                     storage_low: prior.as_ref().is_some_and(|s| s.storage_low),
+                    screen_frames: None,
                     recording_id,
                 });
                 Err(error)
@@ -707,6 +708,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         error_code: None,
         stop_reason: None,
         storage_low,
+        screen_frames: None,
     };
     session::write_session(&recording_session(false))?;
 
@@ -740,6 +742,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         error_code: None,
         stop_reason,
         storage_low: stop_reason.is_some(),
+        screen_frames: completed_screen_frames(&completed).map(Into::into),
     })
 }
 
@@ -840,7 +843,7 @@ fn finish_stopped_session(format: OutputFormat, session: &Session) -> Result<(),
         &RecordEvent::Stopped {
             path: &session.path.display().to_string(),
             recording_meta_exists: session.recording_meta_exists.unwrap_or(true),
-            screen_frames: None,
+            screen_frames: session.screen_frames.map(Into::into),
             reason: session.stop_reason,
         },
     )?;
@@ -1517,13 +1520,17 @@ fn emit_stopped(
         &RecordEvent::Stopped {
             path: &completed.project_path().display().to_string(),
             recording_meta_exists,
-            screen_frames: match completed {
-                CompletedRecording::Studio(recording) => recording.screen_frames,
-                CompletedRecording::Instant(_) => None,
-            },
+            screen_frames: completed_screen_frames(completed),
             reason,
         },
     )
+}
+
+fn completed_screen_frames(completed: &CompletedRecording) -> Option<ScreenFrameTotals> {
+    match completed {
+        CompletedRecording::Studio(recording) => recording.screen_frames,
+        CompletedRecording::Instant(_) => None,
+    }
 }
 
 fn new_recording_id() -> String {
@@ -1875,6 +1882,7 @@ mod tests {
             error_code: Some(ErrorCode::StillFinishing),
             stop_reason: None,
             storage_low: false,
+            screen_frames: None,
         };
         let json = serde_json::to_value(&errored).unwrap();
         assert_eq!(json["errorCode"], "stillFinishing");
@@ -1899,6 +1907,47 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_recording_carries_its_screen_frames_to_record_stop() {
+        let totals = ScreenFrameTotals {
+            displayed: 2400,
+            written: 2390,
+            lost_in_capture: 10,
+            ..Default::default()
+        };
+        let stopped = Session {
+            recording_id: "abc".to_string(),
+            pid: 123,
+            pid_started_at: None,
+            path: PathBuf::from("frames.ever"),
+            status: SessionStatus::Stopped,
+            started_at: Some(1),
+            recording_meta_exists: Some(true),
+            error: None,
+            error_code: None,
+            stop_reason: None,
+            storage_low: false,
+            screen_frames: Some(totals.into()),
+        };
+        let json = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(json["screenFrames"]["displayed"], 2400);
+        assert_eq!(json["screenFrames"]["lostInCapture"], 10);
+        let loaded: Session = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            loaded.screen_frames.map(ScreenFrameTotals::from),
+            Some(totals)
+        );
+
+        let older: Session = serde_json::from_value(serde_json::json!({
+            "recordingId": "abc",
+            "pid": 1,
+            "path": "p",
+            "status": "stopped",
+        }))
+        .unwrap();
+        assert!(older.screen_frames.is_none());
+    }
+
+    #[test]
     fn low_storage_session_round_trips_and_older_sessions_still_load() {
         let stopped = Session {
             recording_id: "abc".to_string(),
@@ -1912,6 +1961,7 @@ mod tests {
             error_code: None,
             stop_reason: Some(StopReason::LowStorage),
             storage_low: true,
+            screen_frames: None,
         };
         let json = serde_json::to_value(&stopped).unwrap();
         assert_eq!(json["stopReason"], "lowStorage");
@@ -1978,6 +2028,7 @@ mod tests {
             error_code: None,
             stop_reason: None,
             storage_low: false,
+            screen_frames: None,
         };
         let current = Session {
             recording_id: "current".to_string(),
@@ -2486,6 +2537,7 @@ mod tests {
             error_code: None,
             stop_reason: None,
             storage_low: false,
+            screen_frames: None,
         };
         let real_start = session::process_started_at(other_pid).unwrap();
 
@@ -2527,6 +2579,7 @@ mod tests {
                 error_code: None,
                 stop_reason: None,
                 storage_low: false,
+                screen_frames: None,
             },
             false,
         );
