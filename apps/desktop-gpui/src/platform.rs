@@ -1407,10 +1407,11 @@ mod mac {
     /// treatment included, so the installed Cap.app's is used when it exists
     /// and the raw asset only as a fallback. A future .app bundle with its
     /// own (Icon Composer) icon supersedes all of this.
-    pub fn set_dock_icon(fallback_png: &[u8]) {
+    pub fn load_dock_icon(fallback_png: &[u8]) -> Option<DockIcon> {
+        use objc2::rc::autoreleasepool;
         use objc2::{class, msg_send};
         use objc2_foundation::NSString;
-        unsafe {
+        autoreleasepool(|_| unsafe {
             let mut image: Option<Id<AnyObject>> = None;
 
             let cap_app = NSString::from_str("/Applications/FrameEver.app");
@@ -1448,14 +1449,33 @@ mod mac {
                 }
             }
 
-            let Some(image) = image else { return };
+            image.map(|image| DockIcon {
+                image,
+                from_installed_app: exists,
+            })
+        })
+    }
+
+    pub fn set_dock_icon(icon: DockIcon) {
+        use objc2::{class, msg_send};
+        unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             if !app.is_null() {
-                let _: () = msg_send![app, setApplicationIconImage: &*image];
+                let _: () = msg_send![app, setApplicationIconImage: &*icon.image];
             }
-            tracing::info!(from_installed_app = exists, "dock icon set");
         }
+        tracing::info!(
+            from_installed_app = icon.from_installed_app,
+            "dock icon set"
+        );
     }
+
+    pub struct DockIcon {
+        image: Id<AnyObject>,
+        from_installed_app: bool,
+    }
+
+    unsafe impl Send for DockIcon {}
 
     pub fn close_native(native: &NativeWindow) {
         use objc2::{msg_send, sel};
