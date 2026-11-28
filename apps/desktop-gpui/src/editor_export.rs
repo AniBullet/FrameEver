@@ -2793,34 +2793,10 @@ impl EditorWindow {
                     }),
                 ))
                 .when(ui.cursor_only, |this| {
-                    this.child(
-                        div()
-                            .mt(px(4.))
-                            .p(px(12.))
-                            .rounded(px(10.))
-                            .bg(Hsla::from(editor.card_2))
-                            .flex()
-                            .flex_row()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(
-                                svg()
-                                    .path("icons/triangle-alert.svg")
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .mt(px(1.))
-                                    .text_color(Hsla::from(editor.text_2)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .line_height(px(15.))
-                                    .text_color(Hsla::from(editor.text_2))
-                                    .child(
-                                        t!("Exports as a transparent MOV. Files are large and best for compositing or editing."),
-                                    ),
-                            ),
-                    )
+                    this.child(export_notice(
+                        &theme,
+                        t!("Exports as a transparent MOV. Files are large and best for compositing or editing."),
+                    ))
                 })
                 .when(show_bpp, |this| {
                     let fraction = ((ui.bpp() - BPP_MIN) / (BPP_MAX - BPP_MIN)).clamp(0., 1.);
@@ -3306,6 +3282,37 @@ fn cancel_matching_export(current: &Arc<AtomicBool>, requested: &Arc<AtomicBool>
     }
 }
 
+fn export_notice(theme: &crate::theme::Theme, text: &'static str) -> impl IntoElement {
+    let editor = theme.editor;
+    div()
+        .mt(px(4.))
+        .p(px(12.))
+        .rounded(px(10.))
+        .bg(Hsla::from(editor.card_2))
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(8.))
+        .child(
+            svg()
+                .path("icons/triangle-alert.svg")
+                .size(px(14.))
+                .flex_shrink_0()
+                .mt(px(1.))
+                .text_color(Hsla::from(editor.text_2)),
+        )
+        .child(
+            div()
+                .debug_selector(|| "export-notice-text".to_string())
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.5))
+                .line_height(px(15.))
+                .text_color(Hsla::from(editor.text_2))
+                .child(text),
+        )
+}
+
 fn export_stat(
     theme: &crate::theme::Theme,
     label: &'static str,
@@ -3314,6 +3321,7 @@ fn export_stat(
 ) -> impl IntoElement {
     let editor = theme.editor;
     div()
+        .debug_selector(|| label.to_string())
         .flex()
         .flex_1()
         .flex_col()
@@ -3629,6 +3637,124 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+
+    struct ExportNoticeView;
+
+    impl gpui::Render for ExportNoticeView {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::prelude::*;
+
+            gpui::div().w(gpui::px(240.)).child(super::export_notice(
+                &crate::theme::Theme::dark(),
+                "Exports as a transparent MOV. Files are large and best for compositing or editing.",
+            ))
+        }
+    }
+
+    #[gpui::test]
+    fn export_notice_text_wraps_inside_its_card(cx: &mut gpui::TestAppContext) {
+        use gpui::{VisualTestContext, px, size};
+
+        let window = cx.open_window(size(px(240.), px(200.)), |_, _| ExportNoticeView);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        let text = visual.debug_bounds("export-notice-text").unwrap();
+        assert!(
+            text.origin.x + text.size.width <= px(240. - 12.),
+            "notice text ends at {:?}, past the card's padding",
+            text.origin.x + text.size.width
+        );
+    }
+
+    struct ExportStatsView;
+
+    impl gpui::Render for ExportStatsView {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::prelude::*;
+
+            let theme = crate::theme::Theme::dark();
+            gpui::div()
+                .w(gpui::px(520.))
+                .h(gpui::px(44.))
+                .flex()
+                .child(super::export_stat(
+                    &theme,
+                    "Duration",
+                    Some("2:47".into()),
+                    false,
+                ))
+                .child(super::export_stat(
+                    &theme,
+                    "Output",
+                    Some("1660×1080 · 30 fps".into()),
+                    true,
+                ))
+                .child(super::export_stat(
+                    &theme,
+                    "Estimated size",
+                    Some("~141 MB".into()),
+                    true,
+                ))
+                .child(super::export_stat(
+                    &theme,
+                    "Export time",
+                    Some("~1.2–1.5 min".into()),
+                    true,
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn export_values_fit_within_their_stats(cx: &mut gpui::TestAppContext) {
+        use gpui::prelude::*;
+        use gpui::{AvailableSpace, FontWeight, VisualTestContext, div, point, px, size};
+
+        let window = cx.open_window(size(px(520.), px(100.)), |_, _| ExportStatsView);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        for (label, value) in [
+            ("Duration", "2:47"),
+            ("Output", "1660×1080 · 30 fps"),
+            ("Estimated size", "~141 MB"),
+            ("Export time", "~1.2–1.5 min"),
+        ] {
+            let stat = visual.debug_bounds(label).unwrap();
+            let mut text_width = px(0.);
+            visual.draw(
+                point(px(0.), px(0.)),
+                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                |window, cx| {
+                    text_width = div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                        .child(value)
+                        .into_any_element()
+                        .layout_as_root(
+                            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                            window,
+                            cx,
+                        )
+                        .width;
+                    div()
+                },
+            );
+            let border_width = if label == "Duration" { 0. } else { 1. };
+            assert!(
+                text_width <= stat.size.width - px(32. + border_width),
+                "{label} text width {text_width:?} exceeds cell width {:?}",
+                stat.size.width
+            );
+        }
+    }
 
     #[test]
     fn export_output_paths_refuse_protocols_and_network_shares() {
