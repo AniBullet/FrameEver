@@ -5163,6 +5163,7 @@ impl OutputPipeline {
     pub(crate) async fn stop_with_outcome_or_late(
         mut self,
         late: impl FnOnce(),
+        save_by: Instant,
     ) -> anyhow::Result<OutputPipelineStopOutcome> {
         if !self.joined_stop {
             drop(self.stop_token.take());
@@ -5172,6 +5173,19 @@ impl OutputPipeline {
             {
                 late();
                 self.joined_stop = true;
+                if tokio::time::timeout_at(save_by.into(), self.done_fut.clone())
+                    .await
+                    .is_err()
+                {
+                    warn!(
+                        path = %self.path.display(),
+                        "Recording track was still saving at its save deadline; leaving its files for recovery"
+                    );
+                    return Err(anyhow!(
+                        "{} was still saving at its save deadline; its files are kept for recovery",
+                        self.path.display()
+                    ));
+                }
             }
         }
         self.stop_with_outcome().await

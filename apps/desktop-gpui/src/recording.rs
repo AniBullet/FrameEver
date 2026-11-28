@@ -296,7 +296,7 @@ async fn wait_for_studio_save(
                     }
                 };
                 drop(saving);
-                crate::automation::refresh_library().await;
+                crate::automation::background_save_ended().await;
                 if let (Some(project_dir), Some(elapsed)) = (saved, rules_elapsed) {
                     crate::automation::studio_recording_finished(project_dir, elapsed);
                 }
@@ -3415,6 +3415,30 @@ mod capture_stop_contract_tests {
         assert!(result.unwrap_err().is::<StudioStillSaving>());
         assert!(crate::library::saving::is_saving(&project));
         land.send(()).unwrap();
+        for _ in 0..100 {
+            if !crate::library::saving::is_saving(&project) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!crate::library::saving::is_saving(&project));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_background_save_that_gives_up_stops_saving() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Given up.ever");
+        let save = tokio::spawn(async {
+            tokio::time::sleep(studio_recording::STUDIO_SAVE_CEILING).await;
+            (false, Err(anyhow!("still saving at its save deadline")))
+        });
+
+        let (_, result) = wait_for_studio_save(save, project.clone(), None).await;
+
+        assert!(result.unwrap_err().is::<StudioStillSaving>());
+        assert!(crate::library::saving::is_saving(&project));
+        tokio::time::sleep(studio_recording::STUDIO_SAVE_CEILING).await;
         for _ in 0..100 {
             if !crate::library::saving::is_saving(&project) {
                 break;

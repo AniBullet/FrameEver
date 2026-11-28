@@ -1665,6 +1665,11 @@ impl MainWindow {
         self.scan_incomplete_recordings(window, cx, std::time::Duration::from_secs(2));
     }
 
+    #[cfg(windows)]
+    pub fn refresh_recovery_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan_incomplete_recordings(window, cx, std::time::Duration::ZERO);
+    }
+
     fn scan_incomplete_recordings(
         &mut self,
         window: &mut Window,

@@ -259,6 +259,8 @@ struct WindowsStudioTerminal {
 pub const STUDIO_STILL_FINISHING: &str =
     "Recording is still finishing; nothing was discarded and it is saved when finishing completes";
 
+pub const STUDIO_SAVE_CEILING: Duration = Duration::from_secs(10 * 60);
+
 #[cfg(windows)]
 #[derive(Clone, Default)]
 struct LateStop(Arc<LateStopInner>);
@@ -268,6 +270,7 @@ struct LateStopInner {
     late: watch::Sender<bool>,
     finishing: std::sync::Mutex<Option<crate::recovery::finishing::FinishingProject>>,
     inputs: std::sync::Mutex<Option<StopInputs>>,
+    save_ceiling: Duration,
 }
 
 #[cfg(windows)]
@@ -284,12 +287,25 @@ impl Default for LateStopInner {
             late: watch::channel(false).0,
             finishing: std::sync::Mutex::new(None),
             inputs: std::sync::Mutex::new(None),
+            save_ceiling: STUDIO_SAVE_CEILING,
         }
     }
 }
 
 #[cfg(windows)]
 impl LateStop {
+    #[cfg(test)]
+    fn saving_within(save_ceiling: Duration) -> Self {
+        Self(Arc::new(LateStopInner {
+            save_ceiling,
+            ..LateStopInner::default()
+        }))
+    }
+
+    fn save_by(&self, stop_requested: Option<Instant>) -> Instant {
+        stop_requested.unwrap_or_else(Instant::now) + self.0.save_ceiling
+    }
+
     fn mark(&self, recording_dir: &Path) {
         let mut finishing = self
             .0
@@ -354,6 +370,23 @@ impl LateStop {
         let mut late = self.0.late.subscribe();
         if late.wait_for(|late| *late).await.is_err() {
             std::future::pending::<()>().await;
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn join_watcher_by(
+    mut watcher: JoinHandle<()>,
+    save_by: Option<Instant>,
+) -> Result<(), tokio::task::JoinError> {
+    let Some(save_by) = save_by else {
+        return watcher.await;
+    };
+    match tokio::time::timeout_at(save_by.into(), &mut watcher).await {
+        Ok(joined) => joined,
+        Err(_) => {
+            watcher.abort();
+            Ok(())
         }
     }
 }
@@ -443,14 +476,14 @@ impl Actor {
         pipeline: Pipeline,
         index: u32,
         segment_start_time: f64,
-        #[cfg(windows)] late_stop: Option<LateStop>,
+        #[cfg(windows)] late_stop: Option<(LateStop, Instant)>,
     ) -> anyhow::Result<((Cursors, u32), SegmentKept)> {
         tracing::info!("pipeline shutting down");
 
         let camera_device_id = self.segment_factory.camera_device_id();
         let mic_device_id = self.segment_factory.mic_device_id();
         #[cfg(windows)]
-        if let Some(late_stop) = &late_stop {
+        if let Some((late_stop, _)) = &late_stop {
             late_stop.hold_inputs(StopInputs {
                 mic: self.segment_factory.base_inputs.mic_feed.take(),
                 camera: self.segment_factory.base_inputs.camera_feed.take(),
@@ -459,7 +492,10 @@ impl Actor {
         }
         #[cfg(windows)]
         let stopped = pipeline
-            .stop_with_late_stop(late_stop.map(|late_stop| (late_stop, self.recording_dir.clone())))
+            .stop_with_late_stop(
+                late_stop
+                    .map(|(late_stop, save_by)| (late_stop, self.recording_dir.clone(), save_by)),
+            )
             .await;
         #[cfg(not(windows))]
         let stopped = pipeline.stop().await;
@@ -672,11 +708,10 @@ impl Actor {
 
                 #[cfg(windows)]
                 let late_stop = (!discard).then(|| {
-                    self.segment_factory
-                        .encoder_preferences
-                        .finish_wait()
-                        .wait_without_limit();
-                    self.late_stop.clone()
+                    let preferences = &self.segment_factory.encoder_preferences;
+                    let save_by = self.late_stop.save_by(preferences.stop_cut().instant());
+                    preferences.finish_wait().wait_until(save_by);
+                    (self.late_stop.clone(), save_by)
                 });
                 match self
                     .stop_pipeline(
@@ -1443,9 +1478,11 @@ impl Pipeline {
 
     async fn stop_with_late_stop(
         mut self,
-        #[cfg(windows)] late_stop: Option<(LateStop, PathBuf)>,
+        #[cfg(windows)] late_stop: Option<(LateStop, PathBuf, Instant)>,
     ) -> anyhow::Result<PipelineStopOutcome> {
         let stop_started = Instant::now();
+        #[cfg(windows)]
+        let save_by = late_stop.as_ref().map(|(_, _, save_by)| *save_by);
         let epoch = self.epoch();
         self.stopping
             .store(true, std::sync::atomic::Ordering::Release);
@@ -1471,16 +1508,23 @@ impl Pipeline {
                 OptionFuture::from(self.camera.map(|s| s.stop_with_outcome())),
                 OptionFuture::from(self.system_audio.map(|s| s.stop_with_outcome()))
             ),
-            Some((late_stop, recording_dir)) => {
+            Some((late_stop, recording_dir, save_by)) => {
                 let late = || late_stop.mark(recording_dir);
+                let save_by = *save_by;
                 let (screen, microphone, camera, system_audio) =
                     (self.screen, self.microphone, self.camera, self.system_audio);
                 let stops = async {
                     futures::join!(
-                        screen.stop_with_outcome_or_late(late),
-                        OptionFuture::from(microphone.map(|s| s.stop_with_outcome_or_late(late))),
-                        OptionFuture::from(camera.map(|s| s.stop_with_outcome_or_late(late))),
-                        OptionFuture::from(system_audio.map(|s| s.stop_with_outcome_or_late(late)))
+                        screen.stop_with_outcome_or_late(late, save_by),
+                        OptionFuture::from(
+                            microphone.map(|s| s.stop_with_outcome_or_late(late, save_by))
+                        ),
+                        OptionFuture::from(
+                            camera.map(|s| s.stop_with_outcome_or_late(late, save_by))
+                        ),
+                        OptionFuture::from(
+                            system_audio.map(|s| s.stop_with_outcome_or_late(late, save_by))
+                        )
                     )
                 };
                 let mut stops = std::pin::pin!(stops);
@@ -1506,9 +1550,16 @@ impl Pipeline {
             cursor.actor.stop();
         }
 
-        if let Some(watcher_task) = self.watcher_task.take()
-            && let Err(error) = watcher_task.await
-        {
+        #[cfg(windows)]
+        let watched = OptionFuture::from(
+            self.watcher_task
+                .take()
+                .map(|watcher_task| join_watcher_by(watcher_task, save_by)),
+        )
+        .await;
+        #[cfg(not(windows))]
+        let watched = OptionFuture::from(self.watcher_task.take()).await;
+        if let Some(Err(error)) = watched {
             warn!(error = %error, "Studio recording watcher task ended unexpectedly");
             return Err(anyhow!(
                 "Studio recording watcher acknowledgement failed: {error}"
@@ -4191,6 +4242,14 @@ mod tests {
 
     #[cfg(windows)]
     async fn studio_with_slow_screen_finish(path: &Path) -> SlowFinishStudio {
+        studio_with_slow_screen_finish_and(path, LateStop::default()).await
+    }
+
+    #[cfg(windows)]
+    async fn studio_with_slow_screen_finish_and(
+        path: &Path,
+        late_stop: LateStop,
+    ) -> SlowFinishStudio {
         std::fs::create_dir_all(path.join("content")).unwrap();
         write_in_progress_meta(path, None).unwrap();
         let timestamps = Timestamps::now();
@@ -4240,7 +4299,6 @@ mod tests {
             crate::StudioQuality::Balanced,
             completion_tx.clone(),
         );
-        let late_stop = LateStop::default();
         let (input, input_stopped) = crate::cursor::CursorActor::reporting_stop();
         let actor_ref = Actor::spawn(Actor {
             diagnostic: None,
@@ -4394,6 +4452,42 @@ mod tests {
         release.send(()).unwrap();
         finishing.wait().await.result.unwrap();
         assert!(!crate::recovery::finishing::contains(path));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_stop_still_saving_at_its_ceiling_is_left_for_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("recording.ever");
+        let path = project.as_path();
+        let SlowFinishStudio {
+            handle, release, ..
+        } = studio_with_slow_screen_finish_and(
+            path,
+            LateStop::saving_within(Duration::from_secs(13)),
+        )
+        .await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), handle.stop_with_outcome())
+            .await
+            .expect("Stop must return at its limit while a track is still finishing");
+        let finishing = outcome
+            .finishing
+            .clone()
+            .expect("a track still finishing must be reported as finishing");
+        assert!(crate::recovery::finishing::contains(path));
+
+        let saved = tokio::time::timeout(Duration::from_secs(30), finishing.wait())
+            .await
+            .expect("a save still running at its ceiling must give up");
+
+        assert!(saved.result.is_err());
+        assert!(!crate::recovery::finishing::contains(path));
+        assert!(matches!(
+            studio_status(path),
+            StudioRecordingStatus::Failed { .. }
+        ));
+        drop(release);
     }
 
     #[cfg(windows)]

@@ -23,12 +23,12 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{RecvTimeoutError, SyncSender, sync_channel},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tracing::*;
 
@@ -206,17 +206,19 @@ fn log_frame_totals(accounting: &ScreenFrameAccounting, path: &std::path::Path) 
 const ENCODER_FINISH_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default)]
-pub struct EncoderFinishWait(Arc<AtomicBool>);
+pub struct EncoderFinishWait(Arc<OnceLock<Instant>>);
 
 impl EncoderFinishWait {
-    pub fn wait_without_limit(&self) {
-        self.0.store(true, Ordering::Release);
+    pub fn wait_until(&self, deadline: Instant) {
+        if self.0.set(deadline).is_err() {
+            trace!("Encoder finish deadline was already set");
+        }
     }
 
     fn limit(wait: Option<&Self>) -> Duration {
-        match wait {
-            Some(wait) if wait.0.load(Ordering::Acquire) => Duration::MAX,
-            _ => ENCODER_FINISH_LIMIT,
+        match wait.and_then(|wait| wait.0.get()) {
+            Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+            None => ENCODER_FINISH_LIMIT,
         }
     }
 }
@@ -301,13 +303,13 @@ fn finish_segmented_encoder_impl(
     thread_label: &str,
     finish_label: &str,
     health_tx: &SharedHealthSender,
-    limit: Duration,
+    wait: Option<&EncoderFinishWait>,
 ) -> anyhow::Result<()> {
     state.close_channel(thread_label);
 
     let thread_result = state
         .take_handle()
-        .map(|handle| finish_encoder_thread(handle, thread_label, limit))
+        .map(|handle| finish_encoder_thread(handle, thread_label, EncoderFinishWait::limit(wait)))
         .unwrap_or(BlockingThreadFinish::Clean);
 
     let thread_error = match thread_result {
@@ -316,7 +318,9 @@ fn finish_segmented_encoder_impl(
         BlockingThreadFinish::TimedOut(error) => return Err(error),
     };
 
-    let finalize_error = state.finish_encoder(finish_label, health_tx, limit).err();
+    let finalize_error = state
+        .finish_encoder(finish_label, health_tx, EncoderFinishWait::limit(wait))
+        .err();
 
     match (thread_error, finalize_error) {
         (None, None) => Ok(()),
@@ -467,7 +471,7 @@ impl Muxer for WindowsFragmentedM4SMuxer {
                 "Windows M4S encoder",
                 "Failed to finish segmented encoder",
                 &self.health_tx,
-                EncoderFinishWait::limit(self.finish_wait.as_ref()),
+                self.finish_wait.as_ref(),
             ),
             None => Ok(()),
         };
@@ -992,7 +996,7 @@ impl Muxer for WindowsFragmentedM4SCameraMuxer {
                 "Windows M4S camera encoder",
                 "Failed to finish camera segmented encoder",
                 &self.health_tx,
-                EncoderFinishWait::limit(self.finish_wait.as_ref()),
+                self.finish_wait.as_ref(),
             )
         {
             return Ok(Err(error));
@@ -1424,11 +1428,39 @@ mod tests {
     }
 
     #[test]
+    fn late_stop_gives_up_on_an_encoder_thread_still_running_at_its_deadline() {
+        let wait = EncoderFinishWait::default();
+        wait.wait_until(std::time::Instant::now() + Duration::from_millis(300));
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let hung = std::thread::spawn(move || {
+            released.recv().ok();
+            Ok(())
+        });
+
+        let started = std::time::Instant::now();
+        let error = finish_segmented_encoder_impl(
+            &mut ExitedEncoder(Some(hung)),
+            "test encoder",
+            "Failed to finish test encoder",
+            &SharedHealthSender::new(),
+            Some(&wait),
+        )
+        .expect_err("an encoder thread still running at the deadline must fail the finish");
+
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(
+            error
+                .chain()
+                .any(|cause| cause.is::<super::super::core::BlockingThreadStillRunning>()),
+            "{error:#}"
+        );
+        release.send(()).unwrap();
+    }
+
+    #[test]
     fn late_stop_still_ends_promptly_when_the_encoder_thread_died() {
         let wait = EncoderFinishWait::default();
-        wait.wait_without_limit();
-        let limit = EncoderFinishWait::limit(Some(&wait));
-        assert_eq!(limit, Duration::MAX);
+        wait.wait_until(std::time::Instant::now() + Duration::from_secs(600));
         let failed = std::thread::spawn(|| Err(anyhow::anyhow!("encoder failed")));
         let panicked = std::thread::spawn(|| -> anyhow::Result<()> { panic!("encoder panicked") });
         for (thread, expected) in [(failed, "encoder failed"), (panicked, "panicked")] {
@@ -1438,7 +1470,7 @@ mod tests {
                 "test encoder",
                 "Failed to finish test encoder",
                 &SharedHealthSender::new(),
-                limit,
+                Some(&wait),
             )
             .expect_err("an encoder thread that died must fail the finish");
             assert!(started.elapsed() < Duration::from_secs(2));

@@ -28,7 +28,7 @@ enum UiRequest {
         config: serde_json::Value,
     },
     #[cfg(windows)]
-    RefreshLibrary,
+    BackgroundSaveEnded,
 }
 
 struct UiMessage {
@@ -103,16 +103,16 @@ fn handle_ui_request(request: UiRequest, cx: &mut App) -> UiOutcome {
             crate::app_windows::apply_preset_for_automation(&project, &config, cx),
         ),
         #[cfg(windows)]
-        UiRequest::RefreshLibrary => {
-            crate::app_windows::refresh_library_everywhere(cx);
+        UiRequest::BackgroundSaveEnded => {
+            crate::app_windows::refresh_after_background_save(cx);
             UiOutcome::Done(Ok(()))
         }
     }
 }
 
 #[cfg(windows)]
-pub(crate) async fn refresh_library() {
-    if let Err(error) = ui(UiRequest::RefreshLibrary).await {
+pub(crate) async fn background_save_ended() {
+    if let Err(error) = ui(UiRequest::BackgroundSaveEnded).await {
         tracing::warn!("Could not refresh the library: {error}");
     }
 }

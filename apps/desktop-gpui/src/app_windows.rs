@@ -7099,6 +7099,16 @@ pub fn refresh_library_everywhere(cx: &mut App) {
     crate::tray::refresh_previous(cx);
 }
 
+#[cfg(windows)]
+pub fn refresh_after_background_save(cx: &mut App) {
+    refresh_library_everywhere(cx);
+    let main = cx.global::<AppWindows>().main;
+    main.update(cx, |view, window, cx| {
+        view.refresh_recovery_prompt(window, cx)
+    })
+    .ok();
+}
+
 fn close_controls(session: &Entity<RecordingSession>, cx: &mut App) {
     if let Some(handle) = cx.global_mut::<AppWindows>().controls.take() {
         handle
