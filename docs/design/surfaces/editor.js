@@ -54,7 +54,7 @@ const se = (k, en, zh, opts, val = 0) => ({ t: "se", k, en, zh, opts, val });
 const sg = (k, opts, val = 0) => ({ t: "sg", k, opts, val });
 const sw = (en, zh, color) => ({ t: "sw", en, zh, color });
 const nt = (en, zh) => ({ t: "nt", en, zh });
-const bt = (en, zh) => ({ t: "bt", en, zh });
+const bt = (en, zh, act) => ({ t: "bt", en, zh, act });
 const pd = (k, en, zh, val = 5) => ({ t: "pd", k, en, zh, val });
 const ti = (k, opts, val = 0, four = false) => ({
 	t: "ti",
@@ -612,6 +612,9 @@ const groups = {
 	],
 	captions: () => [
 		gr("Transcription", "转写", [
+			...(S.tx.empty || S.shown.has("captions")
+				? []
+				: [bt("Show captions", "显示字幕", ["toggle-track", "captions"])]),
 			se(
 				"model",
 				"Model",
@@ -1494,7 +1497,7 @@ const row = (c) => {
 		case "nt":
 			return `<p class="note">${L(c.en, c.zh)}</p>`;
 		case "bt":
-			return `<button class="line-btn">${L(c.en, c.zh)}</button>`;
+			return `<button class="line-btn" ${c.act ? `data-act="${c.act[0]}" data-v="${c.act[1]}"` : ""}>${L(c.en, c.zh)}</button>`;
 		case "link":
 			return `<button class="ib" style="align-self:flex-start">${L(c.en, c.zh)}</button>`;
 		case "pd":
@@ -2269,6 +2272,23 @@ const renderViewRow = () => {
 						.join("")}</div>`
 		}
 		${
+			S.view !== "export" &&
+			S.side === "style" &&
+			S.tab === "captions" &&
+			!inspected() &&
+			!S.tx.empty
+				? `<div class="seg">${[
+						[true, "Captions on", "字幕已开启"],
+						[false, "Captions off", "字幕未开启"],
+					]
+						.map(
+							([v, en, zh]) =>
+								`<button class="${S.shown.has("captions") === v ? "on" : ""}" data-pact="cap-shown" data-v="${v}">${L(en, zh)}</button>`,
+						)
+						.join("")}</div>`
+				: ""
+		}
+		${
 			S.view !== "export" && S.side === "transcript" && !inspected()
 				? `<div class="seg">${[
 						[false, "Transcribed", "已转写"],
@@ -2658,6 +2678,10 @@ const pact = (el) => {
 		if (S.keysEmpty) S.shown.add("keyboard");
 	}
 	if (d.pact === "tx-empty") S.tx.empty = d.v === "true";
+	if (d.pact === "cap-shown") {
+		if (d.v === "true") S.shown.add("captions");
+		else S.shown.delete("captions");
+	}
 	if (d.pact === "kind") {
 		S.audioOnly = d.v === "true";
 		S.sel = null;
@@ -3239,6 +3263,13 @@ const renderDocs = () => {
 			[
 				"Keyboard › Generate keyboard segments, and the empty keyboard lane when the recording saved key presses. The lane's line has a tooltip with what it does",
 				"按键 › 生成按键片段；录制保存了按键时，也在空的按键轨道上。轨道上那句话的提示说明它做什么",
+			],
+		],
+		[
+			["Show captions", "显示字幕"],
+			[
+				"Captions › top of Transcription, only when the recording has a transcript but captions are off. Turns the caption lane and captions back on without generating again",
+				"字幕 › 转写组顶部，只在已有转写但字幕未开启时出现。重新打开字幕轨和字幕，不必再生成",
 			],
 		],
 		[
