@@ -54,7 +54,9 @@ When the tracks of a Studio recording are still being written at the stop limit,
 event with `"code":"stillFinishing"` and exits `1` without waiting further. Nothing is discarded:
 `frameever export <path.ever>` or opening it in FrameEver recovers the recording. A detached recording records
 the same message and code in its session, and `frameever record stop` reports both. `record stop` waits 180 s by
-default (`--timeout`), long enough for that outcome; a shorter `--timeout` ends the recording process when it runs out.
+default, long enough for that outcome. Once a detached recording has stopped and is writing its files, its session
+shows `saving` in `frameever record status`, and `record stop` keeps waiting for it up to 10 minutes from the stop.
+A `--timeout` replaces both waits and ends the recording process when it runs out.
 
 ## Environment variables
 

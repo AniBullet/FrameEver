@@ -17,8 +17,15 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum SessionStatus {
     Recording,
+    Saving,
     Stopped,
     Error,
+}
+
+impl SessionStatus {
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Stopped | Self::Error)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]

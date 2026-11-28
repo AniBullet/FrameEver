@@ -183,6 +183,8 @@ const STUDIO_FINISH_WAIT: Duration = Duration::from_secs(120);
 
 const RECORD_STOP_WAIT: Duration = STUDIO_FINISH_WAIT.saturating_add(Duration::from_secs(60));
 
+const RECORD_STOP_SAVING_WAIT: Duration = studio_recording::STUDIO_SAVE_CEILING;
+
 #[cfg(windows)]
 static STUDIO_STILL_FINISHING: AtomicBool = AtomicBool::new(false);
 
@@ -408,9 +410,9 @@ pub struct RecordStopArgs {
     /// The '.ever' project path of the recording to stop (alternative to --id)
     #[arg(long)]
     path: Option<PathBuf>,
-    /// Seconds to wait for the recording to finalize before giving up
-    #[arg(long, default_value_t = RECORD_STOP_WAIT.as_secs_f64())]
-    timeout: f64,
+    /// Seconds to wait for the recording to finalize before giving up [default: 180, or up to 600 while it is saving]
+    #[arg(long)]
+    timeout: Option<f64>,
     /// Output format for status events
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
@@ -487,7 +489,7 @@ async fn run_foreground(params: RecordParams, format: OutputFormat) -> Result<()
         let _ = emit_record_event(format, &storage_event(low, storage));
     });
     let (completed, stop_reason) =
-        finalize(actor, params.duration, interactive, None, storage).await?;
+        finalize(actor, params.duration, interactive, None, storage, |_| {}).await?;
     crate::automation::run_recording_finished(
         completed.project_path(),
         automation_mode(params.recording_mode()),
@@ -616,10 +618,12 @@ async fn wait_for_session_ready(
                             .error
                             .unwrap_or_else(|| "recording worker failed to start".to_string()));
                     }
-                    SessionStatus::Recording if session.worker_running() => {
+                    SessionStatus::Recording | SessionStatus::Saving
+                        if session.worker_running() =>
+                    {
                         return Ok(session);
                     }
-                    SessionStatus::Recording => {}
+                    SessionStatus::Recording | SessionStatus::Saving => {}
                 }
             }
             let log = session::log_file(recording_id)
@@ -632,7 +636,9 @@ async fn wait_for_session_ready(
 
         if let Ok(session) = session::read_session(recording_id) {
             match session.status {
-                SessionStatus::Recording | SessionStatus::Stopped => return Ok(session),
+                SessionStatus::Recording | SessionStatus::Saving | SessionStatus::Stopped => {
+                    return Ok(session);
+                }
                 SessionStatus::Error => {
                     let _ = child.kill();
                     return Err(session
@@ -718,8 +724,23 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
             tracing::warn!(%error, "Could not record the storage warning in the session");
         }
     });
-    let (completed, stop_reason) =
-        finalize(actor, params.duration, false, Some(&stop_path), storage).await?;
+    let (completed, stop_reason) = finalize(
+        actor,
+        params.duration,
+        false,
+        Some(&stop_path),
+        storage,
+        |stop_reason: Option<StopReason>| {
+            let saving = Session {
+                status: SessionStatus::Saving,
+                ..recording_session(stop_reason.is_some())
+            };
+            if let Err(error) = session::write_session(&saving) {
+                tracing::warn!(%error, "Could not record in the session that the recording is saving");
+            }
+        },
+    )
+    .await?;
     crate::automation::run_recording_finished(
         completed.project_path(),
         automation_mode(params.recording_mode()),
@@ -764,7 +785,7 @@ impl RecordStopArgs {
     }
 
     async fn run_inner(self, format: OutputFormat) -> Result<(), String> {
-        let timeout = stop_timeout(self.timeout)?;
+        let timeout = self.timeout.map(stop_timeout).transpose()?;
         let session = resolve_session(self.id.as_deref(), self.path.as_deref())?;
         let id = session.recording_id.clone();
 
@@ -772,9 +793,8 @@ impl RecordStopArgs {
             return finish_stopped_session(format, &session);
         }
 
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or_else(|| "--timeout is too large".to_string())?;
+        let requested = Instant::now();
+        let deadlines = StopDeadlines::new(requested, timeout)?;
         session::request_stop(&id)?;
 
         loop {
@@ -791,13 +811,11 @@ impl RecordStopArgs {
                     }
                     return Err(error);
                 }
-                SessionStatus::Recording => {}
+                SessionStatus::Recording | SessionStatus::Saving => {}
             }
 
             if !current.worker_running() {
-                if session::read_session(&id)
-                    .is_ok_and(|latest| latest.status != SessionStatus::Recording)
-                {
+                if session::read_session(&id).is_ok_and(|latest| latest.status.is_final()) {
                     continue;
                 }
                 let recording_meta_exists = current.path.join("recording-meta.json").exists();
@@ -824,11 +842,12 @@ impl RecordStopArgs {
                 );
             }
 
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if deadlines.passed(current.status, now) {
                 session::terminate(&current);
                 return Err(format!(
                     "timed out after {}s waiting for recording '{id}' to stop",
-                    self.timeout
+                    now.saturating_duration_since(requested).as_secs()
                 ));
             }
 
@@ -866,6 +885,42 @@ fn errored_session_failure(session: &Session) -> (String, Option<&'static str>) 
         ErrorCode::StillFinishing => STILL_FINISHING_CODE,
     });
     (error, code)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StopDeadlines {
+    recording: Instant,
+    saving: Instant,
+}
+
+impl StopDeadlines {
+    fn new(requested: Instant, timeout: Option<Duration>) -> Result<Self, String> {
+        let after = |wait: Duration| {
+            requested
+                .checked_add(wait)
+                .ok_or_else(|| "--timeout is too large".to_string())
+        };
+        Ok(match timeout {
+            Some(timeout) => {
+                let at = after(timeout)?;
+                Self {
+                    recording: at,
+                    saving: at,
+                }
+            }
+            None => Self {
+                recording: after(RECORD_STOP_WAIT)?,
+                saving: after(RECORD_STOP_SAVING_WAIT)?,
+            },
+        })
+    }
+
+    fn passed(&self, status: SessionStatus, now: Instant) -> bool {
+        now >= match status {
+            SessionStatus::Saving => self.saving,
+            _ => self.recording,
+        }
+    }
 }
 
 fn stop_timeout(timeout: f64) -> Result<Duration, String> {
@@ -914,7 +969,7 @@ fn resolve_session(id: Option<&str>, path: Option<&Path>) -> Result<Session, Str
 fn select_active_session(sessions: Vec<Session>) -> Result<Session, String> {
     let (mut active, inactive): (Vec<Session>, Vec<Session>) = sessions
         .into_iter()
-        .filter(|s| s.status == SessionStatus::Recording)
+        .filter(|s| !s.status.is_final())
         .partition(Session::worker_running);
     if active.is_empty() {
         active = inactive;
@@ -968,6 +1023,7 @@ pub fn status(format: OutputFormat) -> Result<(), String> {
             for row in &rows {
                 let status = match row.status {
                     SessionStatus::Recording => "recording",
+                    SessionStatus::Saving => "saving",
                     SessionStatus::Stopped => "stopped",
                     SessionStatus::Error => "error",
                 };
@@ -984,12 +1040,12 @@ pub fn status(format: OutputFormat) -> Result<(), String> {
 }
 
 fn session_status_row(session: Session) -> SessionStatusRow {
-    let alive = session.status == SessionStatus::Recording && session.worker_running();
+    let alive = !session.status.is_final() && session.worker_running();
     session_status_row_with_alive(session, alive)
 }
 
 fn session_status_row_with_alive(session: Session, alive: bool) -> SessionStatusRow {
-    let process_gone = session.status == SessionStatus::Recording && !alive;
+    let process_gone = !session.status.is_final() && !alive;
     let status = if process_gone {
         SessionStatus::Error
     } else {
@@ -1305,6 +1361,7 @@ async fn finalize(
     interactive: bool,
     stop_file: Option<&Path>,
     storage: impl Future<Output = ()>,
+    saving: impl FnOnce(Option<StopReason>),
 ) -> Result<(CompletedRecording, Option<StopReason>), String> {
     let outcome = std::panic::AssertUnwindSafe(async {
         finalize_after_stop_trigger(
@@ -1322,6 +1379,7 @@ async fn finalize(
                     }
                 }
             },
+            saving,
             async { finalize_completed(actor.stop().await?).await },
         )
         .await
@@ -1347,6 +1405,7 @@ async fn finalize(
 async fn finalize_after_stop_trigger<T>(
     capture_done: impl Future<Output = Result<(), String>>,
     stop_requested: impl Future<Output = Option<StopReason>>,
+    saving: impl FnOnce(Option<StopReason>),
     finalize: impl Future<Output = Result<T, String>>,
 ) -> Result<(T, Option<StopReason>), String> {
     let capture_result = tokio::select! {
@@ -1354,6 +1413,7 @@ async fn finalize_after_stop_trigger<T>(
         result = capture_done => result.map(|()| None),
         stop_reason = stop_requested => Ok(stop_reason),
     };
+    saving(capture_result.as_ref().ok().copied().flatten());
     let finalized = finalize.await;
     let stop_reason = capture_result?;
     Ok((finalized?, stop_reason))
@@ -1777,11 +1837,38 @@ mod tests {
         let args = <Stop as clap::Parser>::try_parse_from(["stop"])
             .unwrap()
             .args;
-        let waits = stop_timeout(args.timeout).unwrap();
-        assert!(
-            waits >= STUDIO_FINISH_WAIT + Duration::from_secs(30),
-            "record stop waits {waits:?}"
-        );
+        let requested = Instant::now();
+        let timeout = args.timeout.map(stop_timeout).transpose().unwrap();
+        let deadlines = StopDeadlines::new(requested, timeout).unwrap();
+        assert!(!deadlines.passed(
+            SessionStatus::Recording,
+            requested + STUDIO_FINISH_WAIT + Duration::from_secs(30)
+        ));
+    }
+
+    #[test]
+    fn record_stop_keeps_waiting_for_a_recording_that_is_saving_up_to_its_save_ceiling() {
+        let requested = Instant::now();
+        let deadlines = StopDeadlines::new(requested, None).unwrap();
+        let past_the_default = requested + RECORD_STOP_WAIT;
+        assert!(deadlines.passed(SessionStatus::Recording, past_the_default));
+        assert!(!deadlines.passed(SessionStatus::Saving, past_the_default));
+        assert!(!deadlines.passed(
+            SessionStatus::Saving,
+            requested + studio_recording::STUDIO_SAVE_CEILING - Duration::from_secs(1)
+        ));
+        assert!(deadlines.passed(
+            SessionStatus::Saving,
+            requested + studio_recording::STUDIO_SAVE_CEILING
+        ));
+    }
+
+    #[test]
+    fn an_explicit_record_stop_timeout_also_ends_a_recording_that_is_saving() {
+        let requested = Instant::now();
+        let deadlines = StopDeadlines::new(requested, Some(Duration::from_secs(30))).unwrap();
+        assert!(!deadlines.passed(SessionStatus::Saving, requested + Duration::from_secs(29)));
+        assert!(deadlines.passed(SessionStatus::Saving, requested + Duration::from_secs(30)));
     }
 
     #[tokio::test]
@@ -1789,7 +1876,7 @@ mod tests {
         let args = RecordStopArgs {
             id: Some(format!("missing-{}", Uuid::new_v4())),
             path: None,
-            timeout: -1.0,
+            timeout: Some(-1.0),
             format: OutputFormat::Text,
         };
         let error = args.run_inner(OutputFormat::Text).await.unwrap_err();
@@ -2376,6 +2463,7 @@ mod tests {
         let result = finalize_after_stop_trigger(
             std::future::ready(Err("capture window disappeared".to_string())),
             std::future::pending(),
+            |_| {},
             async {
                 finalized.set(true);
                 Err::<(), _>("display".to_string())
@@ -2392,6 +2480,7 @@ mod tests {
         let result = finalize_after_stop_trigger(
             std::future::pending(),
             std::future::ready(None),
+            |_| {},
             std::future::ready(Ok(42)),
         )
         .await;
@@ -2404,6 +2493,7 @@ mod tests {
         let result = finalize_after_stop_trigger(
             std::future::pending(),
             std::future::ready(Some(StopReason::LowStorage)),
+            |_| {},
             std::future::ready(Ok(42)),
         )
         .await;
@@ -2412,10 +2502,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_triggered_stop_reports_saving_before_it_finalizes() {
+        let events = std::cell::RefCell::new(Vec::new());
+        let result = finalize_after_stop_trigger(
+            std::future::pending(),
+            std::future::ready(Some(StopReason::LowStorage)),
+            |reason| events.borrow_mut().push(format!("saving {reason:?}")),
+            async {
+                events.borrow_mut().push("finalized".to_string());
+                Ok(42)
+            },
+        )
+        .await;
+
+        assert_eq!(result.unwrap(), (42, Some(StopReason::LowStorage)));
+        assert_eq!(*events.borrow(), ["saving Some(LowStorage)", "finalized"]);
+    }
+
+    #[tokio::test]
     async fn completed_capture_finalizes_without_stop_request() {
         let result = finalize_after_stop_trigger(
             std::future::ready(Ok(())),
             std::future::pending(),
+            |_| {},
             std::future::ready(Ok(42)),
         )
         .await;
@@ -2428,6 +2537,7 @@ mod tests {
         let result = finalize_after_stop_trigger(
             std::future::pending(),
             std::future::ready(None),
+            |_| {},
             std::future::ready(Err::<(), _>("failed to finalize recording".to_string())),
         )
         .await;

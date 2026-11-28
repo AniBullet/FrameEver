@@ -158,13 +158,13 @@ fn build() -> Guide {
             },
             cmd(
                 "record stop",
-                "Finalize a detached recording by recordingId (or --path). Waits up to `--timeout` seconds (default 180, past the recording's own 120 s finish wait) before ending the recording process. Exits 3 after `stopped` with reason `lowStorage` when the recording stopped itself for low disk space; exits 1 with `error` code `stillFinishing` when a Windows Studio recording was still being written (`frameever export <path.ever>` recovers it).",
+                "Finalize a detached recording by recordingId (or --path). Waits up to `--timeout` seconds before ending the recording process. Without `--timeout` it waits 180 s (past the recording's own 120 s finish wait), and up to 600 s from the stop while the session status is `saving` (stopped and writing its files). Exits 3 after `stopped` with reason `lowStorage` when the recording stopped itself for low disk space; exits 1 with `error` code `stillFinishing` when a Windows Studio recording was still being written (`frameever export <path.ever>` recovers it).",
                 OutputMode::Ndjson,
                 &["stopped", "error"],
             ),
             cmd(
                 "record status",
-                "List active detached recording sessions.",
+                "List detached recording sessions with their status: recording, saving (stopped and writing its files), stopped or error.",
                 OutputMode::SingleJson,
                 &[],
             ),
