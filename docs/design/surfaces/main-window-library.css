@@ -613,6 +613,39 @@ main > section .seg {
 	background: var(--primary);
 }
 
+.job-bar.busy {
+	overflow: hidden;
+}
+
+.job-bar.busy b {
+	width: 30%;
+	animation: job-busy 1.4s ease-in-out infinite;
+}
+
+@keyframes job-busy {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(340%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.job-bar.busy b {
+		animation: none;
+	}
+}
+
+.menu button[disabled] {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.menu button[disabled]:hover {
+	background: transparent;
+}
+
 .scrub {
 	position: absolute;
 	left: 0;

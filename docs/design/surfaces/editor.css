@@ -2192,6 +2192,28 @@ input.zoomer {
 	color: var(--foreground);
 }
 
+.ed .lane-gen {
+	height: 22px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: var(--secondary);
+	color: var(--foreground);
+	font: inherit;
+	font-size: var(--text-small);
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.ed .lane-gen:hover {
+	background: var(--accent);
+}
+
+.ed .lane-gen[disabled] {
+	opacity: 0.4;
+	cursor: default;
+}
+
 .tx-note {
 	display: flex;
 	flex: none;

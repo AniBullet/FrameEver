@@ -1281,6 +1281,8 @@ const S = {
 	exStage: "form",
 	exDrawn: false,
 	noClips: false,
+	keysEmpty: false,
+	keysGen: false,
 	menu: null,
 	dialog: null,
 	playing: false,
@@ -1822,32 +1824,34 @@ const laneList = (t) => (t.id === "captions" && S.tx.empty ? S.manual : t.segs);
 const laneSegs = (t) =>
 	t.id === "video" && S.noClips
 		? `<div class="lane-empty">${FE.doodle("TICK", { width: 22, still: true })}${L("No clips yet", "还没有片段")}</div>`
-		: t.id === "captions" && S.tx.empty && S.manual.length === 0
-			? `<button class="lane-empty lane-add" data-act="tx-add">${icon("plus")}${L("Add caption at playhead", "在播放头处添加字幕")}</button>`
-			: laneList(t)
-					.map((seg, i) => {
-						const on = S.sel && S.sel.track === t.id && S.sel.i === i;
-						const tiny = (seg.e - seg.s) / TOTAL < 0.03;
-						const fill = TRACK_FILL[t.id]
-							? `background:var(--track-${TRACK_FILL[t.id]});color:var(--white);`
-							: "";
-						const clip = t.id === "video";
-						const body = clip
-							? `<span class="strip"></span><span class="strip-wave">${wave()}</span><b class="chip">${L(seg.l[0], seg.l[1])}${eqPreset() ? icon("sliders-horizontal") : ""}</b>`
-							: `${t.id === "audio" ? wave() : ""}<b>${seg.l[0] ? L(seg.l[0], seg.l[1]) : ""}</b>`;
-						return `<button class="seg-b ${on ? "on" : ""} ${tiny ? "tiny" : ""} ${clip ? "clip" : ""}" data-act="select" data-track="${t.id}" data-i="${i}" style="${fill}left:${(seg.s / TOTAL) * 100}%;width:calc(${((seg.e - seg.s) / TOTAL) * 100}% - 1px)">${body}</button>`;
-					})
-					.join("") +
-				(t.id === "video"
-					? [1, 2]
-							.map((i) => {
-								const left = `left:${(clipSegs[i].s / TOTAL) * 100}%`;
-								return S.trs[i]
-									? `<button class="tr-mark ${S.menu === "transition" && S.trAt === i ? "on" : ""}" data-act="tr" data-i="${i}" style="${left}" title="${pick(...TRANSITIONS[S.trs[i].kind])}"></button>`
-									: `<button class="tr-add" data-act="tr" data-i="${i}" style="${left}" title="${pick("Add transition", "添加转场")}">${icon("plus")}</button>`;
-							})
-							.join("")
-					: "");
+		: t.id === "keyboard" && S.keysEmpty
+			? `<div class="lane-empty"><span title="${pick("Turns the key presses saved with this recording into segments", "把这段录制保存的按键变成片段")}">${L("Keys pressed in this recording appear here", "这段录制里按下的键会出现在这里")}</span><button class="lane-gen" data-act="keys-gen" ${S.keysGen ? "disabled" : ""}>${S.keysGen ? L("Generating…", "正在生成…") : L("Generate keyboard segments", "生成按键片段")}</button></div>`
+			: t.id === "captions" && S.tx.empty && S.manual.length === 0
+				? `<button class="lane-empty lane-add" data-act="tx-add">${icon("plus")}${L("Add caption at playhead", "在播放头处添加字幕")}</button>`
+				: laneList(t)
+						.map((seg, i) => {
+							const on = S.sel && S.sel.track === t.id && S.sel.i === i;
+							const tiny = (seg.e - seg.s) / TOTAL < 0.03;
+							const fill = TRACK_FILL[t.id]
+								? `background:var(--track-${TRACK_FILL[t.id]});color:var(--white);`
+								: "";
+							const clip = t.id === "video";
+							const body = clip
+								? `<span class="strip"></span><span class="strip-wave">${wave()}</span><b class="chip">${L(seg.l[0], seg.l[1])}${eqPreset() ? icon("sliders-horizontal") : ""}</b>`
+								: `${t.id === "audio" ? wave() : ""}<b>${seg.l[0] ? L(seg.l[0], seg.l[1]) : ""}</b>`;
+							return `<button class="seg-b ${on ? "on" : ""} ${tiny ? "tiny" : ""} ${clip ? "clip" : ""}" data-act="select" data-track="${t.id}" data-i="${i}" style="${fill}left:${(seg.s / TOTAL) * 100}%;width:calc(${((seg.e - seg.s) / TOTAL) * 100}% - 1px)">${body}</button>`;
+						})
+						.join("") +
+					(t.id === "video"
+						? [1, 2]
+								.map((i) => {
+									const left = `left:${(clipSegs[i].s / TOTAL) * 100}%`;
+									return S.trs[i]
+										? `<button class="tr-mark ${S.menu === "transition" && S.trAt === i ? "on" : ""}" data-act="tr" data-i="${i}" style="${left}" title="${pick(...TRANSITIONS[S.trs[i].kind])}"></button>`
+										: `<button class="tr-add" data-act="tr" data-i="${i}" style="${left}" title="${pick("Add transition", "添加转场")}">${icon("plus")}</button>`;
+								})
+								.join("")
+						: "");
 const TRACK_FILL = {
 	zoom: "zoom",
 	captions: "text",
@@ -2252,6 +2256,19 @@ const renderViewRow = () => {
 						.join("")}</div>`
 		}
 		${
+			S.view === "export" || S.audioOnly
+				? ""
+				: `<div class="seg">${[
+						[false, "Keyboard segments", "有按键片段"],
+						[true, "Keys not generated", "按键未生成"],
+					]
+						.map(
+							([v, en, zh]) =>
+								`<button class="${S.keysEmpty === v ? "on" : ""}" data-pact="keys-empty" data-v="${v}">${L(en, zh)}</button>`,
+						)
+						.join("")}</div>`
+		}
+		${
 			S.view !== "export" && S.side === "transcript" && !inspected()
 				? `<div class="seg">${[
 						[false, "Transcribed", "已转写"],
@@ -2391,6 +2408,14 @@ const act = (el, event) => {
 			);
 			break;
 		}
+		case "keys-gen":
+			S.keysGen = true;
+			setTimeout(() => {
+				S.keysEmpty = false;
+				S.keysGen = false;
+				render();
+			}, 1200);
+			break;
 		case "tx-add": {
 			const segs = laneList(TRACKS.find((t) => t.id === "captions"));
 			const next = segs.find((seg) => seg.e > S.t);
@@ -2627,6 +2652,11 @@ const pact = (el) => {
 	if (d.pact === "display") S.display = d.v;
 	if (d.pact === "exst") setStage(d.v);
 	if (d.pact === "clips") S.noClips = d.v === "true";
+	if (d.pact === "keys-empty") {
+		S.keysEmpty = d.v === "true";
+		S.keysGen = false;
+		if (S.keysEmpty) S.shown.add("keyboard");
+	}
 	if (d.pact === "tx-empty") S.tx.empty = d.v === "true";
 	if (d.pact === "kind") {
 		S.audioOnly = d.v === "true";
@@ -2891,8 +2921,8 @@ const renderDocs = () => {
 		[
 			["Empty tracks", "空轨道"],
 			[
-				"Each lane says how to add its first segment. Zoom offers Add zooms automatically; 3D offers Auto scene. No clips yet draws TICK.",
-				"每条轨道说明如何添加第一段。缩放提供自动添加，3D 提供自动场景。“还没有片段”画 TICK。",
+				"Each lane says how to add its first segment. Zoom offers Add zooms automatically; 3D offers Auto scene. A recording with saved key presses but no keyboard segments shows the keyboard lane with Generate keyboard segments, which reads Generating… until the segments land; with no saved presses the lane stays hidden. No clips yet draws TICK.",
+				"每条轨道说明如何添加第一段。缩放提供自动添加，3D 提供自动场景。录制保存了按键、但还没有按键片段时，按键轨道显示“生成按键片段”，生成期间显示“正在生成…”，片段出现后消失；没有保存按键时不显示这条轨道。“还没有片段”画 TICK。",
 			],
 		],
 		[
@@ -3202,6 +3232,13 @@ const renderDocs = () => {
 			[
 				"Transcript header, the download button. Times follow the captions as they show after cuts and speed changes. A line under the header names the saved file",
 				"转写页头部的下载按钮。时间按剪辑和变速之后屏幕上显示的字幕计算。头部下方一行写出保存的文件名",
+			],
+		],
+		[
+			["Generate keyboard segments", "生成按键片段"],
+			[
+				"Keyboard › Generate keyboard segments, and the empty keyboard lane when the recording saved key presses. The lane's line has a tooltip with what it does",
+				"按键 › 生成按键片段；录制保存了按键时，也在空的按键轨道上。轨道上那句话的提示说明它做什么",
 			],
 		],
 		[

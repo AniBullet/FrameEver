@@ -459,6 +459,7 @@ const defaults = () => ({
 	firstLine: false,
 	place: "all",
 	pins: [1, 9],
+	saving: [],
 	folders: FOLDERS,
 	smart: SMART,
 	smartEditor: null,
@@ -468,6 +469,8 @@ const defaults = () => ({
 	sideShown: false,
 	narrow: false,
 });
+
+const SAVING_DELETE = ["Available once saved", "保存完成后可删除"];
 
 class MainWindow {
 	constructor(host, initial = {}, hooks = {}) {
@@ -650,22 +653,34 @@ class MainWindow {
 		return art(item.art);
 	}
 
+	anySaving() {
+		return this.s.selected.some((id) => this.s.saving.includes(id));
+	}
+
+	deleteLock() {
+		return this.anySaving()
+			? `disabled title="${pick(...SAVING_DELETE)}"`
+			: 'data-a="delete"';
+	}
+
 	tile(item) {
 		const on = this.s.selected.includes(item.id);
 		const k = KIND[item.kind];
 		const job = this.s.jobs?.[item.id];
+		const saving = this.s.saving.includes(item.id);
 		const pinned = this.s.pins.includes(item.id);
 		return `<div class="tile ${on ? "on" : ""} ${item.fresh ? "fresh" : ""}" data-a="item" data-id="${item.id}" draggable="true">
-			<span class="thumb">${this.cover(item)}<span class="corner tl">${icon(item.audioOnly ? "volume-2" : k.icon, "sm")}${pinned ? icon("flag", "sm") : ""}</span>${item.rebuilt ? `<span class="corner tr warn" title="${pick("Rebuilt from a damaged project file", "项目文件损坏，已重建")}">${icon("triangle-alert", "sm")}</span>` : item.exports.length ? `<span class="corner tr" title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}${item.dur ? `<span class="corner br tnum">${item.dur}</span>` : ""}${item.kind === "screenshot" ? "" : '<span class="scrub"></span>'}${item.fresh ? `<span class="tick-mark">${this.doodle("TICK", 20, `tick-${item.id}`)}</span>` : ""}${job === undefined ? "" : `<span class="job-bar"><b style="width:${job}%"></b></span>`}</span>
+			<span class="thumb">${this.cover(item)}<span class="corner tl">${icon(item.audioOnly ? "volume-2" : k.icon, "sm")}${pinned ? icon("flag", "sm") : ""}</span>${item.rebuilt ? `<span class="corner tr warn" title="${pick("Rebuilt from a damaged project file", "项目文件损坏，已重建")}">${icon("triangle-alert", "sm")}</span>` : item.exports.length ? `<span class="corner tr" title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}${item.dur ? `<span class="corner br tnum">${item.dur}</span>` : ""}${item.kind === "screenshot" ? "" : '<span class="scrub"></span>'}${item.fresh ? `<span class="tick-mark">${this.doodle("TICK", 20, `tick-${item.id}`)}</span>` : ""}${saving ? '<span class="job-bar busy"><b></b></span>' : job === undefined ? "" : `<span class="job-bar"><b style="width:${job}%"></b></span>`}</span>
 			<span class="name">${item.name}</span>
-			<span class="meta tnum">${job === undefined ? L(`${item.audioOnly ? "Audio" : k.name[0]} · ${item.size}`, `${item.audioOnly ? "音频" : k.name[1]} · ${item.size}`) : job === 0 ? L("Waiting", "等待中") : L(`Compressing… ${job}%`, `正在压缩… ${job}%`)}</span>
+			<span class="meta tnum">${saving ? L(`${k.name[0]} · Saving…`, `${k.name[1]} · 正在保存…`) : job === undefined ? L(`${item.audioOnly ? "Audio" : k.name[0]} · ${item.size}`, `${item.audioOnly ? "音频" : k.name[1]} · ${item.size}`) : job === 0 ? L("Waiting", "等待中") : L(`Compressing… ${job}%`, `正在压缩… ${job}%`)}</span>
 		</div>`;
 	}
 
 	row(item) {
 		const k = KIND[item.kind];
 		const job = this.s.jobs?.[item.id];
-		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${item.exports.length ? icon("check", "sm") : ""}</span><span class="dim">${job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
+		const saving = this.s.saving.includes(item.id);
+		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${item.exports.length ? icon("check", "sm") : ""}</span><span class="dim">${saving ? L("Saving…", "正在保存…") : job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
 	}
 
 	items() {
@@ -783,8 +798,11 @@ class MainWindow {
 		const exports = item.exports.length
 			? `<div><div class="subhead">${L("Exports", "导出")}</div>${item.exports.map((x) => `<div class="export-row ${x.gone ? "gone" : ""}"><span class="grow"><b>${x.file}</b><small class="tnum">${x.gone ? L("Not found", "找不到") : L(`${x.time[0]} · ${x.size}`, `${x.time[1]} · ${x.size}`)}</small></span><span class="row-actions">${x.gone ? `<button class="btn ghost sq" title="${pick("Remove from list", "从列表移除")}">${icon("x", "sm")}</button>` : `<button class="btn ghost sq" title="${pick("Open in default app", "用默认应用打开")}">${icon("external-link", "sm")}</button><button class="btn ghost sq" title="${pick("Show in folder", "在文件夹中显示")}">${icon("folder-open", "sm")}</button><button class="btn ghost sq" title="${pick("Copy", "复制")}">${icon("copy", "sm")}</button><button class="btn ghost sq" title="${pick("Delete file (Recycle Bin, with Undo)", "删除文件（进回收站，可撤销）")}">${icon("trash", "sm")}</button>`}</span></div>`).join("")}</div>`
 			: "";
+		const saving = this.s.saving.includes(item.id);
 		const tool = (name, en, zh, extra = "") =>
-			`<button class="btn ghost icon ${extra}" title="${pick(en, zh)}" aria-label="${pick(en, zh)}" ${extra === "del" ? 'data-a="delete"' : ""}>${icon(name)}</button>`;
+			extra === "del" && saving
+				? `<button class="btn ghost icon del" disabled title="${pick(...SAVING_DELETE)}" aria-label="${pick(en, zh)}">${icon(name)}</button>`
+				: `<button class="btn ghost icon ${extra}" title="${pick(en, zh)}" aria-label="${pick(en, zh)}" ${extra === "del" ? 'data-a="delete"' : ""}>${icon(name)}</button>`;
 		return `<aside class="detail"><div class="detail-scroll">
 			<div class="player">${this.s.playFailed ? `<div class="play-failed"><b>${L("Couldn't play this video", "无法播放此视频")}</b><span>${L("The file may be damaged. Try opening it in another player.", "文件可能已损坏。换个播放器打开试试。")}</span><button class="btn">${L("Try again", "再试一次")}</button></div>` : `<span class="thumb" data-a="preview">${this.cover(item)}${unedited ? `<span class="corner tl">${L("Unedited", "未编辑")}</span>` : ""}<span class="corner tr" title="${pick("Preview  Space", "预览  空格")}">${icon("maximize-2", "sm")}</span></span>`}${video ? `<div class="player-bar tnum"><button class="play-btn" data-a="play">${icon(this.s.playing ? "pause" : "play", "sm")}</button><div class="slider"><i></i><b style="width:24%"></b><u style="left:24%"></u></div><span>0:53 / ${item.dur}</span><button class="play-btn">${icon("volume-2", "sm")}</button></div>` : ""}</div>
 			<div class="head"><input class="name-edit" value="${item.name}" aria-label="${pick("Name", "名称")}"><div class="meta tnum">${meta}</div></div>
@@ -809,7 +827,7 @@ class MainWindow {
 				<button class="btn" ${compressible ? "" : "disabled"}>${icon("download")}${L(`Compress ${compressible}`, `压缩 ${compressible} 项`)}</button>
 				<button class="btn">${icon("folder-open")}${L("Show in folder", "在文件夹中显示")}</button>
 				<button class="btn">${icon("copy")}${L("Copy files", "复制文件")}</button>
-				<button class="btn" data-a="delete">${icon("trash")}${L("Delete…", "删除…")}</button>
+				<button class="btn" ${this.deleteLock()}>${icon("trash")}${L("Delete…", "删除…")}</button>
 				<button class="btn ghost" data-a="clear-selection">${L("Clear selection", "取消选择")}</button>
 			</div>
 		</div></aside>`;
@@ -1114,8 +1132,8 @@ class MainWindow {
 			kind === "f" ? this.s.folders.find((f) => f.id === id) : null;
 		const organize = `<button data-a="pin"><span class="grow">${pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶")}</span></button><button data-a="folder-menu"><span class="grow">${L("Add to folder", "加入文件夹")}</span>${icon("chevron-right", "sm")}</button>${inFolder ? `<button data-a="remove-member" data-v="${inFolder.id}">${L(`Remove from ${inFolder.name[0]}`, `移出“${inFolder.name[1]}”`)}</button>` : ""}<hr>`;
 		if (many)
-			return `<div class="menu context" style="${style}">${organize}<button>${L("Compress", "压缩")}</button><button>${L("Copy files", "复制文件")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" data-a="delete">${L("Delete…", "删除…")}</button></div>`;
-		return `<div class="menu context" style="${style}"><button><span class="grow">${L("Open", "打开")}</span>${kbd("Enter")}</button><button data-a="preview"><span class="grow">${L("Preview", "预览")}</span>${kbd("Space")}</button><hr>${organize}<button>${L("Export…", "导出…")}</button><button>${L("Compress", "压缩")}</button>${this.selectedItems()[0]?.kind === "instant" ? `<button data-a="gif">${L("Save as GIF…", "存为 GIF…")}</button>` : ""}<hr><button><span class="grow">${L("Rename", "重命名")}</span>${kbd("F2")}</button><button><span class="grow">${L("Copy file", "复制文件")}</span>${kbd("Ctrl", "C")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" data-a="delete"><span class="grow">${L("Delete…", "删除…")}</span>${kbd("Del")}</button></div>`;
+			return `<div class="menu context" style="${style}">${organize}<button>${L("Compress", "压缩")}</button><button>${L("Copy files", "复制文件")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" ${this.deleteLock()}>${L("Delete…", "删除…")}</button></div>`;
+		return `<div class="menu context" style="${style}"><button><span class="grow">${L("Open", "打开")}</span>${kbd("Enter")}</button><button data-a="preview"><span class="grow">${L("Preview", "预览")}</span>${kbd("Space")}</button><hr>${organize}<button>${L("Export…", "导出…")}</button><button>${L("Compress", "压缩")}</button>${this.selectedItems()[0]?.kind === "instant" ? `<button data-a="gif">${L("Save as GIF…", "存为 GIF…")}</button>` : ""}<hr><button><span class="grow">${L("Rename", "重命名")}</span>${kbd("F2")}</button><button><span class="grow">${L("Copy file", "复制文件")}</span>${kbd("Ctrl", "C")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" ${this.deleteLock()}><span class="grow">${L("Delete…", "删除…")}</span>${kbd("Del")}</button></div>`;
 	}
 
 	render() {
@@ -1704,7 +1722,7 @@ class MainWindow {
 			e.preventDefault();
 			this.step(e.key === "ArrowUp" && s.view === "grid" ? -3 : -1);
 		}
-		if (e.key === "Delete" && s.selected.length) {
+		if (e.key === "Delete" && s.selected.length && !this.anySaving()) {
 			if (e.shiftKey) this.remove();
 			else this.set({ dialog: { choice: 0 } });
 		}
@@ -1811,8 +1829,8 @@ const titles = {
 	states: [
 		"Library states",
 		"资源库的各种状态",
-		"Each tab opens the library window in one state, and each is still interactive. Compressed copies apply to Instant only; exports show inside their project, never as their own tile. Sort by date, name, size or duration, either way round, from the sort menu. In the list, click a column to sort by it and again to reverse it; type has the tabs instead. A new sort starts newest, A to Z, largest or longest first, and the sort survives a restart. Only date sorting groups by date.",
-		"每个标签打开资源库窗口的一种状态，都可以继续操作。压缩副本只用于 Instant 录制；导出显示在所属项目里，不单独成卡片。排序菜单可按日期、名称、大小或时长排序，升序降序都行。列表里点列头按这一列排序，再点一次反过来；类型用上面的分段筛选，不排序。换排序依据时默认最新、A 到 Z、最大或最长在前，排序跨启动记住。只有按日期排序时才分组。",
+		"Each tab opens the library window in one state, and each is still interactive. Compressed copies apply to Instant only; exports show inside their project, never as their own tile. A Studio recording whose stop runs late stays in the library while it saves: its card reads Saving… over a moving bar, and Delete is off in the details, the right-click menu and the Delete key until the save finishes, with Available once saved as its tooltip. There is no dialog or notice; the card turns into a normal one when the save lands. Sort by date, name, size or duration, either way round, from the sort menu. In the list, click a column to sort by it and again to reverse it; type has the tabs instead. A new sort starts newest, A to Z, largest or longest first, and the sort survives a restart. Only date sorting groups by date.",
+		"每个标签打开资源库窗口的一种状态，都可以继续操作。压缩副本只用于 Instant 录制；导出显示在所属项目里，不单独成卡片。停止较慢的工作室录制在保存期间也留在资源库里：卡片显示“正在保存…”和一条移动的进度条，详情、右键菜单和 Delete 键的删除都关闭，提示为“保存完成后可删除”，保存完成后才恢复。没有对话框或提示，保存好后卡片变回普通卡片。排序菜单可按日期、名称、大小或时长排序，升序降序都行。列表里点列头按这一列排序，再点一次反过来；类型用上面的分段筛选，不排序。换排序依据时默认最新、A 到 Z、最大或最长在前，排序跨启动记住。只有按日期排序时才分组。",
 	],
 	hand: [
 		"Hand-drawn touches",
@@ -1940,6 +1958,21 @@ const presets = {
 	list: { view: "list", selected: [4], anchor: 4 },
 	filtered: { status: ["exported"], selected: [1], anchor: 1 },
 	queue: { jobs: { 5: 42, 9: 0 } },
+	saving: {
+		items: [
+			{
+				...ITEMS[0],
+				name: "FrameEver_2026-11-29_10-12",
+				size: "—",
+				exports: [],
+			},
+			...ITEMS.slice(1),
+		],
+		saving: [1],
+		selected: [1],
+		anchor: 1,
+		context: { x: 420, y: 120 },
+	},
 	none_match: { query: "zzz" },
 	empty: { items: [] },
 	preview: { selected: [1], anchor: 1, preview: true },
@@ -1962,6 +1995,7 @@ tabRow(
 		["none", "Nothing selected", "无选中"],
 		["batch", "Several selected", "批量"],
 		["queue", "Compressing", "压缩队列"],
+		["saving", "Still saving", "仍在保存"],
 		["sort", "Sort menu", "排序菜单"],
 		["list", "List", "列表"],
 		["filtered", "Filtered", "筛选"],
