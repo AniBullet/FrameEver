@@ -626,6 +626,77 @@ fn export_rejects_duplicate_output() {
 }
 
 #[test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+fn export_succeeds_when_project_config_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("recording.ever");
+    write_test_media(&project.join("content/display.mp4"));
+    write_single_segment_meta(&project);
+    assert!(!project.join("project-config.json").exists());
+
+    let validate = run(&[
+        "project",
+        "validate",
+        project.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(validate.status.success(), "stderr: {}", stderr(&validate));
+    assert_eq!(parse_json(&validate)["valid"], true);
+
+    let output_path = dir.path().join("out.mp4");
+    let export = run(&[
+        "export",
+        project.to_str().unwrap(),
+        "--output",
+        output_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        export.status.success(),
+        "export should fall back to a default config like validate/inspect/config-get do,          but failed with stderr: {}",
+        stderr(&export)
+    );
+    assert!(
+        output_path.exists(),
+        "export reported success but wrote no file"
+    );
+}
+
+#[test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+fn export_succeeds_when_project_config_is_corrupted() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("recording.ever");
+    write_test_media(&project.join("content/display.mp4"));
+    write_single_segment_meta(&project);
+    std::fs::write(project.join("project-config.json"), b"{not valid json").unwrap();
+
+    let output_path = dir.path().join("out.mp4");
+    let export = run(&[
+        "export",
+        project.to_str().unwrap(),
+        "--output",
+        output_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        export.status.success(),
+        "export should fall back to a default config on an unreadable project-config.json,          but failed with stderr: {}",
+        stderr(&export)
+    );
+    assert!(
+        output_path.exists(),
+        "export reported success but wrote no file"
+    );
+    assert!(stderr(&export).contains("exporting with default settings"));
+    assert_eq!(
+        std::fs::read(project.join("project-config.json")).unwrap(),
+        b"{not valid json"
+    );
+}
+
+#[test]
 fn targets_mics_json_is_parseable() {
     let output = run(&["targets", "mics", "--format", "json"]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
@@ -1211,6 +1282,32 @@ fn setting_the_config_it_got_keeps_the_typed_text_in_the_project() {
     assert_eq!(segment["displayText"], TYPED_TEXT);
     assert_eq!(segment["keys"][0]["key"], "h");
     assert_eq!(segment["end"], 2.5);
+}
+
+fn write_test_media(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let made = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(path)
+        .output()
+        .expect("ffmpeg from target/ffmpeg/bin is on PATH");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
 }
 
 fn write_single_segment_meta(project: &Path) {

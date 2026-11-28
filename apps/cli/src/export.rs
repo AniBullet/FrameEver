@@ -9,7 +9,7 @@ use std::{
 
 use clap::{Args, ValueEnum};
 use frameever_export::{ExporterBase, ExporterBuilder, Mp4ExporterBase, make_cursor_only_project};
-use frameever_project::{RecordingMeta, RecordingMetaInner, XY};
+use frameever_project::{ProjectConfiguration, RecordingMeta, RecordingMetaInner, XY};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
@@ -494,9 +494,11 @@ impl Export {
             builder = builder.with_output_path(output_path);
         }
 
-        if settings.cursor_only() {
-            builder = builder.with_config(make_cursor_only_project(meta.project_config()));
-        }
+        builder = builder.with_config(if settings.cursor_only() {
+            make_cursor_only_project(meta.project_config())
+        } else {
+            export_project_config(&self.project_path, &meta)
+        });
 
         let fps = settings.fps();
         let exporter = settings.prepare(builder).await?;
@@ -1053,6 +1055,21 @@ async fn export_instant_project(
     Ok(())
 }
 
+fn export_project_config(project_path: &Path, meta: &RecordingMeta) -> ProjectConfiguration {
+    match ProjectConfiguration::load(project_path) {
+        Ok(config) => config,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Could not read project-config.json in {} ({error}); exporting with default settings.",
+                    project_path.display()
+                );
+            }
+            meta.project_config()
+        }
+    }
+}
+
 /// Render a project to its default output path with default settings (mp4, 1080p60, Maximum). Used by
 /// `cap upload --export` to glue record -> export -> upload into one step.
 pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, String> {
@@ -1066,9 +1083,12 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
 
     let fps = settings.fps();
     let force_ffmpeg_decoder = settings.force_ffmpeg_decoder();
+    let config = export_project_config(&project_path, &meta);
     let exporter = settings
         .prepare(
-            ExporterBase::builder(project_path).with_force_ffmpeg_decoder(force_ffmpeg_decoder),
+            ExporterBase::builder(project_path)
+                .with_config(config)
+                .with_force_ffmpeg_decoder(force_ffmpeg_decoder),
         )
         .await?;
 
