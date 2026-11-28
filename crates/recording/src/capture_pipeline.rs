@@ -334,6 +334,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         segment_tx: None,
                         overlays: FrameOverlays::default(),
                         finish_wait: Some(encoder_preferences.finish_wait()),
+                        offload_segment_bookkeeping: true,
                     })
                     .await
             }
@@ -386,6 +387,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 segment_tx,
                 overlays,
                 finish_wait: None,
+                offload_segment_bookkeeping: false,
             })
             .await
     }

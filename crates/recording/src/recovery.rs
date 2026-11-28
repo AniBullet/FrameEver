@@ -5171,13 +5171,7 @@ mod clean_studio_snapshot_tests {
         let project = directory.path();
         let mut encoder = SegmentedVideoEncoder::init(
             project.join(DISPLAY),
-            frameever_media_info::VideoInfo {
-                pixel_format: frameever_media_info::Pixel::NV12,
-                width: 320,
-                height: 240,
-                time_base: ffmpeg::Rational(1, 1_000_000),
-                frame_rate: ffmpeg::Rational(frame_rate as i32, 1),
-            },
+            display_video_info(frame_rate),
             SegmentedVideoEncoderConfig {
                 segment_duration: Duration::from_secs(1),
                 ..Default::default()
@@ -5185,16 +5179,35 @@ mod clean_studio_snapshot_tests {
         )
         .unwrap();
         for (index, time_us) in frame_times_us.into_iter().enumerate() {
-            let mut frame = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::NV12, 320, 240);
-            frame.data_mut(0).fill(32 + index as u8);
-            frame.data_mut(1).fill(128);
             encoder
-                .queue_frame(frame, Duration::from_micros(time_us))
+                .queue_frame(display_frame(index), Duration::from_micros(time_us))
                 .unwrap();
         }
         encoder.finish().unwrap();
         drop(encoder);
         assert!(project.join(FRAGMENT).is_file());
+        write_studio_project(project, status, frame_rate);
+        directory
+    }
+
+    fn display_video_info(frame_rate: u32) -> frameever_media_info::VideoInfo {
+        frameever_media_info::VideoInfo {
+            pixel_format: frameever_media_info::Pixel::NV12,
+            width: 320,
+            height: 240,
+            time_base: ffmpeg::Rational(1, 1_000_000),
+            frame_rate: ffmpeg::Rational(frame_rate as i32, 1),
+        }
+    }
+
+    fn display_frame(index: usize) -> ffmpeg::frame::Video {
+        let mut frame = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::NV12, 320, 240);
+        frame.data_mut(0).fill(32 + index as u8);
+        frame.data_mut(1).fill(128);
+        frame
+    }
+
+    fn write_studio_project(project: &Path, status: StudioRecordingStatus, frame_rate: u32) {
         RecordingMeta {
             platform: None,
             project_path: project.to_path_buf(),
@@ -5233,7 +5246,70 @@ mod clean_studio_snapshot_tests {
             br#"{"version":2,"segments":[{"trackFailures":[]}]}"#,
         )
         .unwrap();
-        directory
+    }
+
+    fn copy_project(from: &Path, to: &Path) {
+        for entry in fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                fs::create_dir_all(&target).unwrap();
+                copy_project(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_finds_the_segments_an_in_progress_manifest_never_listed() {
+        ffmpeg::init().unwrap();
+        let listed = tempfile::tempdir().unwrap();
+        let display = listed.path().join(DISPLAY);
+        let mut encoder = SegmentedVideoEncoder::init(
+            display.clone(),
+            display_video_info(30),
+            SegmentedVideoEncoderConfig::default(),
+        )
+        .unwrap();
+        let initial_manifest = fs::read(display.join("manifest.json")).unwrap();
+        for index in 0..180u64 {
+            encoder
+                .queue_frame(
+                    display_frame(index as usize),
+                    Duration::from_nanos(index * 1_000_000_000 / 30),
+                )
+                .unwrap();
+        }
+        drop(encoder);
+        assert_ne!(
+            fs::read(display.join("manifest.json")).unwrap(),
+            initial_manifest
+        );
+        write_studio_project(listed.path(), StudioRecordingStatus::InProgress, 30);
+
+        let unlisted = tempfile::tempdir().unwrap();
+        copy_project(listed.path(), unlisted.path());
+        fs::write(
+            unlisted.path().join(DISPLAY).join("manifest.json"),
+            &initial_manifest,
+        )
+        .unwrap();
+
+        let recovered = [&listed, &unlisted].map(|project| {
+            let recording = RecoveryManager::inspect_recording(project.path())
+                .expect("inspect should find recoverable fragments");
+            RecoveryManager::recover(&recording).expect("recovery should succeed");
+            let output = project.path().join(OUTPUT);
+            validate_recovered_track(&output, ffmpeg::media::Type::Video).unwrap();
+            (
+                frameever_enc_ffmpeg::remux::get_media_duration(&output).unwrap(),
+                fs::read(&output).unwrap(),
+            )
+        });
+
+        assert!(recovered[0].0 >= Duration::from_secs(4));
+        assert_eq!(recovered[0].0, recovered[1].0);
+        assert!(recovered[0].1 == recovered[1].1);
     }
 
     fn add_fragmented_audio(project: &Path, name: &str, blocks: i64) -> PathBuf {

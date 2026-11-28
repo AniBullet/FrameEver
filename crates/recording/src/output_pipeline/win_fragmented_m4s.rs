@@ -144,12 +144,12 @@ fn report_encode_result(
 
 fn finish_and_report_flush_failure(
     encoder: &mut SegmentedVideoEncoder,
-    timestamp: Duration,
     finish_label: &str,
     health_tx: &SharedHealthSender,
+    limit: Duration,
 ) -> anyhow::Result<()> {
     let result = encoder
-        .finish_with_timestamp(timestamp)
+        .finish_within(limit)
         .map_err(|error| anyhow!("{finish_label}: {error:#}"));
     if let Some(failure) = encoder.take_flush_failure() {
         warn!(
@@ -195,9 +195,9 @@ trait FinishableEncoderState {
     fn take_handle(&mut self) -> Option<JoinHandle<anyhow::Result<()>>>;
     fn finish_encoder(
         &self,
-        timestamp: Duration,
         finish_label: &str,
         health_tx: &SharedHealthSender,
+        limit: Duration,
     ) -> anyhow::Result<()>;
 }
 
@@ -214,13 +214,13 @@ impl FinishableEncoderState for EncoderState {
 
     fn finish_encoder(
         &self,
-        timestamp: Duration,
         finish_label: &str,
         health_tx: &SharedHealthSender,
+        limit: Duration,
     ) -> anyhow::Result<()> {
         match self.encoder.lock() {
             Ok(mut encoder) => {
-                finish_and_report_flush_failure(&mut encoder, timestamp, finish_label, health_tx)
+                finish_and_report_flush_failure(&mut encoder, finish_label, health_tx, limit)
             }
             Err(_) => Err(anyhow!(
                 "{finish_label}: encoder mutex poisoned - recording may be corrupt or incomplete"
@@ -242,13 +242,13 @@ impl FinishableEncoderState for CameraEncoderState {
 
     fn finish_encoder(
         &self,
-        timestamp: Duration,
         finish_label: &str,
         health_tx: &SharedHealthSender,
+        limit: Duration,
     ) -> anyhow::Result<()> {
         match self.encoder.lock() {
             Ok(mut encoder) => {
-                finish_and_report_flush_failure(&mut encoder, timestamp, finish_label, health_tx)
+                finish_and_report_flush_failure(&mut encoder, finish_label, health_tx, limit)
             }
             Err(_) => Err(anyhow!(
                 "{finish_label}: encoder mutex poisoned - recording may be corrupt or incomplete"
@@ -259,7 +259,6 @@ impl FinishableEncoderState for CameraEncoderState {
 
 fn finish_segmented_encoder_impl(
     state: &mut impl FinishableEncoderState,
-    timestamp: Duration,
     thread_label: &str,
     finish_label: &str,
     health_tx: &SharedHealthSender,
@@ -278,9 +277,7 @@ fn finish_segmented_encoder_impl(
         BlockingThreadFinish::TimedOut(error) => return Err(error),
     };
 
-    let finalize_error = state
-        .finish_encoder(timestamp, finish_label, health_tx)
-        .err();
+    let finalize_error = state.finish_encoder(finish_label, health_tx, limit).err();
 
     match (thread_error, finalize_error) {
         (None, None) => Ok(()),
@@ -314,6 +311,7 @@ pub struct WindowsFragmentedM4SMuxer {
     health_tx: SharedHealthSender,
     overlays: FrameOverlays,
     finish_wait: Option<EncoderFinishWait>,
+    offload_segment_bookkeeping: bool,
     stop_cut: Option<super::core::StopCut>,
 }
 
@@ -330,6 +328,7 @@ pub struct WindowsFragmentedM4SMuxerConfig {
     >,
     pub overlays: FrameOverlays,
     pub finish_wait: Option<EncoderFinishWait>,
+    pub offload_segment_bookkeeping: bool,
 }
 
 impl Default for WindowsFragmentedM4SMuxerConfig {
@@ -345,6 +344,7 @@ impl Default for WindowsFragmentedM4SMuxerConfig {
             segment_tx: None,
             overlays: FrameOverlays::default(),
             finish_wait: None,
+            offload_segment_bookkeeping: false,
         }
     }
 }
@@ -393,6 +393,7 @@ impl Muxer for WindowsFragmentedM4SMuxer {
             health_tx: SharedHealthSender::new(),
             overlays: config.overlays,
             finish_wait: config.finish_wait,
+            offload_segment_bookkeeping: config.offload_segment_bookkeeping,
             stop_cut: super::core::StopCut::current(),
         };
 
@@ -409,11 +410,10 @@ impl Muxer for WindowsFragmentedM4SMuxer {
         }
     }
 
-    fn finish(&mut self, timestamp: Duration) -> anyhow::Result<anyhow::Result<()>> {
+    fn finish(&mut self, _timestamp: Duration) -> anyhow::Result<anyhow::Result<()>> {
         if let Some(mut state) = self.state.take()
             && let Err(error) = finish_segmented_encoder_impl(
                 &mut state,
-                timestamp,
                 "Windows M4S encoder",
                 "Failed to finish segmented encoder",
                 &self.health_tx,
@@ -460,6 +460,11 @@ impl WindowsFragmentedM4SMuxer {
         )?;
         if let Some(callback) = &self.disk_space_callback {
             encoder.set_disk_space_callback(callback.clone());
+        }
+        if self.offload_segment_bookkeeping
+            && let Err(error) = encoder.offload_segment_bookkeeping()
+        {
+            warn!(%error, "Segment bookkeeping thread unavailable, keeping it on the encoder thread");
         }
         if let Some(tx) = self.segment_tx.take() {
             encoder.set_segment_callback(tx);
@@ -774,6 +779,7 @@ pub struct WindowsFragmentedM4SCameraMuxer {
     disk_space_callback: Option<DiskSpaceCallback>,
     health_tx: SharedHealthSender,
     finish_wait: Option<EncoderFinishWait>,
+    offload_segment_bookkeeping: bool,
     stop_cut: Option<super::core::StopCut>,
 }
 
@@ -785,6 +791,7 @@ pub struct WindowsFragmentedM4SCameraMuxerConfig {
     pub shared_pause_state: Option<SharedPauseState>,
     pub disk_space_callback: Option<DiskSpaceCallback>,
     pub finish_wait: Option<EncoderFinishWait>,
+    pub offload_segment_bookkeeping: bool,
 }
 
 impl Default for WindowsFragmentedM4SCameraMuxerConfig {
@@ -797,6 +804,7 @@ impl Default for WindowsFragmentedM4SCameraMuxerConfig {
             shared_pause_state: None,
             disk_space_callback: None,
             finish_wait: None,
+            offload_segment_bookkeeping: false,
         }
     }
 }
@@ -843,6 +851,7 @@ impl Muxer for WindowsFragmentedM4SCameraMuxer {
             disk_space_callback: config.disk_space_callback,
             health_tx: SharedHealthSender::new(),
             finish_wait: config.finish_wait,
+            offload_segment_bookkeeping: config.offload_segment_bookkeeping,
             stop_cut: super::core::StopCut::current(),
         };
 
@@ -859,11 +868,10 @@ impl Muxer for WindowsFragmentedM4SCameraMuxer {
         }
     }
 
-    fn finish(&mut self, timestamp: Duration) -> anyhow::Result<anyhow::Result<()>> {
+    fn finish(&mut self, _timestamp: Duration) -> anyhow::Result<anyhow::Result<()>> {
         if let Some(mut state) = self.state.take()
             && let Err(error) = finish_segmented_encoder_impl(
                 &mut state,
-                timestamp,
                 "Windows M4S camera encoder",
                 "Failed to finish camera segmented encoder",
                 &self.health_tx,
@@ -952,6 +960,11 @@ impl WindowsFragmentedM4SCameraMuxer {
         )?;
         if let Some(callback) = &self.disk_space_callback {
             encoder.set_disk_space_callback(callback.clone());
+        }
+        if self.offload_segment_bookkeeping
+            && let Err(error) = encoder.offload_segment_bookkeeping()
+        {
+            warn!(%error, "Camera segment bookkeeping thread unavailable, keeping it on the encoder thread");
         }
         let encoder = Arc::new(Mutex::new(encoder));
         let encoder_clone = encoder.clone();
@@ -1253,9 +1266,9 @@ mod tests {
 
         fn finish_encoder(
             &self,
-            _: Duration,
             _: &str,
             _: &SharedHealthSender,
+            _: Duration,
         ) -> anyhow::Result<()> {
             Ok(())
         }
@@ -1273,7 +1286,6 @@ mod tests {
             let started = std::time::Instant::now();
             let error = finish_segmented_encoder_impl(
                 &mut ExitedEncoder(Some(thread)),
-                Duration::ZERO,
                 "test encoder",
                 "Failed to finish test encoder",
                 &SharedHealthSender::new(),
