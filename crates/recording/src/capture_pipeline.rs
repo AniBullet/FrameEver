@@ -319,6 +319,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                     })
                     .await
             } else {
+                let frame_accounting = screen_capture.frame_accounting();
                 OutputPipeline::builder(fragments_dir)
                     .with_video::<screen_capture::VideoSource>(screen_capture)
                     .with_timestamps(start_time)
@@ -335,6 +336,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         overlays: FrameOverlays::default(),
                         finish_wait: Some(encoder_preferences.finish_wait()),
                         offload_segment_bookkeeping: true,
+                        frame_accounting: Some(frame_accounting),
                     })
                     .await
             }
@@ -388,6 +390,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 overlays,
                 finish_wait: None,
                 offload_segment_bookkeeping: false,
+                frame_accounting: None,
             })
             .await
     }

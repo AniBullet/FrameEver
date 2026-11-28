@@ -767,6 +767,23 @@ impl Actor {
                 return Err(self.preserve_failure_evidence(error));
             }
         };
+        let recording = CompletedRecording {
+            screen_frames: self.segment_factory.screen_frames.totals(),
+            ..recording
+        };
+        if let Some(frames) = &recording.screen_frames {
+            info!(
+                path = %recording.project_path.display(),
+                displayed = frames.displayed,
+                written = frames.written,
+                lost = frames.lost(),
+                lost_pct = format!("{:.2}%", frames.lost_pct()),
+                lost_in_capture = frames.lost_in_capture,
+                lost_before_encoder = frames.lost_before_encoder,
+                lost_in_encoder = frames.lost_in_encoder,
+                "Screen frame totals at stop"
+            );
+        }
 
         if !self.all_tracks_stopped {
             return Err(self.preserve_failure_evidence(anyhow!(UNCONFIRMED_CAPTURE_CLEANUP)));
@@ -2879,6 +2896,7 @@ struct SegmentPipelineFactory {
     encoder_preferences: crate::capture_pipeline::EncoderPreferences,
     live_camera: Option<sources::CameraTrackInput>,
     segment_cameras: Vec<String>,
+    screen_frames: screen_capture::frame_accounting::ScreenFrameLedger,
 }
 
 impl SegmentPipelineFactory {
@@ -2913,6 +2931,7 @@ impl SegmentPipelineFactory {
             encoder_preferences: crate::capture_pipeline::EncoderPreferences::new(),
             live_camera: None,
             segment_cameras: Vec::new(),
+            screen_frames: Default::default(),
         }
     }
 
@@ -2944,6 +2963,8 @@ impl SegmentPipelineFactory {
                 Timestamps::now(),
                 #[cfg(windows)]
                 self.encoder_preferences.clone(),
+                #[cfg(windows)]
+                &self.screen_frames,
             )
             .await
         };
@@ -3088,6 +3109,7 @@ async fn create_segment_pipeline(
     quality: crate::StudioQuality,
     start_time: Timestamps,
     #[cfg(windows)] encoder_preferences: crate::capture_pipeline::EncoderPreferences,
+    #[cfg(windows)] screen_frames: &screen_capture::frame_accounting::ScreenFrameLedger,
 ) -> anyhow::Result<Pipeline> {
     #[cfg(windows)]
     let d3d_device = crate::capture_pipeline::create_d3d_device()
@@ -3217,6 +3239,8 @@ async fn create_segment_pipeline(
         );
 
         let (capture_source, system_audio) = screen_config.to_sources().await?;
+        #[cfg(windows)]
+        screen_frames.register(capture_source.frame_accounting());
 
         let screen = ScreenCaptureMethod::make_studio_mode_pipeline(
             capture_source,
@@ -4935,6 +4959,79 @@ mod tests {
                 };
                 assert_eq!(inner.segments.len(), 2);
             }
+        }
+
+        struct CountScreenFrames(Arc<screen_capture::frame_accounting::ScreenFrameAccounting>);
+
+        impl Message<CountScreenFrames> for Actor {
+            type Reply = ();
+
+            async fn handle(
+                &mut self,
+                message: CountScreenFrames,
+                _: &mut Context<Self, Self::Reply>,
+            ) -> Self::Reply {
+                self.segment_factory.screen_frames.register(message.0);
+            }
+        }
+
+        fn counted_segment(
+            attached: bool,
+            real_frames: u64,
+            unwritten: u64,
+        ) -> Arc<screen_capture::frame_accounting::ScreenFrameAccounting> {
+            let segment =
+                Arc::new(screen_capture::frame_accounting::ScreenFrameAccounting::default());
+            if attached {
+                segment.attach();
+            }
+            for _ in 0..real_frames {
+                segment.record_accepted(Default::default(), true);
+                segment.record_handed_to_encoder(false);
+                segment.record_encoded(false, true, None);
+            }
+            segment.record_finished(Some(real_frames - unwritten));
+            segment
+        }
+
+        #[tokio::test]
+        async fn stop_reports_the_screen_frames_of_every_counted_segment() {
+            let no_resume: ResumeTestFactory =
+                Arc::new(|_, _| async { Err(anyhow!("this test does not resume")) }.boxed());
+            let temp = tempfile::tempdir().unwrap();
+            let handle = paused_handle(temp.path(), no_resume.clone());
+            for segment in [
+                counted_segment(true, 300, 0),
+                counted_segment(false, 500, 500),
+                counted_segment(true, 120, 3),
+            ] {
+                handle
+                    .actor_ref
+                    .ask(CountScreenFrames(segment))
+                    .await
+                    .unwrap();
+            }
+            let completed = handle
+                .stop_with_intent(StudioStopIntent::Preserve)
+                .await
+                .result
+                .unwrap();
+            let frames = completed
+                .screen_frames
+                .expect("segments a muxer counted are reported at stop");
+            assert_eq!(frames.displayed, 420);
+            assert_eq!(frames.written, 417);
+            assert_eq!(frames.lost_in_encoder, 3);
+            assert_eq!(frames.lost(), 3, "a segment no muxer counted adds nothing");
+
+            let uncounted = tempfile::tempdir().unwrap();
+            let handle = paused_handle(uncounted.path(), no_resume);
+            let completed = handle
+                .stop_with_intent(StudioStopIntent::Preserve)
+                .await
+                .result
+                .unwrap();
+            assert_eq!(completed.screen_frames, None);
         }
 
         #[tokio::test]

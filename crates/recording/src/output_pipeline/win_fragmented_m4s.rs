@@ -8,7 +8,10 @@ use crate::{
     AudioFrame, AudioMuxer, Muxer, SharedPauseState, TaskPool, VideoMuxer,
     frame_overlays::FrameOverlays,
     output_pipeline::{NativeCameraFrame, camera_frame_to_ffmpeg},
-    screen_capture,
+    screen_capture::{
+        self,
+        frame_accounting::{FrameLossCarry, LossWindow, ScreenFrameAccounting, ScreenFrameTotals},
+    },
 };
 use anyhow::{Context, anyhow};
 use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
@@ -21,7 +24,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{RecvTimeoutError, SyncSender, sync_channel},
     },
     thread::JoinHandle,
@@ -162,6 +165,42 @@ fn finish_and_report_flush_failure(
         });
     }
     result
+}
+
+fn warn_frame_loss(lost: ScreenFrameTotals, health_tx: &SharedHealthSender) {
+    warn!(
+        displayed = lost.displayed,
+        lost = lost.lost(),
+        lost_pct = format!("{:.1}%", lost.lost_pct()),
+        lost_in_capture = lost.lost_in_capture,
+        lost_before_encoder = lost.lost_before_encoder,
+        lost_in_encoder = lost.lost_in_encoder,
+        "Screen recording is losing frames"
+    );
+    health_tx.emit(PipelineHealthEvent::FramesLost {
+        source: "screen".to_string(),
+        displayed: lost.displayed,
+        lost_in_capture: lost.lost_in_capture,
+        lost_before_encoder: lost.lost_before_encoder,
+        lost_in_encoder: lost.lost_in_encoder,
+    });
+}
+
+fn log_frame_totals(accounting: &ScreenFrameAccounting, path: &std::path::Path) {
+    let totals = accounting.totals();
+    info!(
+        path = %path.display(),
+        displayed = totals.displayed,
+        delivered = totals.delivered,
+        handed_to_encoder = totals.handed_to_encoder,
+        written = totals.written,
+        lost = totals.lost(),
+        lost_pct = format!("{:.2}%", totals.lost_pct()),
+        lost_in_capture = totals.lost_in_capture,
+        lost_before_encoder = totals.lost_before_encoder,
+        lost_in_encoder = totals.lost_in_encoder,
+        "Screen frame accounting"
+    );
 }
 
 const ENCODER_FINISH_LIMIT: Duration = Duration::from_secs(5);
@@ -313,6 +352,9 @@ pub struct WindowsFragmentedM4SMuxer {
     finish_wait: Option<EncoderFinishWait>,
     offload_segment_bookkeeping: bool,
     stop_cut: Option<super::core::StopCut>,
+    frame_accounting: Option<Arc<ScreenFrameAccounting>>,
+    encoder_packets: Option<Arc<AtomicU64>>,
+    loss_window: LossWindow,
 }
 
 pub struct WindowsFragmentedM4SMuxerConfig {
@@ -329,6 +371,7 @@ pub struct WindowsFragmentedM4SMuxerConfig {
     pub overlays: FrameOverlays,
     pub finish_wait: Option<EncoderFinishWait>,
     pub offload_segment_bookkeeping: bool,
+    pub frame_accounting: Option<Arc<ScreenFrameAccounting>>,
 }
 
 impl Default for WindowsFragmentedM4SMuxerConfig {
@@ -345,6 +388,7 @@ impl Default for WindowsFragmentedM4SMuxerConfig {
             overlays: FrameOverlays::default(),
             finish_wait: None,
             offload_segment_bookkeeping: false,
+            frame_accounting: None,
         }
     }
 }
@@ -372,6 +416,9 @@ impl Muxer for WindowsFragmentedM4SMuxer {
         let pause = config
             .shared_pause_state
             .unwrap_or_else(|| SharedPauseState::new(pause_flag));
+        if let Some(accounting) = &config.frame_accounting {
+            accounting.attach();
+        }
 
         let mut muxer = Self {
             timed_fragments: config.timed_fragments,
@@ -395,6 +442,9 @@ impl Muxer for WindowsFragmentedM4SMuxer {
             finish_wait: config.finish_wait,
             offload_segment_bookkeeping: config.offload_segment_bookkeeping,
             stop_cut: super::core::StopCut::current(),
+            frame_accounting: config.frame_accounting,
+            encoder_packets: None,
+            loss_window: LossWindow::default(),
         };
 
         muxer.start_encoder()?;
@@ -411,19 +461,29 @@ impl Muxer for WindowsFragmentedM4SMuxer {
     }
 
     fn finish(&mut self, _timestamp: Duration) -> anyhow::Result<anyhow::Result<()>> {
-        if let Some(mut state) = self.state.take()
-            && let Err(error) = finish_segmented_encoder_impl(
+        let result = match self.state.take() {
+            Some(mut state) => finish_segmented_encoder_impl(
                 &mut state,
                 "Windows M4S encoder",
                 "Failed to finish segmented encoder",
                 &self.health_tx,
                 EncoderFinishWait::limit(self.finish_wait.as_ref()),
-            )
-        {
-            return Ok(Err(error));
+            ),
+            None => Ok(()),
+        };
+        if let Some(accounting) = &self.frame_accounting {
+            accounting.record_finished(
+                self.encoder_packets
+                    .as_ref()
+                    .map(|packets| packets.load(Ordering::Relaxed)),
+            );
+            if let Some(lost) = self.loss_window.finish(accounting.totals()) {
+                warn_frame_loss(lost, &self.health_tx);
+            }
+            log_frame_totals(accounting, &self.base_path);
         }
 
-        Ok(Ok(()))
+        Ok(result)
     }
 
     fn set_health_sender(&mut self, tx: HealthSender) {
@@ -469,6 +529,7 @@ impl WindowsFragmentedM4SMuxer {
         if let Some(tx) = self.segment_tx.take() {
             encoder.set_segment_callback(tx);
         }
+        self.encoder_packets = Some(encoder.packets_written_counter());
         let encoder = Arc::new(Mutex::new(encoder));
         let encoder_clone = encoder.clone();
 
@@ -477,6 +538,7 @@ impl WindowsFragmentedM4SMuxer {
         let base_path = self.base_path.clone();
         let pause_flag = self.pause.flag();
         let stop_cut = self.stop_cut.clone();
+        let frame_accounting = self.frame_accounting.clone();
         let mut baker = std::mem::take(&mut self.overlays).baker();
         if let Some(baker) = &mut baker {
             baker.expect_frames_of((video_config.width, video_config.height));
@@ -519,6 +581,7 @@ impl WindowsFragmentedM4SMuxer {
 
                 let encode_frame_fn = |ffmpeg_frame: ffmpeg::frame::Video,
                                        timestamp: Duration,
+                                       repeat: bool,
                                        slow_encode_count: &mut u32,
                                        total_frames: &mut u64,
                                        encoder: &Arc<Mutex<SegmentedVideoEncoder>>|
@@ -528,14 +591,22 @@ impl WindowsFragmentedM4SMuxer {
                     let encoded = match encoder.lock() {
                         Ok(mut enc) => {
                             let result = enc.queue_frame(ffmpeg_frame, timestamp);
-                            report_encode_result(
+                            let encoded = report_encode_result(
                                 &mut enc,
                                 result,
                                 &encode_failures,
                                 &encode_drops,
                                 &health_tx,
                                 "screen",
-                            )
+                            );
+                            if let Some(accounting) = &frame_accounting {
+                                accounting.record_encoded(
+                                    repeat,
+                                    encoded,
+                                    Some(enc.packets_written()),
+                                );
+                            }
+                            encoded
                         }
                         Err(_) => {
                             return Err(anyhow!(
@@ -578,19 +649,27 @@ impl WindowsFragmentedM4SMuxer {
 
                     let convert_start = std::time::Instant::now();
 
-                    let (ffmpeg_frame, timestamp) = match pacer.next(&video_rx, &pause_flag) {
+                    let (ffmpeg_frame, timestamp, repeat) = match pacer.next(&video_rx, &pause_flag)
+                    {
                         Paced::Frame(frame, ts) => match frame.as_ffmpeg() {
                             Ok(mut f) => {
                                 if let Some(baker) = &mut baker {
                                     baker.captured(&mut f, std::time::Instant::now());
                                 }
                                 last_ffmpeg_frame = Some(reference_video_frame(&f));
-                                (Some(f), ts)
+                                (Some(f), ts, false)
                             }
                             Err(e) => {
                                 warn!("Failed to convert D3D11 frame: {e:?}");
+                                if let Some(accounting) = &frame_accounting {
+                                    accounting.record_encoded(false, false, None);
+                                }
                                 duplicated_frames += 1;
-                                (last_ffmpeg_frame.as_ref().map(reference_video_frame), ts)
+                                (
+                                    last_ffmpeg_frame.as_ref().map(reference_video_frame),
+                                    ts,
+                                    true,
+                                )
                             }
                         },
                         Paced::Repeat(ts) => {
@@ -604,9 +683,9 @@ impl WindowsFragmentedM4SMuxer {
                             match repainted {
                                 Some(frame) => {
                                     last_ffmpeg_frame = Some(reference_video_frame(&frame));
-                                    (Some(frame), ts)
+                                    (Some(frame), ts, true)
                                 }
-                                None => (Some(reference_video_frame(f)), ts),
+                                None => (Some(reference_video_frame(f)), ts, true),
                             }
                         }
                         Paced::End => {
@@ -616,8 +695,8 @@ impl WindowsFragmentedM4SMuxer {
 
                             loop {
                                 match video_rx.recv_timeout(Duration::from_millis(10)) {
-                                    Ok(Some((frame, ts))) => {
-                                        if let Ok(mut f) = frame.as_ffmpeg() {
+                                    Ok(Some((frame, ts))) => match frame.as_ffmpeg() {
+                                        Ok(mut f) => {
                                             if let Some(baker) = &mut baker {
                                                 baker.captured(&mut f, std::time::Instant::now());
                                             }
@@ -626,6 +705,7 @@ impl WindowsFragmentedM4SMuxer {
                                             if let Err(e) = encode_frame_fn(
                                                 f,
                                                 normalized_ts,
+                                                false,
                                                 &mut slow_encode_count,
                                                 &mut total_frames,
                                                 &encoder_clone,
@@ -635,7 +715,12 @@ impl WindowsFragmentedM4SMuxer {
                                             }
                                             drained += 1;
                                         }
-                                    }
+                                        Err(_) => {
+                                            if let Some(accounting) = &frame_accounting {
+                                                accounting.record_encoded(false, false, None);
+                                            }
+                                        }
+                                    },
                                     Ok(None) => break,
                                     Err(RecvTimeoutError::Timeout) => {
                                         if drain_start.elapsed() > drain_timeout {
@@ -675,6 +760,7 @@ impl WindowsFragmentedM4SMuxer {
                     if let Err(e) = encode_frame_fn(
                         ffmpeg_frame,
                         normalized_ts,
+                        repeat,
                         &mut slow_encode_count,
                         &mut total_frames,
                         &encoder_clone,
@@ -738,15 +824,31 @@ impl VideoMuxer for WindowsFragmentedM4SMuxer {
             return Ok(());
         };
 
+        let accounting = self.frame_accounting.as_deref();
+        if let Some(accounting) = accounting {
+            accounting.record_accepted(FrameLossCarry::default(), true);
+        }
+
         if let Some(state) = &self.state {
             match state.video_tx.send(Some((frame.frame, adjusted_timestamp))) {
                 Ok(()) => {
                     self.frame_drops.record_frame();
+                    if let Some(accounting) = accounting {
+                        accounting.record_handed_to_encoder(false);
+                    }
                 }
                 Err(_) => {
                     return Err(anyhow!("Windows M4S encoder channel disconnected"));
                 }
             }
+        }
+
+        if let Some(accounting) = accounting
+            && let Some(lost) = self
+                .loss_window
+                .observe(std::time::Instant::now(), accounting.totals())
+        {
+            warn_frame_loss(lost, &self.health_tx);
         }
 
         Ok(())

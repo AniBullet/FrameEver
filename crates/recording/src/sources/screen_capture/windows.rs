@@ -1,6 +1,10 @@
 use crate::{
     AudioFrame, SetupCtx, output_pipeline,
-    screen_capture::{ScreenCaptureConfig, ScreenCaptureFormat, cadence::FrameCadenceGate},
+    screen_capture::{
+        ScreenCaptureConfig, ScreenCaptureFormat,
+        cadence::FrameCadenceGate,
+        frame_accounting::{FrameLossCarry, ScreenFrameAccounting},
+    },
 };
 use ::windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
@@ -410,6 +414,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 window_id: self.config.window.clone(),
                 settings,
                 d3d_device: self.d3d_device.clone(),
+                frame_accounting: Arc::new(ScreenFrameAccounting::default()),
             },
             self.system_audio.then_some(SystemAudioSourceConfig),
         ))
@@ -428,7 +433,15 @@ pub struct VideoSourceConfig {
     window_id: Option<WindowId>,
     settings: scap_direct3d::Settings,
     pub d3d_device: ID3D11Device,
+    frame_accounting: Arc<ScreenFrameAccounting>,
 }
+
+impl VideoSourceConfig {
+    pub fn frame_accounting(&self) -> Arc<ScreenFrameAccounting> {
+        self.frame_accounting.clone()
+    }
+}
+
 pub struct VideoSource {
     video_info: VideoInfo,
     ctrl_tx: std::sync::mpsc::SyncSender<VideoControl>,
@@ -517,6 +530,7 @@ struct CreateCapturerParams<'a> {
     scaled_frame_count: Arc<AtomicU32>,
     stall_health_tx: output_pipeline::HealthSender,
     first_frame: FirstScreenFrame,
+    frame_accounting: Arc<ScreenFrameAccounting>,
 }
 
 fn create_d3d_capturer(
@@ -552,6 +566,7 @@ fn create_d3d_capturer(
             let scaled_frame_count = params.scaled_frame_count.clone();
             let stall_health_tx = params.stall_health_tx.clone();
             let first_frame = params.first_frame.clone();
+            let frame_accounting = params.frame_accounting.clone();
             move |frame| {
                 let result = (|| {
                 let capture_time = frame.inner().SystemRelativeTime()?;
@@ -577,6 +592,7 @@ fn create_d3d_capturer(
                     if frame_width != expected_width || frame_height != expected_height {
                         let Ok(mut scaler_guard) = frame_scaler.lock() else {
                             video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
+                            frame_accounting.record_callback_dropped(FrameLossCarry::default());
                             return Ok(());
                         };
 
@@ -602,6 +618,7 @@ fn create_d3d_capturer(
                             }
                             None => {
                                 video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
+                                frame_accounting.record_callback_dropped(FrameLossCarry::default());
                                 return Ok(());
                             }
                         }
@@ -632,8 +649,11 @@ fn create_d3d_capturer(
                         video_frame_counter.fetch_add(1, atomic::Ordering::Relaxed);
                         first_frame.complete(Ok(()));
                     }
-                    output_pipeline::StallSendOutcome::StalledAndDropped { .. }
-                    | output_pipeline::StallSendOutcome::Disconnected => {
+                    output_pipeline::StallSendOutcome::StalledAndDropped { .. } => {
+                        video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
+                        frame_accounting.record_callback_dropped(FrameLossCarry::default());
+                    }
+                    output_pipeline::StallSendOutcome::Disconnected => {
                         video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
                     }
                 }
@@ -679,6 +699,7 @@ impl output_pipeline::VideoSource for VideoSource {
             window_id,
             settings,
             d3d_device,
+            frame_accounting,
         }: Self::Config,
         video_tx: mpsc::Sender<Self::Frame>,
         ctx: &mut output_pipeline::SetupCtx,
@@ -750,6 +771,7 @@ impl output_pipeline::VideoSource for VideoSource {
                             scaled_frame_count: scaled_frame_count.clone(),
                             stall_health_tx: stats_health_tx.clone(),
                             first_frame: first_frame.clone(),
+                            frame_accounting: frame_accounting.clone(),
                         }
                     };
                 }

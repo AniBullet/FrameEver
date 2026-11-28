@@ -878,6 +878,54 @@ mod tests {
     }
 
     #[test]
+    fn repeats_made_after_the_hand_off_are_not_written_frames() {
+        let run = |stop_repeats_written: bool| {
+            let accounting = ScreenFrameAccounting::default();
+            let mut packets = 0;
+            for i in 0..10u64 {
+                accounting.record_accepted(FrameLossCarry::default(), true);
+                accounting.record_handed_to_encoder(false);
+                if i == 2 {
+                    accounting.record_callback_dropped(FrameLossCarry::default());
+                }
+                if i == 4 {
+                    accounting.record_encoded(false, false, None);
+                    packets += 1;
+                    accounting.record_encoded(true, true, Some(packets));
+                    continue;
+                }
+                packets += 1;
+                accounting.record_encoded(false, true, Some(packets));
+            }
+            for _ in 0..2 {
+                packets += 1;
+                accounting.record_encoded(true, true, Some(packets));
+            }
+            let written = if stop_repeats_written {
+                packets
+            } else {
+                packets - 2
+            };
+            accounting.record_finished(Some(written));
+            accounting.totals()
+        };
+        for stop_repeats_written in [true, false] {
+            let totals = run(stop_repeats_written);
+            assert_eq!(totals.displayed, 11, "{stop_repeats_written}");
+            assert_eq!(totals.handed_to_encoder, 10);
+            assert_eq!(
+                totals.written, 9,
+                "a stand-in for an unconvertible frame and the stop repeats are not frames"
+            );
+            assert_eq!(totals.lost_before_encoder, 1);
+            assert_eq!(
+                totals.lost_in_encoder, 1,
+                "only the unconvertible frame was lost, whether or not the stop repeats were written"
+            );
+        }
+    }
+
+    #[test]
     fn segments_add_up() {
         let mut total = ScreenFrameTotals::default();
         let segment = ScreenFrameTotals {
