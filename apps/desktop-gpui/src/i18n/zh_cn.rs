@@ -55,4 +55,9 @@ pub static CONTEXTUAL: &[(&str, &str, &str)] = &[
     ("gif quality", "Medium", "中"),
     ("gif quality", "High", "高"),
     ("clip transition", "Transition", "转场"),
+    (
+        "still saving delete",
+        "Available once saved",
+        "保存完成后可删除",
+    ),
 ];

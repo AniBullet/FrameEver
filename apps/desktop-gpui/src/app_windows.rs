@@ -4247,6 +4247,10 @@ fn open_editor_window(
         tracing::info!(path = %key.display(), "recording deletion is still settling; editor remains closed");
         return None;
     }
+    if crate::library::saving::is_saving(&key) {
+        tracing::info!(path = %key.display(), "recording is still saving; editor remains closed");
+        return None;
+    }
 
     if let Some(window_id) = cx
         .global::<AppWindows>()
@@ -5951,6 +5955,7 @@ async fn release_editor_media(instance: Option<Arc<frameever_editor::EditorInsta
 enum LibraryDeleteStep {
     Proceed,
     RefuseInProgress,
+    RefuseStillSaving,
     JoinRunningDelete,
 }
 
@@ -5961,6 +5966,9 @@ fn library_delete_step(
 ) -> LibraryDeleteStep {
     if active.is_some_and(|active| editor_key(active) == key) {
         return LibraryDeleteStep::RefuseInProgress;
+    }
+    if crate::library::saving::is_saving(key) {
+        return LibraryDeleteStep::RefuseStillSaving;
     }
     if deleting.contains(key) {
         return LibraryDeleteStep::JoinRunningDelete;
@@ -6021,6 +6029,9 @@ pub(crate) fn hold_for_library_delete(
     ) {
         LibraryDeleteStep::RefuseInProgress => {
             return Err(t!("This recording is in progress. Stop it before deleting it.").into());
+        }
+        LibraryDeleteStep::RefuseStillSaving => {
+            return Err(t!("This recording is still saving. Delete it once it is saved.").into());
         }
         LibraryDeleteStep::JoinRunningDelete => {
             return cx
@@ -6816,6 +6827,8 @@ fn automation_delete_refusal(
 ) -> Option<&'static str> {
     if recording.iter().any(|path| editor_key(path) == key) {
         Some("The recording is still being recorded")
+    } else if crate::library::saving::is_saving(key) {
+        Some("The recording is still saving")
     } else if editor_open {
         Some("The recording is open in an editor")
     } else if deleting.contains(key) {
@@ -7735,6 +7748,32 @@ mod tests {
             library_delete_step(&key, None, &deleting),
             LibraryDeleteStep::JoinRunningDelete
         );
+    }
+
+    #[test]
+    fn a_library_or_automation_delete_refuses_a_recording_still_saving() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Late.ever");
+        std::fs::create_dir_all(&project).unwrap();
+        let key = editor_key(&project);
+        let none = DeletingProjects::default();
+
+        let saving = crate::library::saving::Saving::begin(&project);
+        assert_eq!(
+            library_delete_step(&key, None, &none),
+            LibraryDeleteStep::RefuseStillSaving
+        );
+        assert_eq!(
+            automation_delete_refusal(&key, &[], false, &none),
+            Some("The recording is still saving")
+        );
+
+        drop(saving);
+        assert_eq!(
+            library_delete_step(&key, None, &none),
+            LibraryDeleteStep::Proceed
+        );
+        assert_eq!(automation_delete_refusal(&key, &[], false, &none), None);
     }
 
     #[test]

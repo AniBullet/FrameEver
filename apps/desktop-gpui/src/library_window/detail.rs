@@ -7,12 +7,23 @@ use gpui::{
 };
 
 use super::{
-    Clock, DETAIL_WIDTH, JobState, LibraryWindow, app_windows, day_label, focus_ring, kind_label,
-    library, preview, t, ui, view,
+    Clock, DETAIL_WIDTH, JobState, LibraryWindow, app_windows, context::Command, day_label,
+    focus_ring, kind_label, library, preview, t, ui, view,
 };
 use crate::library::{
     MediaKind, ProjectDetails, ProjectTracks, VideoVersions, compress_queue, view::Entry,
 };
+
+fn until_saved(
+    element: gpui::Stateful<gpui::Div>,
+    theme: crate::theme::Theme,
+    reason: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    element
+        .aria_description(reason)
+        .tooltip(move |_, cx| ui::Tooltip::new(&theme, reason).view(cx))
+        .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+}
 
 pub(super) struct DetailState {
     name_input: Entity<ui::TextInputState>,
@@ -293,6 +304,13 @@ impl LibraryWindow {
         library::files_to_share(self.library.selected_entries())
     }
 
+    pub(super) fn library_selection_saving(&self) -> bool {
+        self.library
+            .selected_entries()
+            .iter()
+            .any(|entry| library::saving::is_saving(&entry.path))
+    }
+
     pub(super) fn library_compressible(&self) -> Vec<PathBuf> {
         self.library
             .selected_entries()
@@ -530,22 +548,28 @@ impl LibraryWindow {
     }
 
     fn render_detail_actions(&self, entry: &Entry, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
         let row = div().flex().gap(px(8.));
+        let saving = library::saving::is_saving(&entry.path);
         let export = |this: &Self, primary: bool, cx: &mut Context<Self>| {
-            this.detail_button("library-detail-export", t!("Export"), primary, false)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.export_library_selection(window, cx);
-                }))
+            this.detail_button("library-detail-export", t!("Export"), primary, saving)
+                .when(saving, |this| {
+                    until_saved(this, theme, super::context::saving_reason(Command::Export))
+                })
+                .when(!saving, |this| {
+                    this.on_click(cx.listener(|this, _, window, cx| {
+                        this.export_library_selection(window, cx);
+                    }))
+                })
         };
         let open = entry.clone();
+        let opens = entry.opens_editor && !saving;
         let open_button = self
-            .detail_button(
-                "library-detail-open",
-                t!("Open in editor"),
-                true,
-                !entry.opens_editor,
-            )
-            .when(entry.opens_editor, |this| {
+            .detail_button("library-detail-open", t!("Open in editor"), true, !opens)
+            .when(saving, |this| {
+                until_saved(this, theme, super::context::saving_reason(Command::Open))
+            })
+            .when(opens, |this| {
                 this.on_click(cx.listener(move |this, _, window, cx| {
                     this.open_library_entry(&open, window, cx);
                 }))
@@ -1163,6 +1187,7 @@ impl LibraryWindow {
             );
         };
         let copyable = library::file_to_share(&entry).is_some();
+        let saving = library::saving::is_saving(&entry.path);
         let name = ui::TextInput::bare(
             &theme,
             "library-detail-name",
@@ -1222,12 +1247,18 @@ impl LibraryWindow {
                 self.foot_icon(
                     "library-detail-delete",
                     "icons/trash.svg",
-                    t!("Delete…"),
-                    false,
+                    if saving {
+                        super::context::saving_reason(Command::Delete)
+                    } else {
+                        t!("Delete…")
+                    },
+                    saving,
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.delete_library_selection(window, cx);
-                })),
+                .when(!saving, |this| {
+                    this.on_click(cx.listener(|this, _, window, cx| {
+                        this.delete_library_selection(window, cx);
+                    }))
+                }),
             );
         Some(
             div()
@@ -1335,6 +1366,7 @@ impl LibraryWindow {
                 .collect();
         let compressible = self.library_compressible().len();
         let copyable = !self.library_files_to_share().is_empty();
+        let saving = self.library_selection_saving();
         div()
             .flex()
             .flex_col()
@@ -1438,13 +1470,20 @@ impl LibraryWindow {
                                     "library-batch-delete",
                                     "icons/trash.svg",
                                     t!("Delete…"),
-                                    false,
+                                    saving,
                                 )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
+                                .when(saving, |this| {
+                                    until_saved(
+                                        this,
+                                        theme,
+                                        super::context::saving_reason(Command::Delete),
+                                    )
+                                })
+                                .when(!saving, |this| {
+                                    this.on_click(cx.listener(|this, _, window, cx| {
                                         this.delete_library_selection(window, cx);
-                                    },
-                                )),
+                                    }))
+                                }),
                             )
                             .child(
                                 self.foot_button(

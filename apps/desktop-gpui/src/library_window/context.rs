@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{
     LibraryWindow, SortDirection, SortKey, Step, ViewMode, column_label, direction_label, library,
-    t,
+    t, ui,
 };
 use crate::{i18n::tc, library::MediaKind, library::view::Entry};
 
@@ -65,6 +65,7 @@ pub(super) struct ItemActions {
     saves_gif: bool,
     copyable: bool,
     in_folder: bool,
+    saving: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub(super) enum Target {
         compressible: bool,
         copyable: bool,
         in_folder: bool,
+        saving: bool,
     },
     Folders(usize),
     Folder {
@@ -90,7 +92,24 @@ impl Target {
             saves_gif: library::gif::can_save_as_gif(entry),
             copyable: library::file_to_share(entry).is_some(),
             in_folder,
+            saving: library::saving::is_saving(&entry.path),
         })
+    }
+
+    pub(super) fn waits_for_save(self, command: Command) -> bool {
+        let saving = match self {
+            Self::One(actions) => actions.saving,
+            Self::Many { saving, .. } => saving,
+            Self::Blank | Self::Folders(_) | Self::Folder { .. } => false,
+        };
+        saving && matches!(command, Command::Open | Command::Export | Command::Delete)
+    }
+}
+
+pub(super) fn saving_reason(command: Command) -> &'static str {
+    match command {
+        Command::Delete => tc!("still saving delete", "Available once saved"),
+        _ => t!("Available once saved"),
     }
 }
 
@@ -133,6 +152,7 @@ pub(super) fn commands(target: Target) -> Vec<Option<Command>> {
             compressible,
             copyable,
             in_folder,
+            ..
         } => {
             let mut rows = organize_commands(in_folder);
             if compressible {
@@ -222,6 +242,7 @@ enum Submenu {
 
 pub(super) struct ContextMenu {
     position: Point<Pixels>,
+    target: Target,
     rows: Vec<Option<Command>>,
     highlight: Option<usize>,
     submenu: Option<(Submenu, Option<usize>)>,
@@ -232,6 +253,7 @@ impl ContextMenu {
     fn new(position: Point<Pixels>, target: Target) -> Self {
         Self {
             position,
+            target,
             rows: commands(target),
             highlight: None,
             submenu: None,
@@ -254,6 +276,7 @@ impl LibraryWindow {
                 compressible: !self.library_compressible().is_empty(),
                 copyable: !self.library_files_to_share().is_empty(),
                 in_folder,
+                saving: self.library_selection_saving(),
             }
         } else {
             self.library
@@ -396,6 +419,14 @@ impl LibraryWindow {
             cx.notify();
             return;
         }
+        if self
+            .library
+            .context
+            .as_ref()
+            .is_some_and(|menu| menu.target.waits_for_save(command))
+        {
+            return;
+        }
         self.close_library_menu(cx);
         match command {
             Command::Open => {
@@ -533,6 +564,7 @@ impl LibraryWindow {
 
     fn render_command_rows(
         &self,
+        target: Target,
         rows: &[Option<Command>],
         highlight: Option<usize>,
         cx: &mut Context<Self>,
@@ -550,9 +582,18 @@ impl LibraryWindow {
                 };
                 let opens_submenu = command.submenu().is_some();
                 let ticked = self.command_ticked(command);
+                let waits_for_save = target.waits_for_save(command);
                 self.popup_row(("library-context-row", index))
                     .aria_label(self.command_label(command))
                     .when(highlight == Some(index), |this| this.bg(theme.accent))
+                    .when(waits_for_save, |this| {
+                        let reason = saving_reason(command);
+                        this.opacity(0.4)
+                            .hover(|style| style)
+                            .aria_description(reason)
+                            .tooltip(move |_, cx| ui::Tooltip::new(&theme, reason).view(cx))
+                            .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                    })
                     .when(
                         matches!(command, Command::Delete | Command::DeleteFolder),
                         |this| this.text_color(theme.danger_text),
@@ -635,7 +676,7 @@ impl LibraryWindow {
     ) -> Option<impl IntoElement + use<>> {
         let menu = self.library.context.as_ref()?;
         menu.panels.borrow_mut().clear();
-        let rows = self.render_command_rows(&menu.rows, menu.highlight, cx);
+        let rows = self.render_command_rows(menu.target, &menu.rows, menu.highlight, cx);
         let main = anchored()
             .position(menu.position)
             .snap_to_window_with_margin(px(8.))
@@ -645,7 +686,8 @@ impl LibraryWindow {
                 .rows
                 .iter()
                 .position(|row| row.and_then(Command::submenu) == Some(submenu));
-            let rows = self.render_command_rows(&self.submenu_rows(submenu), highlight, cx);
+            let rows =
+                self.render_command_rows(Target::Blank, &self.submenu_rows(submenu), highlight, cx);
             anchored()
                 .position(
                     menu.position
@@ -672,6 +714,7 @@ mod tests {
             saves_gif: false,
             copyable,
             in_folder: false,
+            saving: false,
         })
     }
 
@@ -683,6 +726,7 @@ mod tests {
             saves_gif: true,
             copyable: true,
             in_folder: false,
+            saving: false,
         });
         assert_eq!(
             listed(instant),
@@ -827,6 +871,40 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_still_saving_keeps_open_export_and_delete_greyed_out() {
+        let saving = Target::One(ItemActions {
+            opens: true,
+            copyable: true,
+            saving: true,
+            ..ItemActions::default()
+        });
+        let greyed: Vec<Command> = listed(saving)
+            .into_iter()
+            .filter(|command| saving.waits_for_save(*command))
+            .collect();
+        assert_eq!(greyed, [Command::Open, Command::Export, Command::Delete]);
+
+        let several = Target::Many {
+            compressible: false,
+            copyable: false,
+            in_folder: false,
+            saving: true,
+        };
+        let greyed: Vec<Command> = listed(several)
+            .into_iter()
+            .filter(|command| several.waits_for_save(*command))
+            .collect();
+        assert_eq!(greyed, [Command::Delete]);
+
+        let saved = one(true, false, true);
+        assert!(
+            listed(saved)
+                .into_iter()
+                .all(|command| !saved.waits_for_save(command))
+        );
+    }
+
+    #[test]
     fn inside_a_folder_the_menu_offers_to_take_items_out() {
         let inside = Target::One(ItemActions {
             in_folder: true,
@@ -845,6 +923,7 @@ mod tests {
                 compressible: false,
                 copyable: false,
                 in_folder: true,
+                saving: false,
             })
             .contains(&Command::RemoveFromFolder)
         );
@@ -888,6 +967,7 @@ mod tests {
                 compressible: false,
                 copyable: false,
                 in_folder: false,
+                saving: false,
             }),
             [
                 Command::Pin,
@@ -901,6 +981,7 @@ mod tests {
                 compressible: true,
                 copyable: true,
                 in_folder: false,
+                saving: false,
             }),
             [
                 Command::Pin,

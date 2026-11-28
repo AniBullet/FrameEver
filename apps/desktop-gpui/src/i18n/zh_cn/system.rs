@@ -532,6 +532,10 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "This recording is in progress. Stop it before deleting it.",
         "这个录制还在进行中。请先停止再删除。",
     ),
+    (
+        "This recording is still saving. Delete it once it is saved.",
+        "这个录制还在保存。保存完成后再删除。",
+    ),
     ("Analyzing video file...", "正在分析视频文件…"),
     (
         "Video format not supported or file is corrupted",

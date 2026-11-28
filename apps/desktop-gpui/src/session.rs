@@ -1684,14 +1684,19 @@ impl RecordingSession {
         } else {
             (None, None)
         };
+        let rules_elapsed = (!low_storage).then_some(stop_elapsed);
         #[cfg(windows)]
         let retained_stop = recording_failed
             .then(|| active.failed_stop_handle())
-            .or_else(|| active.clean_studio_stop_handle(studio_progress, camera_snapshot));
+            .or_else(|| {
+                active.clean_studio_stop_handle(studio_progress, camera_snapshot, rules_elapsed)
+            });
         #[cfg(target_os = "macos")]
         let retained_stop = recording_failed
             .then(|| active.failed_stop_handle())
-            .or_else(|| active.clean_studio_stop_handle(studio_progress, camera_snapshot));
+            .or_else(|| {
+                active.clean_studio_stop_handle(studio_progress, camera_snapshot, rules_elapsed)
+            });
         let retains_active = retained_stop.is_some();
         let stop_future: recording::CaptureStopFuture = match retained_stop {
             Some(future) => future,
@@ -1825,6 +1830,16 @@ impl RecordingSession {
                                 _ => {}
                             }
                         }
+                    }
+                    #[cfg(windows)]
+                    Ok(Err(error)) if error.is::<recording::StudioStillSaving>() => {
+                        tracing::warn!("Studio recording is still saving; the app is free for a new recording");
+                        stop_sound.call_once(crate::app_sounds::play_recording_stop);
+                        this.capture_source_lost = false;
+                        if low_storage {
+                            this.storage_notice = Some(t!("Recording stopped because storage is low. Your recording was saved.").into());
+                        }
+                        cx.defer(crate::app_windows::refresh_library_everywhere);
                     }
                     Ok(Err(error)) => {
                         tracing::error!("recording failed to stop cleanly: {error:#}");

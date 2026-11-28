@@ -43,6 +43,7 @@ pub mod places;
 pub mod player;
 pub mod recycle;
 pub mod rules;
+pub(crate) mod saving;
 mod versions;
 pub mod view;
 pub mod visuals;
@@ -772,7 +773,7 @@ fn interrupted_recordings_in(
 ) -> Vec<InterruptedRecording> {
     let mut interrupted: Vec<_> = project_paths_in(dirs)
         .into_iter()
-        .filter(|path| active_recording != Some(path.as_path()))
+        .filter(|path| active_recording != Some(path.as_path()) && !saving::is_saving(path))
         .filter_map(|path| {
             let meta = RecordingMeta::load_for_project(&path).ok()?;
             let interrupted = match recording_status(&meta) {
@@ -3746,6 +3747,31 @@ mod tests {
             assert!(display.join("segment_002.m4s").is_file());
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn a_recording_still_saving_is_not_offered_for_recovery() {
+        let root = temp_dir("still-saving-recovery");
+        let metadata = serde_json::json!({
+            "pretty_name": "Custom instant recording",
+            "sharing": null,
+            "recording": false,
+        })
+        .to_string();
+        let bundle = write_bundle(&root, "still-saving", &metadata);
+        let display = bundle.join("content/display");
+        std::fs::create_dir_all(&display).unwrap();
+        std::fs::write(display.join("init.mp4"), [0; 8]).unwrap();
+        std::fs::write(display.join("segment_001.m4s"), complete_m4s_fragment()).unwrap();
+
+        let saving = saving::Saving::begin(&bundle);
+        assert!(find_incomplete_recordings_in(std::slice::from_ref(&root), None).is_empty());
+        drop(saving);
+        assert_eq!(
+            find_incomplete_recordings_in(std::slice::from_ref(&root), None).len(),
+            1
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

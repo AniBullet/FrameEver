@@ -19,11 +19,11 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, FontWeight,
-    Hsla, InteractiveElement, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, deferred, div, img, list,
-    prelude::FluentBuilder, px, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity,
+    FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window,
+    deferred, div, img, list, prelude::FluentBuilder, px, svg, transparent_black,
 };
 
 use crate::{
@@ -58,6 +58,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 const REOPEN_GUARD: Duration = Duration::from_millis(600);
 const DETAIL_WIDTH: f32 = 340.;
 const JOB_BAR: f32 = 4.;
+const SAVING_BAR_SHARE: f32 = 0.3;
+const SAVING_BAR_LOOP: Duration = Duration::from_millis(1400);
 const LIST_ROW: f32 = 34.;
 const VISUALS_BATCH: usize = 4;
 const LIST_GAP: f32 = 8.;
@@ -2973,10 +2975,15 @@ impl LibraryWindow {
         let theme = self.theme;
         let selected = self.library.selection.contains(&entry.path);
         let clock = Clock::now();
-        let job = compressions().state(&entry.path);
+        let saving = library::saving::is_saving(&entry.path);
+        let job = compressions().state(&entry.path).filter(|_| !saving);
         let cells: [SharedString; 4] = [
-            job.map_or_else(|| kind_label(entry.kind).to_string(), job_label)
-                .into(),
+            if saving {
+                t!("Saving…").into()
+            } else {
+                job.map_or_else(|| kind_label(entry.kind).to_string(), job_label)
+                    .into()
+            },
             entry
                 .duration
                 .map_or_else(|| "—".to_string(), view::format_clock)
@@ -3074,10 +3081,14 @@ impl LibraryWindow {
             .library_scrub_of(entry)
             .map_or((None, None), |(frame, line)| (frame, Some(line)));
         let image = scrub_frame.or(image);
-        let job = compressions().state(&entry.path);
-        if let Some(job) = job {
+        let saving = library::saving::is_saving(&entry.path);
+        let job = compressions().state(&entry.path).filter(|_| !saving);
+        if saving {
+            meta = format!("{} · {}", kind_label(entry.kind), t!("Saving…"));
+        } else if let Some(job) = job {
             meta = format!("{} · {}", kind_label(entry.kind), job_label(job));
         }
+        let animated = !cx.reduce_motion();
         let selected = self.library.selection.contains(&entry.path);
         let pinned = entry
             .id
@@ -3206,17 +3217,20 @@ impl LibraryWindow {
                                 )),
                         )
                     })
-                    .when_some(scrub_line.filter(|_| job.is_none()), |this, line| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .w(gpui::relative(line))
-                                .bg(theme.fixed_white),
-                        )
-                    })
+                    .when_some(
+                        scrub_line.filter(|_| job.is_none() && !saving),
+                        |this, line| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .bottom_0()
+                                    .h(px(2.))
+                                    .w(gpui::relative(line))
+                                    .bg(theme.fixed_white),
+                            )
+                        },
+                    )
                     .when_some(job, |this, job| {
                         let percent = job_percent(job);
                         this.child(
@@ -3240,7 +3254,8 @@ impl LibraryWindow {
                                         .bg(theme.component.progress_bar),
                                 ),
                         )
-                    }),
+                    })
+                    .when(saving, |this| this.child(saving_bar(&theme, animated))),
             )
             .child(
                 ui::file_name(&theme, "library-tile-name", entry.name.clone())
@@ -3389,6 +3404,41 @@ fn caption_band(theme: &Theme, excerpt: &str, size: f32) -> gpui::Div {
         .text_center()
         .line_clamp(2)
         .child(excerpt.to_owned())
+}
+
+fn saving_bar(theme: &Theme, animated: bool) -> gpui::Div {
+    let bar = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(gpui::relative(SAVING_BAR_SHARE))
+        .bg(theme.component.progress_bar);
+    let bar = if animated {
+        bar.with_animation(
+            "library-saving-bar",
+            Animation::new(SAVING_BAR_LOOP)
+                .repeat()
+                .with_easing(gpui::ease_in_out),
+            |bar, progress| {
+                bar.left(gpui::relative(
+                    -SAVING_BAR_SHARE + (1. + SAVING_BAR_SHARE) * progress,
+                ))
+            },
+        )
+        .into_any_element()
+    } else {
+        bar.into_any_element()
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(JOB_BAR))
+        .overflow_hidden()
+        .bg(theme.muted)
+        .child(bar)
 }
 
 fn tile_corner(theme: &Theme) -> gpui::Div {

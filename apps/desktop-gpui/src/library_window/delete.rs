@@ -199,7 +199,7 @@ impl LibraryWindow {
 
     pub(super) fn delete_library_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.selected_items();
-        if items.is_empty() {
+        if items.is_empty() || self.library_selection_saving() {
             return;
         }
         let three_way = items.len() == 1
@@ -220,7 +220,7 @@ impl LibraryWindow {
 
     pub(super) fn delete_library_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.selected_items();
-        if !items.is_empty() {
+        if !items.is_empty() && !self.library_selection_saving() {
             self.run_library_delete(items, None, window, cx);
         }
     }

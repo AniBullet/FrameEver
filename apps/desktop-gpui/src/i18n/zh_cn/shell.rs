@@ -870,6 +870,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "正在压缩 {position}/{total} · {percent}%",
     ),
     ("Queued", "排队中"),
+    ("Available once saved", "保存完成后可用"),
     (
         "Compressed · {percent}% smaller",
         "已压缩 · 小了 {percent}%",
