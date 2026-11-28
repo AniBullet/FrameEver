@@ -812,6 +812,30 @@ impl WindowsFragmentedM4SMuxer {
     }
 }
 
+fn hand_to_encoder<T>(
+    video_tx: Option<&SyncSender<Option<(T, Duration)>>>,
+    frame: T,
+    timestamp: Duration,
+    accounting: Option<&ScreenFrameAccounting>,
+) -> anyhow::Result<bool> {
+    let Some(video_tx) = video_tx else {
+        return Ok(false);
+    };
+    if let Some(accounting) = accounting {
+        accounting.record_accepted(FrameLossCarry::default(), true);
+    }
+    if video_tx.send(Some((frame, timestamp))).is_err() {
+        if let Some(accounting) = accounting {
+            accounting.record_muxer_dropped(false);
+        }
+        return Err(anyhow!("Windows M4S encoder channel disconnected"));
+    }
+    if let Some(accounting) = accounting {
+        accounting.record_handed_to_encoder(false);
+    }
+    Ok(true)
+}
+
 impl VideoMuxer for WindowsFragmentedM4SMuxer {
     type VideoFrame = screen_capture::VideoFrame;
 
@@ -825,22 +849,13 @@ impl VideoMuxer for WindowsFragmentedM4SMuxer {
         };
 
         let accounting = self.frame_accounting.as_deref();
-        if let Some(accounting) = accounting {
-            accounting.record_accepted(FrameLossCarry::default(), true);
-        }
-
-        if let Some(state) = &self.state {
-            match state.video_tx.send(Some((frame.frame, adjusted_timestamp))) {
-                Ok(()) => {
-                    self.frame_drops.record_frame();
-                    if let Some(accounting) = accounting {
-                        accounting.record_handed_to_encoder(false);
-                    }
-                }
-                Err(_) => {
-                    return Err(anyhow!("Windows M4S encoder channel disconnected"));
-                }
-            }
+        if hand_to_encoder(
+            self.state.as_ref().map(|state| &state.video_tx),
+            frame.frame,
+            adjusted_timestamp,
+            accounting,
+        )? {
+            self.frame_drops.record_frame();
         }
 
         if let Some(accounting) = accounting
@@ -1352,10 +1367,42 @@ impl AudioMuxer for WindowsFragmentedM4SCameraMuxer {
 #[cfg(test)]
 mod tests {
     use super::{
-        EncoderFinishWait, FinishableEncoderState, SharedHealthSender,
-        finish_segmented_encoder_impl, reference_video_frame,
+        EncoderFinishWait, FinishableEncoderState, ScreenFrameAccounting, SharedHealthSender,
+        finish_segmented_encoder_impl, hand_to_encoder, reference_video_frame,
     };
-    use std::{thread::JoinHandle, time::Duration};
+    use std::{sync::mpsc::sync_channel, thread::JoinHandle, time::Duration};
+
+    #[test]
+    fn every_counted_screen_frame_is_written_or_lost() {
+        let accounting = ScreenFrameAccounting::default();
+        let (video_tx, video_rx) = sync_channel(4);
+
+        assert!(hand_to_encoder(Some(&video_tx), 1u8, Duration::ZERO, Some(&accounting)).unwrap());
+        drop(video_rx);
+        assert!(hand_to_encoder(Some(&video_tx), 2u8, Duration::ZERO, Some(&accounting)).is_err());
+        assert!(
+            !hand_to_encoder(
+                None::<&std::sync::mpsc::SyncSender<Option<(u8, Duration)>>>,
+                3u8,
+                Duration::ZERO,
+                Some(&accounting),
+            )
+            .unwrap()
+        );
+        accounting.record_encoded(false, true, Some(1));
+        accounting.record_finished(Some(1));
+
+        let totals = accounting.totals();
+        assert_eq!(totals.delivered, 2, "{totals:?}");
+        assert_eq!(totals.handed_to_encoder, 1, "{totals:?}");
+        assert_eq!(totals.written, 1, "{totals:?}");
+        assert_eq!(totals.lost_before_encoder, 1, "{totals:?}");
+        assert_eq!(
+            totals.displayed,
+            totals.written + totals.lost(),
+            "{totals:?}"
+        );
+    }
 
     struct ExitedEncoder(Option<JoinHandle<anyhow::Result<()>>>);
 
