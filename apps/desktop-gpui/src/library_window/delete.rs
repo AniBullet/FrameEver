@@ -437,8 +437,11 @@ impl LibraryWindow {
         disabled: bool,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
+        let label: SharedString = label.into();
         div()
             .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
             .flex()
             .items_center()
             .h(px(crate::theme::CONTROL_HEIGHT))
@@ -471,7 +474,7 @@ impl LibraryWindow {
                         this.hover(move |style| style.bg(theme.danger_hover))
                     }),
             })
-            .child(label.into())
+            .child(label)
     }
 
     fn render_delete_choice(

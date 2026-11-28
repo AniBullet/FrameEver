@@ -1141,6 +1141,16 @@ mod tests {
     }
 
     #[gpui::test]
+    fn every_smart_folder_dialog_control_has_a_role_and_a_name(cx: &mut gpui::TestAppContext) {
+        let (library, cx, _) = library_with_folder(cx);
+        library.update_in(cx, |library, window, cx| {
+            library.open_smart_dialog(None, window, cx);
+        });
+        draw_at(NARROW_WIDTH + 400., cx);
+        crate::accessibility::assert_every_control_is_named(cx, &[]);
+    }
+
+    #[gpui::test]
     fn pressing_f2_again_while_renaming_keeps_what_was_typed(cx: &mut gpui::TestAppContext) {
         let (library, cx, id) = library_with_folder(cx);
         library.update_in(cx, |library, window, cx| {
