@@ -113,6 +113,34 @@ fn window_crop_on_display(
     ))
 }
 
+#[cfg(test)]
+impl CursorActor {
+    pub(crate) fn reporting_stop() -> (Self, std::sync::mpsc::Receiver<Instant>) {
+        let (tx, rx) = oneshot::channel();
+        let (stop_wakeup_tx, stop_wakeup_rx) = std::sync::mpsc::channel::<()>();
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            stop_wakeup_rx.recv().ok();
+            stopped_tx.send(Instant::now()).ok();
+            let _ = tx.send(CursorActorResponse {
+                cursors: Cursors::new(),
+                next_cursor_id: 0,
+                moves: Vec::new(),
+                clicks: Vec::new(),
+                keyboard_presses: Vec::new(),
+                input_events: Vec::new(),
+            });
+        });
+        let actor = Self {
+            stop: Some(CancellationToken::new().drop_guard()),
+            stop_wakeup: Some(stop_wakeup_tx),
+            thread: Some(thread),
+            rx: rx.shared(),
+        };
+        (actor, stopped_rx)
+    }
+}
+
 impl CursorActor {
     pub fn stop(&mut self) {
         drop(self.stop.take());

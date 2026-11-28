@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Debug)]
 pub struct EncoderPreferences {
     force_software: Arc<AtomicBool>,
+    finish_wait: crate::output_pipeline::EncoderFinishWait,
 }
 
 #[cfg(windows)]
@@ -40,7 +41,12 @@ impl EncoderPreferences {
     pub fn new() -> Self {
         Self {
             force_software: Arc::new(AtomicBool::new(false)),
+            finish_wait: crate::output_pipeline::EncoderFinishWait::default(),
         }
+    }
+
+    pub fn finish_wait(&self) -> crate::output_pipeline::EncoderFinishWait {
+        self.finish_wait.clone()
     }
 
     pub fn should_force_software(&self) -> bool {
@@ -321,6 +327,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         disk_space_callback: None,
                         segment_tx: None,
                         overlays: FrameOverlays::default(),
+                        finish_wait: Some(encoder_preferences.finish_wait()),
                     })
                     .await
             }
@@ -372,6 +379,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 disk_space_callback: None,
                 segment_tx,
                 overlays,
+                finish_wait: None,
             })
             .await
     }

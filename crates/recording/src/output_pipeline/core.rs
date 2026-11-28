@@ -3226,6 +3226,8 @@ async fn finish_build(
 
 const UNOWNED_TASK_DRAIN_TIMEOUT: Duration = Duration::from_secs(6);
 
+const PIPELINE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn muxer_work_may_run(muxer_result: &anyhow::Result<anyhow::Result<()>>) -> bool {
     let error = match muxer_result {
         Err(error) | Ok(Err(error)) => error,
@@ -5001,6 +5003,24 @@ impl OutputPipeline {
         self.first_timestamp.clone()
     }
 
+    #[cfg(windows)]
+    pub(crate) async fn stop_with_outcome_or_late(
+        mut self,
+        late: impl FnOnce(),
+    ) -> anyhow::Result<OutputPipelineStopOutcome> {
+        if !self.joined_stop {
+            drop(self.stop_token.take());
+            if tokio::time::timeout(PIPELINE_STOP_TIMEOUT, self.done_fut.clone())
+                .await
+                .is_err()
+            {
+                late();
+                self.joined_stop = true;
+            }
+        }
+        self.stop_with_outcome().await
+    }
+
     pub async fn stop(self) -> anyhow::Result<FinishedOutputPipeline> {
         let outcome = self.stop_with_outcome().await?;
         match outcome.media_error {
@@ -5027,7 +5047,6 @@ impl OutputPipeline {
                 Ok(()) => None,
             }
         } else {
-            const PIPELINE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
             match tokio::time::timeout(PIPELINE_STOP_TIMEOUT, self.done_fut.clone()).await {
                 Ok(Err(error)) if error.is_caused_by::<PipelineStoppedByUser>() => None,
                 Ok(Err(error)) if error.is_caused_by::<OopMediaFailureAfterJoin>() => {

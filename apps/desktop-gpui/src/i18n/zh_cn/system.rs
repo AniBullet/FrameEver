@@ -312,6 +312,10 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "录制流程出错；本地文件已保留",
     ),
     (
+        "The recording is still saving in the background.",
+        "录制仍在后台保存。",
+    ),
+    (
         "Studio discard stop is unconfirmed; local files preserved",
         "无法确认工作室录制已停止丢弃；本地文件已保留",
     ),

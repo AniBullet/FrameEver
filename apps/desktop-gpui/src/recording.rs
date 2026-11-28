@@ -223,6 +223,78 @@ where
     }
 }
 
+#[cfg(windows)]
+const STUDIO_FINISH_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct StudioStillSaving;
+
+#[cfg(windows)]
+impl std::fmt::Display for StudioStillSaving {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("The recording is still saving in the background."))
+    }
+}
+
+#[cfg(windows)]
+impl std::error::Error for StudioStillSaving {}
+
+#[cfg(windows)]
+async fn finish_late_studio_stop(
+    finishing: studio_recording::StudioFinishing,
+    capture_target: ScreenCaptureTarget,
+    camera_snapshot: Option<StudioCameraSnapshot>,
+) -> (bool, anyhow::Result<PathBuf>) {
+    let path = finishing.project_path().to_path_buf();
+    let save = tokio::spawn(finish_after_capture_stop(
+        async move {
+            let outcome = finishing.wait().await;
+            (
+                outcome.capture_stopped,
+                outcome.result.map_err(anyhow::Error::msg),
+            )
+        },
+        move |completed| finalize_studio(completed, capture_target, None, camera_snapshot),
+    ));
+    wait_for_studio_save(save, path).await
+}
+
+#[cfg(windows)]
+async fn wait_for_studio_save(
+    mut save: tokio::task::JoinHandle<(bool, anyhow::Result<PathBuf>)>,
+    path: PathBuf,
+) -> (bool, anyhow::Result<PathBuf>) {
+    match tokio::time::timeout(STUDIO_FINISH_WAIT, &mut save).await {
+        Ok(joined) => joined.unwrap_or_else(|error| {
+            tracing::error!(path = %path.display(), "Studio save task failed: {error}");
+            (
+                true,
+                Err(anyhow!(t!(
+                    "Recording finalization ended without a result. Your files were retained."
+                ))),
+            )
+        }),
+        Err(_) => {
+            tracing::warn!(path = %path.display(), "Studio recording is still saving; finishing it in the background");
+            drop(tokio::spawn(async move {
+                match save.await {
+                    Ok((_, Ok(project_dir))) => {
+                        tracing::info!(path = %project_dir.display(), "Studio recording finished saving in the background");
+                    }
+                    Ok((_, Err(error))) => {
+                        tracing::error!(path = %path.display(), "Studio recording could not be saved in the background: {error:#}");
+                    }
+                    Err(error) => {
+                        tracing::error!(path = %path.display(), "Studio background save task failed: {error}");
+                    }
+                }
+            }));
+            (true, Err(anyhow::Error::new(StudioStillSaving)))
+        }
+    }
+}
+
 pub(crate) type CaptureStopFuture =
     std::pin::Pin<Box<dyn Future<Output = (bool, anyhow::Result<PathBuf>)> + Send>>;
 
@@ -636,9 +708,18 @@ impl ActiveRecording {
         let handle = handle.clone();
         Some(Box::pin(async move {
             let capture_target = handle.capture_target.clone();
+            let outcome = handle.stop_with_outcome().await;
+            #[cfg(windows)]
+            if let Some(finishing) = outcome.finishing.clone() {
+                let result =
+                    finish_late_studio_stop(finishing, capture_target, camera_snapshot).await;
+                if let Some(progress) = progress {
+                    progress.complete(&result.1);
+                }
+                return result;
+            }
             let result = finish_after_capture_stop(
                 async move {
-                    let outcome = handle.stop_with_outcome().await;
                     (
                         outcome.capture_stopped,
                         outcome.result.map_err(anyhow::Error::msg),
@@ -698,6 +779,24 @@ impl ActiveRecording {
                 let handle = handle.clone();
                 return Box::pin(async move {
                     let outcome = handle.stop_with_outcome().await;
+                    #[cfg(windows)]
+                    let outcome = match outcome.finishing.clone() {
+                        Some(finishing) => {
+                            match tokio::time::timeout(STUDIO_FINISH_WAIT, finishing.wait()).await {
+                                Ok(outcome) => outcome,
+                                Err(_) => {
+                                    tracing::warn!(path = %finishing.project_path().display(), "Failed Studio recording is still saving; leaving it to finish in the background");
+                                    return (
+                                        true,
+                                        Err(anyhow!(t!(
+                                            "Recording pipeline failed; local files preserved"
+                                        ))),
+                                    );
+                                }
+                            }
+                        }
+                        None => outcome,
+                    };
                     (
                         outcome.capture_stopped,
                         outcome.result.map_err(anyhow::Error::msg).and_then(|_| {
@@ -3228,6 +3327,41 @@ mod tests {
 #[cfg(test)]
 mod capture_stop_contract_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn late_studio_save_that_finishes_within_the_wait_is_the_stop_result() {
+        let save = tokio::spawn(async {
+            tokio::time::sleep(
+                STUDIO_FINISH_WAIT.saturating_sub(std::time::Duration::from_secs(1)),
+            )
+            .await;
+            (true, Ok(PathBuf::from("saved-project")))
+        });
+        let (stopped, result) = wait_for_studio_save(save, PathBuf::from("saved-project")).await;
+        assert!(stopped);
+        assert_eq!(result.unwrap(), PathBuf::from("saved-project"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn late_studio_save_past_the_wait_hands_the_app_back_and_keeps_saving() {
+        let (saved_tx, saved_rx) = tokio::sync::oneshot::channel();
+        let save = tokio::spawn(async move {
+            tokio::time::sleep(STUDIO_FINISH_WAIT + std::time::Duration::from_secs(30)).await;
+            saved_tx.send(()).unwrap();
+            (true, Ok(PathBuf::from("saved-project")))
+        });
+        let started = tokio::time::Instant::now();
+        let (stopped, result) = wait_for_studio_save(save, PathBuf::from("saved-project")).await;
+        assert!(stopped);
+        assert!(started.elapsed() < STUDIO_FINISH_WAIT + std::time::Duration::from_secs(1));
+        let error = result.unwrap_err();
+        assert!(error.chain().any(|cause| cause.is::<StudioStillSaving>()));
+        saved_rx
+            .await
+            .expect("the save keeps running after the app is handed back");
+    }
 
     #[tokio::test]
     async fn failed_capture_stop_retains_retry_and_never_runs_finalization() {
