@@ -95,6 +95,25 @@ fn prepares_studio_editor(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LowStorageStop {
+    Saved,
+    #[cfg(windows)]
+    StillSaving,
+    FilesKept,
+}
+
+fn low_storage_stop_notice(stop: LowStorageStop) -> String {
+    match stop {
+        LowStorageStop::Saved => {
+            t!("Recording stopped because storage is low. Your recording was saved.").into()
+        }
+        #[cfg(windows)]
+        LowStorageStop::StillSaving => t!("Low storage. Stopping and saving your recording…").into(),
+        LowStorageStop::FilesKept => t!("Recording stopped because storage is low. Your recording files were kept. Free up space, then recover the recording below.").into(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CountdownAdvance {
     Ignore,
     Tick(u32),
@@ -1808,9 +1827,7 @@ impl RecordingSession {
                         // was standing in for.
                         tracing::info!(dir = %project_dir.display(), "recording finished");
                         stop_sound.call_once(crate::app_sounds::play_recording_stop);
-                        if low_storage {
-                            this.storage_notice = Some(t!("Recording stopped because storage is low. Your recording was saved.").into());
-                        }
+                        this.storage_notice = low_storage.then(|| low_storage_stop_notice(LowStorageStop::Saved));
                         if !low_storage {
                             match this.mode() {
                                 Some(crate::recording::RecordingMode::Studio) => {
@@ -1836,21 +1853,19 @@ impl RecordingSession {
                         tracing::warn!("Studio recording is still saving; the app is free for a new recording");
                         stop_sound.call_once(crate::app_sounds::play_recording_stop);
                         this.capture_source_lost = false;
-                        if low_storage {
-                            this.storage_notice = Some(t!("Recording stopped because storage is low. Your recording was saved.").into());
-                        }
+                        this.storage_notice = low_storage.then(|| low_storage_stop_notice(LowStorageStop::StillSaving));
                         cx.defer(crate::app_windows::refresh_library_everywhere);
                     }
                     Ok(Err(error)) => {
                         tracing::error!("recording failed to stop cleanly: {error:#}");
                         this.capture_source_lost = false;
-                        this.storage_notice = low_storage.then(|| t!("Recording stopped because storage is low. Your recording files were kept. Free up space, then recover the recording below.").into());
+                        this.storage_notice = low_storage.then(|| low_storage_stop_notice(LowStorageStop::FilesKept));
                         this.error = Some(format!("{error:#}"));
                     }
                     Err(join_error) => {
                         tracing::error!("recording stop task died: {join_error}");
                         this.capture_source_lost = false;
-                        this.storage_notice = low_storage.then(|| t!("Recording stopped because storage is low. Your recording files were kept. Free up space, then recover the recording below.").into());
+                        this.storage_notice = low_storage.then(|| low_storage_stop_notice(LowStorageStop::FilesKept));
                         this.error = Some(t!("Stop task failed.").into());
                     }
                 }
@@ -2458,6 +2473,23 @@ mod camera_watch_tests {
         assert_eq!(input_link_change(true, false), None);
         assert_eq!(input_link_change(true, true), Some(false));
         assert_eq!(input_link_change(false, true), None);
+    }
+}
+
+#[cfg(test)]
+mod low_storage_stop_tests {
+    use super::*;
+
+    #[test]
+    fn a_low_storage_stop_says_the_recording_was_saved_only_once_it_was() {
+        assert!(low_storage_stop_notice(LowStorageStop::Saved).contains("was saved"));
+        assert!(!low_storage_stop_notice(LowStorageStop::FilesKept).contains("was saved"));
+        #[cfg(windows)]
+        {
+            let still_saving = low_storage_stop_notice(LowStorageStop::StillSaving);
+            assert!(!still_saving.contains("was saved"), "{still_saving}");
+            assert!(still_saving.contains("Low storage"), "{still_saving}");
+        }
     }
 }
 
