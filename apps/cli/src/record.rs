@@ -158,10 +158,74 @@ pub(crate) fn failure_exit_code() -> i32 {
     }
 }
 
-fn low_storage_error_code() -> Option<&'static str> {
+fn failure_code() -> Option<&'static str> {
+    #[cfg(windows)]
+    if STUDIO_STILL_FINISHING.load(Ordering::SeqCst) {
+        return Some(STILL_FINISHING_CODE);
+    }
     LOW_STORAGE_FAILURE
         .load(Ordering::SeqCst)
         .then_some(LOW_STORAGE_CODE)
+}
+
+#[cfg(windows)]
+const STILL_FINISHING_CODE: &str = "stillFinishing";
+
+#[cfg(windows)]
+const STUDIO_FINISH_WAIT: Duration = Duration::from_secs(120);
+
+#[cfg(windows)]
+static STUDIO_STILL_FINISHING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+async fn wait_for_studio_finish(
+    project_path: &Path,
+    finished: impl Future<Output = studio_recording::StudioStopOutcome>,
+    wait: Duration,
+) -> studio_recording::StudioStopOutcome {
+    let path = project_path.display();
+    eprintln!(
+        "Recording is still finishing; waiting up to {}s for it to save: {path}",
+        wait.as_secs()
+    );
+    match tokio::time::timeout(wait, finished).await {
+        Ok(outcome) => {
+            if outcome.result.is_ok() {
+                eprintln!("Recording finished saving: {path}");
+            }
+            outcome
+        }
+        Err(_) => {
+            STUDIO_STILL_FINISHING.store(true, Ordering::SeqCst);
+            studio_recording::StudioStopOutcome {
+                capture_stopped: false,
+                result: Err(format!(
+                    "Recording is still finishing after {}s. Nothing was discarded; it is recovered when it is next exported (frameever export \"{path}\") or opened in FrameEver",
+                    wait.as_secs()
+                )),
+                finishing: None,
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn terminate_if_studio_still_finishing(report: impl FnOnce()) {
+    use std::io::Write as _;
+    if !STUDIO_STILL_FINISHING.load(Ordering::SeqCst) {
+        return;
+    }
+    report();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    let code = failure_exit_code();
+    unsafe {
+        let _ = windows::Win32::System::Threading::TerminateProcess(
+            windows::Win32::System::Threading::GetCurrentProcess(),
+            code as u32,
+        );
+    }
+    std::process::exit(code);
 }
 
 fn mib(bytes: u64) -> u64 {
@@ -352,7 +416,7 @@ impl RecordStart {
                 if format == OutputFormat::Json {
                     let _ = write_json_line(&RecordEvent::Error {
                         error: &error,
-                        code: low_storage_error_code(),
+                        code: failure_code(),
                     });
                 }
                 Err(error)
@@ -676,7 +740,7 @@ impl RecordStopArgs {
                 if format == OutputFormat::Json {
                     let _ = write_json_line(&RecordEvent::Error {
                         error: &error,
-                        code: low_storage_error_code(),
+                        code: failure_code(),
                     });
                 }
                 Err(error)
@@ -934,6 +998,23 @@ impl ActorHandle {
 
     async fn stop(&self) -> Result<CompletedRecording, String> {
         match self {
+            #[cfg(windows)]
+            Self::Studio(actor) => {
+                let outcome = actor.stop_with_outcome().await;
+                let outcome = match outcome.finishing.clone() {
+                    Some(finishing) => {
+                        wait_for_studio_finish(
+                            finishing.project_path(),
+                            finishing.wait(),
+                            STUDIO_FINISH_WAIT,
+                        )
+                        .await
+                    }
+                    None => outcome,
+                };
+                outcome.result.map(Box::new).map(CompletedRecording::Studio)
+            }
+            #[cfg(not(windows))]
             Self::Studio(actor) => actor
                 .stop()
                 .await
@@ -2045,6 +2126,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_studio_stop_still_finishing_past_the_wait_reports_it_with_its_code() {
+        let outcome = wait_for_studio_finish(
+            Path::new("late.ever"),
+            std::future::pending(),
+            Duration::from_millis(10),
+        )
+        .await;
+
+        assert!(!outcome.capture_stopped);
+        let error = outcome.result.err().unwrap();
+        assert!(error.starts_with("Recording is still finishing after"));
+        assert!(error.contains("frameever export \"late.ever\""));
+        assert_eq!(failure_code(), Some(STILL_FINISHING_CODE));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_studio_stop_that_finishes_within_the_wait_is_its_own_outcome() {
+        let finished = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            studio_recording::StudioStopOutcome {
+                capture_stopped: true,
+                result: Err("tracks failed".to_string()),
+                finishing: None,
+            }
+        };
+
+        let outcome =
+            wait_for_studio_finish(Path::new("late.ever"), finished, Duration::from_secs(30)).await;
+
+        assert!(outcome.capture_stopped);
+        assert_eq!(outcome.result.err().as_deref(), Some("tracks failed"));
     }
 
     #[test]

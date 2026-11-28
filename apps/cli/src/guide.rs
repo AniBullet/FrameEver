@@ -120,7 +120,7 @@ fn build() -> Guide {
             },
             ExitCode {
                 code: 1,
-                meaning: "Runtime failure. See the JSON `error` field or the stderr `error:` line.",
+                meaning: "Runtime failure. See the JSON `error` field or the stderr `error:` line. An `error` with code `stillFinishing` means a Windows Studio recording was still being written 120 s after its stop limit; nothing was discarded and `frameever export <path.ever>` recovers it.",
             },
             ExitCode {
                 code: 2,
@@ -147,7 +147,7 @@ fn build() -> Guide {
             CommandDoc {
                 requires_duration: false,
                 notes: Some(
-                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`.",
+                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`. Windows Studio: when tracks are still being written at the stop limit, the recording waits up to 120 s for them; past that it emits `error` with code `stillFinishing` and exits 1, and nothing is discarded (`frameever export <path.ever>` recovers it).",
                 ),
                 ..cmd(
                     "record start",

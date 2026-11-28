@@ -482,6 +482,10 @@ fn main() {
                 drop(runtime.spawn(frameever_utils::operation_diagnostics::run_checkpoints()));
             }
             let result = runtime.block_on(run(cli));
+            #[cfg(windows)]
+            if let Err(message) = &result {
+                record::terminate_if_studio_still_finishing(|| eprintln!("error: {message}"));
+            }
             drop(_diagnostic_guard);
             if exit_after_success && result.is_ok() {
                 std::mem::forget(runtime);

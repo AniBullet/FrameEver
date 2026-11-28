@@ -47,6 +47,14 @@ Before saving would no longer fit, it stops by itself, saves everything captured
 is complete: validate and export it as usual. A detached recording records the same in its session
 (`storageLow`, `stopReason` in `frameever record status`), and `frameever record stop` reports it and exits `3`.
 
+### Studio recording still finishing (Windows)
+
+When the tracks of a Studio recording are still being written at the stop limit, `frameever record` waits up to
+120 s for them. If they finish, it saves the recording and emits `stopped` as usual. If not, it emits an `error`
+event with `"code":"stillFinishing"` and exits `1` without waiting further. Nothing is discarded:
+`frameever export <path.ever>` or opening it in FrameEver recovers the recording. A detached recording records
+the same message in its session, and `frameever record stop` reports it.
+
 ## Environment variables
 
 | Variable                   | Used by               | Notes                                                    |
