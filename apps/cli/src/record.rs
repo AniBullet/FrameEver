@@ -1855,7 +1855,7 @@ mod tests {
         assert!(!deadlines.passed(SessionStatus::Saving, past_the_default));
         assert!(!deadlines.passed(
             SessionStatus::Saving,
-            requested + studio_recording::STUDIO_SAVE_CEILING - Duration::from_secs(1)
+            requested + studio_recording::STUDIO_SAVE_CEILING.saturating_sub(Duration::from_secs(1))
         ));
         assert!(deadlines.passed(
             SessionStatus::Saving,
