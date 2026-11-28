@@ -1633,6 +1633,8 @@ impl RecordingSession {
         let Some(active) = self.active.as_ref() else {
             return;
         };
+        #[cfg(windows)]
+        active.mark_stop_requested();
         let chapter_markers = self.chapter_markers.clone();
         let stop_generation = self.recording_generation;
         let phase_before_stop = self.phase;

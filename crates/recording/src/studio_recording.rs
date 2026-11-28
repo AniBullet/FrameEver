@@ -251,6 +251,8 @@ struct WindowsStudioTerminal {
     acknowledged: std::sync::atomic::AtomicBool,
     #[cfg(windows)]
     late_stop: LateStop,
+    #[cfg(windows)]
+    stop_cut: crate::output_pipeline::StopCut,
 }
 
 #[cfg(windows)]
@@ -1792,7 +1794,14 @@ impl ActorHandle {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    #[cfg(windows)]
+    pub fn mark_stop_requested(&self) {
+        self.terminal.stop_cut.mark();
+    }
+
     pub async fn stop_with_intent(&self, intent: StudioStopIntent) -> WindowsStudioStopReport {
+        #[cfg(windows)]
+        self.mark_stop_requested();
         let terminal = self.terminal.clone();
         let actor = self.actor_ref.clone();
         let recording_dir = self.recording_dir.clone();
@@ -2242,6 +2251,8 @@ async fn spawn_studio_recording_actor(
     let actor_recording_dir = recording_dir.clone();
     #[cfg(windows)]
     let late_stop = LateStop::default();
+    #[cfg(windows)]
+    let stop_cut = segment_pipeline_factory.encoder_preferences.stop_cut();
     diagnostic.stage("recording");
     let actor_ref = Actor::spawn(Actor {
         diagnostic: Some(diagnostic),
@@ -2272,6 +2283,8 @@ async fn spawn_studio_recording_actor(
         terminal: Arc::new(WindowsStudioTerminal {
             #[cfg(windows)]
             late_stop,
+            #[cfg(windows)]
+            stop_cut,
             ..Default::default()
         }),
         actor_ref,
@@ -2934,6 +2947,8 @@ impl SegmentPipelineFactory {
             )
             .await
         };
+        #[cfg(windows)]
+        let startup = self.encoder_preferences.stop_cut().scope(startup);
         let mut pipeline = if crate::output_pipeline::PipelineBuildScope::current().is_some() {
             startup.await?
         } else {
@@ -4077,14 +4092,18 @@ mod tests {
     #[cfg(windows)]
     struct GatedFinishMuxer {
         release: Option<std::sync::mpsc::Receiver<()>>,
+        sent: Arc<std::sync::Mutex<Vec<Duration>>>,
     }
 
     #[cfg(windows)]
     impl Muxer for GatedFinishMuxer {
-        type Config = std::sync::mpsc::Receiver<()>;
+        type Config = (
+            std::sync::mpsc::Receiver<()>,
+            Arc<std::sync::Mutex<Vec<Duration>>>,
+        );
 
         async fn setup(
-            release: Self::Config,
+            (release, sent): Self::Config,
             _: PathBuf,
             _: Option<VideoInfo>,
             _: Option<frameever_media_info::AudioInfo>,
@@ -4093,6 +4112,7 @@ mod tests {
         ) -> anyhow::Result<Self> {
             Ok(Self {
                 release: Some(release),
+                sent,
             })
         }
 
@@ -4119,7 +4139,12 @@ mod tests {
     impl VideoMuxer for GatedFinishMuxer {
         type VideoFrame = TestVideoFrame;
 
-        fn send_video_frame(&mut self, _: TestVideoFrame, _: Duration) -> anyhow::Result<()> {
+        fn send_video_frame(
+            &mut self,
+            _: TestVideoFrame,
+            timestamp: Duration,
+        ) -> anyhow::Result<()> {
+            self.sent.lock().unwrap().push(timestamp);
             Ok(())
         }
     }
@@ -4130,6 +4155,7 @@ mod tests {
         release: std::sync::mpsc::Sender<()>,
         screen_tx: flume::Sender<TestVideoFrame>,
         input_stopped: std::sync::mpsc::Receiver<Instant>,
+        sent: Arc<std::sync::Mutex<Vec<Duration>>>,
     }
 
     #[cfg(windows)]
@@ -4137,18 +4163,21 @@ mod tests {
         std::fs::create_dir_all(path.join("content")).unwrap();
         write_in_progress_meta(path, None).unwrap();
         let timestamps = Timestamps::now();
-        let (screen_tx, screen_rx) = flume::bounded(4);
+        let (screen_tx, screen_rx) = flume::bounded(16);
         let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stop_cut = crate::output_pipeline::StopCut::default();
         let scope = crate::output_pipeline::PipelineBuildScope::new();
         let screen = crate::output_pipeline::finish_pipeline_startup(
             &scope,
-            OutputPipeline::builder(path.join("content/display.mp4"))
-                .with_video::<ChannelVideoSource<TestVideoFrame>>(ChannelVideoSourceConfig::new(
-                    test_video_info(),
-                    screen_rx,
-                ))
-                .with_timestamps(timestamps)
-                .build::<GatedFinishMuxer>(release_rx),
+            stop_cut.clone().scope(
+                OutputPipeline::builder(path.join("content/display.mp4"))
+                    .with_video::<ChannelVideoSource<TestVideoFrame>>(
+                        ChannelVideoSourceConfig::new(test_video_info(), screen_rx),
+                    )
+                    .with_timestamps(timestamps)
+                    .build::<GatedFinishMuxer>((release_rx, sent.clone())),
+            ),
         )
         .await
         .unwrap();
@@ -4223,6 +4252,7 @@ mod tests {
             recording_dir: path.to_path_buf(),
             terminal: Arc::new(WindowsStudioTerminal {
                 late_stop,
+                stop_cut,
                 ..Default::default()
             }),
             actor_ref,
@@ -4234,6 +4264,7 @@ mod tests {
             release: release_tx,
             screen_tx,
             input_stopped,
+            sent,
         }
     }
 
@@ -4363,6 +4394,167 @@ mod tests {
         assert!(
             input_stopped.is_ok(),
             "input capture must end once the stop runs late, not when its tracks finish"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_stop_cut_drops_capture_after_a_stop_request_that_arrives_late() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("recording.ever");
+        let path = project.as_path();
+        let before_recording = Instant::now();
+        let SlowFinishStudio {
+            handle,
+            release,
+            screen_tx,
+            sent,
+            ..
+        } = studio_with_slow_screen_finish(path).await;
+        assert!(handle.terminal.stop_cut.instant().is_none());
+
+        handle.mark_stop_requested();
+        let request = handle.terminal.stop_cut.instant().unwrap();
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            screen_tx
+                .send_async(TestVideoFrame {
+                    timestamp: Timestamp::Instant(Instant::now()),
+                })
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), handle.stop_with_outcome())
+            .await
+            .expect("Stop must return at its limit while a track is still finishing");
+        assert_eq!(handle.terminal.stop_cut.instant(), Some(request));
+        let finishing = outcome
+            .finishing
+            .clone()
+            .expect("a track still finishing must be reported as finishing");
+        release.send(()).unwrap();
+        finishing.wait().await.result.unwrap();
+
+        let muxed = sent.lock().unwrap().clone();
+        assert!(
+            !muxed.is_empty(),
+            "the frame captured before the request is kept"
+        );
+        let frame = Duration::from_nanos(33_333_334);
+        let limit = request.duration_since(before_recording) + frame;
+        assert!(
+            muxed.iter().all(|timestamp| *timestamp <= limit),
+            "nothing past the request plus one frame ({limit:?}): {muxed:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_stop_cut_while_paused_saves_nothing_after_the_pause() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("recording.ever");
+        let path = project.as_path();
+        let before_recording = Instant::now();
+        let SlowFinishStudio {
+            handle,
+            release,
+            screen_tx,
+            sent,
+            ..
+        } = studio_with_slow_screen_finish(path).await;
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        screen_tx
+            .send_async(TestVideoFrame {
+                timestamp: Timestamp::Instant(Instant::now()),
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(30), handle.pause())
+            .await
+            .expect("pause must finish the segment")
+            .unwrap();
+        let paused = Instant::now();
+        assert!(handle.is_paused().await.unwrap());
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        screen_tx
+            .send_async(TestVideoFrame {
+                timestamp: Timestamp::Instant(Instant::now()),
+            })
+            .await
+            .ok();
+        handle.mark_stop_requested();
+        let request = handle.terminal.stop_cut.instant().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), handle.stop_with_outcome())
+            .await
+            .expect("Stop while paused has no track left to wait for");
+        assert!(outcome.finishing.is_none());
+        assert!(paused < request);
+
+        let muxed = sent.lock().unwrap().clone();
+        assert!(!muxed.is_empty(), "the frames before the pause are kept");
+        let limit = paused.duration_since(before_recording);
+        assert!(
+            muxed.iter().all(|timestamp| *timestamp <= limit),
+            "nothing past the pause ({limit:?}): {muxed:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn late_stop_cut_reaches_every_pipeline_a_segment_builds() {
+        let temp = tempfile::tempdir().unwrap();
+        let (completion_tx, _completion_rx) = watch::channel(None);
+        let mut factory = SegmentPipelineFactory::new(
+            temp.path().join("content/segments"),
+            temp.path().join("content/cursors"),
+            RecordingBaseInputs {
+                capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
+                window_only: false,
+                capture_system_audio: false,
+                mic_feed: None,
+                camera_feed: None,
+                start_gate: None,
+            },
+            false,
+            false,
+            false,
+            false,
+            30,
+            crate::StudioQuality::Balanced,
+            completion_tx,
+        );
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        factory.prepare_override = Some(Arc::new({
+            let seen = seen.clone();
+            move |_, _| {
+                let seen = seen.clone();
+                async move {
+                    *seen.lock().unwrap() = Some(crate::output_pipeline::StopCut::current());
+                    Err(anyhow!("this test builds no pipeline"))
+                }
+                .boxed()
+            }
+        }));
+        assert!(factory.create_next(Default::default(), 0).await.is_err());
+
+        let cut = seen
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the segment build ran")
+            .expect("a segment is built under the recording's stop cut");
+        assert!(factory.encoder_preferences.stop_cut().mark());
+        assert!(
+            cut.instant().is_some(),
+            "the segment sees the recording's own stop request"
         );
     }
 
