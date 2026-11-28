@@ -2195,6 +2195,7 @@ pub struct CompletedRecording {
     pub meta: StudioRecordingMeta,
     pub cursor_data: frameever_project::CursorImages,
     pub clean_stopped: Option<CleanStoppedStudio>,
+    pub screen_frames: Option<screen_capture::frame_accounting::ScreenFrameTotals>,
 }
 
 /// Tracks starting within one audio output buffer of each other are treated
@@ -2583,6 +2584,7 @@ async fn stop_recording(
         meta,
         cursor_data: Default::default(),
         clean_stopped,
+        screen_frames: None,
         // display_source: actor.options.capture_target,
         // segments: actor.segments,
     })
@@ -6316,6 +6318,7 @@ mod clean_stop_receipt_tests {
             meta: studio.as_ref().clone(),
             cursor_data: Default::default(),
             clean_stopped: receipt(metadata),
+            screen_frames: None,
         };
         let second = completed.clone();
         let first_receipt = completed.clean_stopped.as_ref().unwrap();
@@ -6362,6 +6365,7 @@ mod clean_stop_receipt_tests {
             meta: studio.as_ref().clone(),
             cursor_data: Default::default(),
             clean_stopped: receipt(oversized),
+            screen_frames: None,
         };
         assert!(completed.clean_stopped.is_none());
         let StudioRecordingMeta::MultipleSegments { inner } = completed.meta else {
