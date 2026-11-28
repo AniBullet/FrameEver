@@ -61,26 +61,34 @@ pub struct CursorCaptureTarget {
     pub crop_bounds: CursorCropBounds,
     pub display: scap_targets::Display,
     pub window: Option<scap_targets::WindowId>,
+    pub frame_size: Option<(u32, u32)>,
 }
 
 #[cfg(target_os = "macos")]
 fn window_cursor_crop(
     window: &scap_targets::WindowId,
     display: &scap_targets::Display,
+    frame_aspect: Option<f64>,
 ) -> Option<CursorCropBounds> {
+    use crate::sources::screen_capture::window_frame_bounds;
     use scap_targets::bounds::{LogicalBounds, LogicalPosition};
 
     let window_bounds = scap_targets::Window::from_id_direct(window)?
         .raw_handle()
         .logical_bounds()?;
     let display_position = display.raw_handle().logical_position();
-    Some(CursorCropBounds::new_macos(LogicalBounds::new(
+    let bounds = LogicalBounds::new(
         LogicalPosition::new(
             window_bounds.position().x() - display_position.x(),
             window_bounds.position().y() - display_position.y(),
         ),
         window_bounds.size(),
-    )))
+    );
+    let frame = match frame_aspect {
+        Some(aspect) => window_frame_bounds(bounds, aspect),
+        None => bounds,
+    };
+    Some(CursorCropBounds::new_macos(frame))
 }
 
 #[cfg(windows)]
@@ -511,6 +519,11 @@ pub fn spawn_cursor_recorder(
         let display = target.display;
         let mut last_window_crop: Option<CursorCropBounds> = None;
         #[cfg(target_os = "macos")]
+        let window_frame_aspect = target
+            .frame_size
+            .filter(|(width, height)| *width > 0 && *height > 0)
+            .map(|(width, height)| f64::from(width) / f64::from(height));
+        #[cfg(target_os = "macos")]
         let device_state = DeviceState;
         #[cfg(not(target_os = "macos"))]
         let device_state = DeviceState::new();
@@ -609,6 +622,12 @@ pub fn spawn_cursor_recorder(
                 last_position = position;
             }
 
+            #[cfg(target_os = "macos")]
+            let window_crop = target
+                .window
+                .as_ref()
+                .and_then(|window| window_cursor_crop(window, &display, window_frame_aspect));
+            #[cfg(windows)]
             let window_crop = target
                 .window
                 .as_ref()
@@ -2341,6 +2360,7 @@ mod stop_cut_input_tests {
                 crop_bounds,
                 display,
                 window: None,
+                frame_size: None,
             },
             dir.join("cursors"),
             Cursors::default(),

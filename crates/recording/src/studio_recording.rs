@@ -3145,7 +3145,7 @@ async fn create_segment_pipeline(
 
     let audio_only = base_inputs.capture_target.is_audio_only();
 
-    let (screen, system_audio, cursor_display) = if audio_only {
+    let (screen, system_audio, cursor_display, screen_frame_size) = if audio_only {
         let screen = OutputPipeline::builder(dir.join("display.mp4"))
             .with_video::<sources::AudioOnlyClock>(sources::AudioOnlyClockConfig)
             .with_timestamps(start_time)
@@ -3163,7 +3163,7 @@ async fn create_segment_pipeline(
         } else {
             None
         };
-        (screen, system_audio, None)
+        (screen, system_audio, None, None)
     } else if camera_only {
         let camera_feed = camera_input.clone().ok_or_else(|| {
             anyhow!(
@@ -3197,7 +3197,7 @@ async fn create_segment_pipeline(
             .await
             .context("camera-only screen pipeline setup")?;
 
-        (screen, None, None)
+        (screen, None, None, None)
     } else {
         let capture_target = base_inputs.capture_target.clone();
 
@@ -3259,7 +3259,12 @@ async fn create_segment_pipeline(
         .await
         .context("screen pipeline setup")?;
 
-        (screen, system_audio, Some(display))
+        (
+            screen,
+            system_audio,
+            Some(display),
+            Some((screen_info.width, screen_info.height)),
+        )
     };
 
     #[cfg(target_os = "macos")]
@@ -3428,6 +3433,7 @@ async fn create_segment_pipeline(
                         crop_bounds: cursor_crop_bounds,
                         display: cursor_display,
                         window: followed_window,
+                        frame_size: screen_frame_size,
                     },
                     cursors_dir.to_path_buf(),
                     prev_cursors,

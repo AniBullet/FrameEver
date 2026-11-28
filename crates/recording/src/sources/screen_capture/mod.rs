@@ -347,6 +347,20 @@ pub fn even_pixel_crop(bounds: CropBounds, scale: f64) -> CropBounds {
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub fn window_frame_bounds(window: LogicalBounds, aspect: f64) -> LogicalBounds {
+    let size = window.size();
+    if !aspect.is_finite() || aspect <= 0. || size.width() <= 0. || size.height() <= 0. {
+        return window;
+    }
+    let size = if size.width() / size.height() > aspect {
+        LogicalSize::new(size.width(), size.width() / aspect)
+    } else {
+        LogicalSize::new(size.height() * aspect, size.height())
+    };
+    LogicalBounds::new(window.position(), size)
+}
+
 #[cfg(windows)]
 pub type CropBounds = PhysicalBounds;
 
@@ -974,5 +988,46 @@ mod tests {
         assert_eq!(crop.position().y(), 150.0);
         assert_eq!(crop.size().width(), 750.0);
         assert_eq!(crop.size().height(), 450.0);
+    }
+}
+
+#[cfg(test)]
+mod window_frame_bounds_tests {
+    use super::*;
+
+    const FRAME_ASPECT: f64 = 1368. / 924.;
+
+    #[test]
+    fn a_window_of_the_frames_shape_fills_the_frame() {
+        let window =
+            LogicalBounds::new(LogicalPosition::new(88., 71.), LogicalSize::new(684., 462.));
+        let frame = window_frame_bounds(window, FRAME_ASPECT);
+        assert_eq!(frame.position(), window.position());
+        assert!((frame.size().width() - 684.).abs() < 1e-9);
+        assert!((frame.size().height() - 462.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wider_window_leaves_the_frame_reaching_past_its_bottom() {
+        let window = LogicalBounds::new(
+            LogicalPosition::new(88., 71.),
+            LogicalSize::new(1084., 712.),
+        );
+        let frame = window_frame_bounds(window, FRAME_ASPECT);
+        assert_eq!(frame.position(), window.position());
+        assert_eq!(frame.size().width(), 1084.);
+        assert!((frame.size().height() * 1368. / 1084. - 924.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_narrower_window_leaves_the_frame_reaching_past_its_right_edge() {
+        let window = LogicalBounds::new(
+            LogicalPosition::new(88., 471.),
+            LogicalSize::new(434., 312.),
+        );
+        let frame = window_frame_bounds(window, FRAME_ASPECT);
+        assert_eq!(frame.position(), window.position());
+        assert_eq!(frame.size().height(), 312.);
+        assert!((frame.size().width() * 924. / 312. - 1368.).abs() < 1e-9);
     }
 }
