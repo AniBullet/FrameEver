@@ -113,7 +113,10 @@ async fn finalize_studio(
     let claim_progress = progress.clone();
     let completed = tokio::task::spawn_blocking(move || {
         if needs_remux {
-            ensure_finalization_storage(&project_path)?;
+            ensure_finalization_storage(
+                &project_path,
+                frameever_utils::disk_space::FinalizationKind::Studio,
+            )?;
         }
         let preparing = claim_progress
             .as_ref()
@@ -799,7 +802,7 @@ impl ActiveRecording {
                         let muxed = output_path.clone();
                         let project_path = project_path.clone();
                         tokio::task::spawn_blocking(move || {
-                            ensure_finalization_storage(&project_path)?;
+                            ensure_finalization_storage(&project_path, frameever_utils::disk_space::FinalizationKind::Instant)?;
                             match completion {
                                 Some(completion) => frameever_recording::recovery::RecoveryManager::finalize_completed_instant_output(
                                     &display_dir,
@@ -926,13 +929,17 @@ pub fn available_recording_storage()
     Ok(frameever_utils::disk_space::RecordingStorage {
         available_bytes: frameever_utils::disk_space::free_bytes_for_path(&recordings_dir())?,
         recording_bytes: 0,
+        finalization_copies: 3,
     })
 }
 
-pub(crate) fn ensure_finalization_storage(project_path: &std::path::Path) -> anyhow::Result<()> {
+pub(crate) fn ensure_finalization_storage(
+    project_path: &std::path::Path,
+    kind: frameever_utils::disk_space::FinalizationKind,
+) -> anyhow::Result<()> {
     finalization_storage_verdict(
         project_path,
-        frameever_utils::disk_space::recording_storage(project_path),
+        frameever_utils::disk_space::recording_storage(project_path, kind),
     )
 }
 
@@ -973,7 +980,10 @@ pub fn recover_instant_recording(project_path: &std::path::Path) -> anyhow::Resu
             "This instant recording is not waiting to be saved."
         )));
     }
-    ensure_finalization_storage(project_path)?;
+    ensure_finalization_storage(
+        project_path,
+        frameever_utils::disk_space::FinalizationKind::Instant,
+    )?;
     let output = project_path.join("content/output.mp4");
     frameever_recording::recovery::RecoveryManager::finalize_instant_output(
         &project_path.join("content/display"),
@@ -3170,6 +3180,12 @@ mod tests {
     #[test]
     fn a_storage_check_that_cannot_run_does_not_block_the_save() {
         let directory = tempfile::tempdir().unwrap();
+        for kind in [
+            frameever_utils::disk_space::FinalizationKind::Studio,
+            frameever_utils::disk_space::FinalizationKind::Instant,
+        ] {
+            ensure_finalization_storage(&directory.path().join("missing.ever"), kind).unwrap();
+        }
         finalization_storage_verdict(
             directory.path(),
             Err(std::io::Error::other(
@@ -3184,24 +3200,28 @@ mod tests {
         use frameever_utils::disk_space::{RECORDING_DISK_RESERVE_BYTES, RecordingStorage};
         let directory = tempfile::tempdir().unwrap();
         let recording_bytes = 1024 * 1024 * 1024;
-        let needed = recording_bytes * 3 + RECORDING_DISK_RESERVE_BYTES / 2;
-        let error = finalization_storage_verdict(
-            directory.path(),
-            Ok(RecordingStorage {
-                available_bytes: needed,
-                recording_bytes,
-            }),
-        )
-        .unwrap_err();
-        assert!(error.to_string().starts_with("Low storage."), "{error}");
-        finalization_storage_verdict(
-            directory.path(),
-            Ok(RecordingStorage {
-                available_bytes: needed + 1,
-                recording_bytes,
-            }),
-        )
-        .unwrap();
+        for finalization_copies in [2, 3] {
+            let needed = recording_bytes * finalization_copies + RECORDING_DISK_RESERVE_BYTES / 2;
+            let error = finalization_storage_verdict(
+                directory.path(),
+                Ok(RecordingStorage {
+                    available_bytes: needed,
+                    recording_bytes,
+                    finalization_copies,
+                }),
+            )
+            .unwrap_err();
+            assert!(error.to_string().starts_with("Low storage."), "{error}");
+            finalization_storage_verdict(
+                directory.path(),
+                Ok(RecordingStorage {
+                    available_bytes: needed + 1,
+                    recording_bytes,
+                    finalization_copies,
+                }),
+            )
+            .unwrap();
+        }
     }
 }
 
