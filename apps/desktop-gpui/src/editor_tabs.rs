@@ -525,6 +525,21 @@ fn caption_reason_customises_style(reason: &str) -> bool {
     )
 }
 
+fn project_has_captions(project: &ProjectConfiguration) -> bool {
+    project
+        .timeline
+        .as_ref()
+        .is_some_and(|timeline| !timeline.caption_segments.is_empty())
+        || project
+            .captions
+            .as_ref()
+            .is_some_and(|captions| !captions.segments.is_empty())
+}
+
+fn show_existing_captions_offered(project: &ProjectConfiguration) -> bool {
+    project_has_captions(project) && !caption_settings(project).enabled
+}
+
 fn filler_word_toggle_shown(settings: &CaptionSettings) -> bool {
     matches!(settings.filler_language.as_deref(), Some("en" | "zh"))
 }
@@ -2973,16 +2988,8 @@ impl EditorWindow {
     pub(crate) fn render_captions_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let settings = caption_settings(&self.project);
-        let has_captions = self
-            .project
-            .timeline
-            .as_ref()
-            .is_some_and(|timeline| !timeline.caption_segments.is_empty())
-            || self
-                .project
-                .captions
-                .as_ref()
-                .is_some_and(|captions| !captions.segments.is_empty());
+        let has_captions = project_has_captions(&self.project);
+        let show_existing = show_existing_captions_offered(&self.project);
 
         self.ensure_captions_init(cx);
         let snapshot = transcription::ui_snapshot(&self.project_path);
@@ -3292,6 +3299,19 @@ impl EditorWindow {
             .flex()
             .flex_col()
             .gap(px(16.))
+            .children(show_existing.then(|| {
+                ui::Button::plain(
+                    &theme,
+                    "caption-show-existing",
+                    ui::ButtonVariant::Gray,
+                    ui::ButtonSize::Md,
+                )
+                .label(t!("Show captions"))
+                .full_width()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_track(crate::editor_timeline::TrackKind::Caption, true, window, cx);
+                }))
+            }))
             .child(
                 ui::Subfield::plain(&theme, t!("Model"))
                     .child(div().w(px(220.)).child(model_trigger)),
@@ -4264,6 +4284,27 @@ mod tests {
         assert!(shown(Some("zh")));
         assert!(!shown(Some("de")));
         assert!(!shown(None));
+    }
+
+    #[test]
+    fn show_captions_is_offered_for_a_hidden_existing_transcript() {
+        let mut project = ProjectConfiguration::default();
+        assert!(!show_existing_captions_offered(&project));
+
+        project.captions = Some(CaptionsData {
+            segments: vec![frameever_project::CaptionSegment {
+                text: "hello".into(),
+                end: 1.0,
+                ..Default::default()
+            }],
+            ..CaptionsData::default()
+        });
+        assert!(show_existing_captions_offered(&project));
+
+        if let Some(captions) = project.captions.as_mut() {
+            captions.settings.enabled = true;
+        }
+        assert!(!show_existing_captions_offered(&project));
     }
 
     #[test]
