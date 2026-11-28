@@ -945,6 +945,25 @@ fn list_input_device_names() -> Vec<String> {
     names.into_keys().collect()
 }
 
+#[cfg(windows)]
+fn register_microphone_callback_thread() -> bool {
+    thread_local! {
+        static MMCSS_HANDLE: std::cell::OnceCell<
+            Option<frameever_mediafoundation_utils::MmcssAudioHandle>,
+        > = const { std::cell::OnceCell::new() };
+    }
+    MMCSS_HANDLE.with(|cell| {
+        cell.get_or_init(|| {
+            let handle = frameever_mediafoundation_utils::MmcssAudioHandle::register_audio();
+            if handle.is_none() {
+                debug!("Microphone callback thread was not registered with MMCSS");
+            }
+            handle
+        })
+        .is_some()
+    })
+}
+
 impl MicrophoneFeed {
     pub fn new(error_sender: flume::Sender<StreamError>) -> Self {
         Self {
@@ -1158,6 +1177,8 @@ impl MicrophoneFeed {
                         let mut callback_count = 0u64;
                         let mut enqueue_failures = EnqueueFailureLog::default();
                         move |data, info| {
+                            #[cfg(windows)]
+                            register_microphone_callback_thread();
                             let frame_count = callback_frame_count(
                                 data.bytes().len(),
                                 data.sample_format(),
@@ -2316,6 +2337,21 @@ impl Message<Lock> for MicrophoneFeed {
             };
 
             state.handle_input_connected(data);
+        }
+
+        #[cfg(windows)]
+        if let Some(attached) = &state.attached
+            && self
+                .stream_health
+                .get(&attached.id)
+                .is_some_and(|health| health.failed.load(Ordering::Acquire))
+        {
+            if let Some(failed) = state.attached.take() {
+                let _ = self.stream_health.remove(&failed.id);
+            }
+            return Err(LockFeedError::InitializeFailed(SetInputError::BuildStream(
+                "Microphone stream already failed".into(),
+            )));
         }
 
         let Some(attached) = state.attached.take() else {
@@ -4232,5 +4268,57 @@ mod recording_subscription_tests {
             expected: true,
         });
         assert!(!expected.failed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn microphone_callback_thread_registers_with_mmcss() {
+        let registered = std::thread::spawn(|| {
+            [
+                register_microphone_callback_thread(),
+                register_microphone_callback_thread(),
+            ]
+        })
+        .join()
+        .unwrap();
+        assert_eq!(registered, [true, true]);
+    }
+
+    #[tokio::test]
+    async fn lock_refuses_a_failed_preview_stream_and_keeps_a_lost_one() {
+        let (feed, token, native) = fixture();
+        feed.stream_health[&7].failed.store(true, Ordering::Release);
+        drop(token);
+        let actor = MicrophoneFeed::spawn(feed);
+        assert!(matches!(
+            actor.ask(Lock).await,
+            Err(kameo::error::SendError::HandlerError(
+                LockFeedError::InitializeFailed(SetInputError::BuildStream(_))
+            ))
+        ));
+        assert!(matches!(
+            native.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        assert!(matches!(
+            actor.ask(Lock).await,
+            Err(kameo::error::SendError::HandlerError(
+                LockFeedError::NoInput
+            ))
+        ));
+        actor.kill();
+        actor.wait_for_shutdown().await;
+
+        let (feed, token, native) = fixture();
+        feed.stream_health[&7]
+            .device_lost
+            .store(true, Ordering::Release);
+        drop(token);
+        let actor = MicrophoneFeed::spawn(feed);
+        let lock = actor.ask(Lock).await.unwrap();
+        assert_eq!(lock.device_name(), "requested");
+        assert!(matches!(native.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        drop(lock);
+        actor.kill();
+        actor.wait_for_shutdown().await;
     }
 }
