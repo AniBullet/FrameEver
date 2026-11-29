@@ -2566,6 +2566,63 @@ mod video_bitrate_tests {
 
     #[test]
     #[ignore = "measures every H.264 encoder this machine has; slow and hardware dependent"]
+    fn every_available_encoder_takes_the_highest_studio_bitrate() {
+        ffmpeg::init().ok();
+        #[cfg(target_os = "windows")]
+        crate::video::isolated_self_test::tests::register_test_host();
+        let target = 400_000_000u32;
+        let mut failures = Vec::new();
+        for (width, height, fps) in [(1920u32, 1080u32, 60u32), (2560, 1440, 60)] {
+            for name in ENCODERS.iter() {
+                let builder = |bitrate| {
+                    H264EncoderBuilder::new(nv12(width, height, fps as i32))
+                        .with_encoder_priority_override(std::slice::from_ref(name))
+                        .with_video_bitrate(Some(bitrate))
+                };
+                if builder(30_000_000).build_standalone().is_err() {
+                    println!("{name}: unavailable on this machine");
+                    continue;
+                }
+                let mut encoder = match builder(target).build_standalone() {
+                    Ok(encoder) => encoder,
+                    Err(error) => {
+                        println!("{name} {width}x{height}@{fps}: rejected: {error}");
+                        failures.push(format!("{name} {width}x{height}: {error}"));
+                        continue;
+                    }
+                };
+                let seconds = 2;
+                let mut bytes = 0usize;
+                let mut count = |packet: crate::video::h264_packet::EncodedPacket| {
+                    bytes += packet.data.len();
+                    Ok(())
+                };
+                let encoded = (0..fps * seconds).try_for_each(|index| {
+                    encoder.encode_frame(
+                        moving_noise(width, height, index),
+                        Duration::from_secs_f64(f64::from(index) / f64::from(fps)),
+                        &mut count,
+                    )
+                });
+                let flushed = encoded.and_then(|()| encoder.flush(&mut count));
+                match flushed {
+                    Ok(()) => println!(
+                        "{} {width}x{height}@{fps} target 400 Mbps: {:.1} Mbps",
+                        encoder.codec_name(),
+                        bytes as f64 * 8.0 / f64::from(seconds) / 1e6
+                    ),
+                    Err(error) => {
+                        println!("{name} {width}x{height}@{fps}: encode failed: {error:?}");
+                        failures.push(format!("{name} {width}x{height}: {error:?}"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    #[ignore = "measures every H.264 encoder this machine has; slow and hardware dependent"]
     fn every_available_encoder_encodes_at_the_video_bitrate() {
         ffmpeg::init().ok();
         #[cfg(target_os = "windows")]

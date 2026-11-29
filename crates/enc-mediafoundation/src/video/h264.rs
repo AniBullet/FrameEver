@@ -802,13 +802,13 @@ mod tests {
         assert!(error.should_fallback(), "{error}");
     }
 
-    fn encoded_bitrate(fps: u32, bitrate: BitrateTarget) -> f64 {
+    fn encoded_bitrate(width: u32, height: u32, fps: u32, bitrate: BitrateTarget) -> f64 {
         use windows::Win32::Graphics::Direct3D11::{
             D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
         };
         use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
-        let (width, height, seconds) = (1920u32, 1080u32, 4u32);
+        let seconds = 4u32;
         let d3d_device = crate::d3d::create_d3d_device().expect("create D3D11 device");
         let context = unsafe { d3d_device.GetImmediateContext() }.expect("immediate context");
         let description = D3D11_TEXTURE2D_DESC {
@@ -888,7 +888,7 @@ mod tests {
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.expect("start Media Foundation");
         for fps in [30, 60, 120] {
             for target in [12_000_000u32, 40_000_000] {
-                let actual = encoded_bitrate(fps, BitrateTarget::BitsPerSecond(target));
+                let actual = encoded_bitrate(1920, 1080, fps, BitrateTarget::BitsPerSecond(target));
                 let ratio = actual / f64::from(target);
                 println!(
                     "1920x1080@{fps} target {:.0} Mbps: {:.2} Mbps ({:+.1}%)",
@@ -901,6 +901,24 @@ mod tests {
                     "{fps} fps: {actual} for {target}"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a hardware H264 encoder"]
+    fn hardware_encoder_takes_the_highest_studio_bitrate() {
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.expect("start Media Foundation");
+        let target = 400_000_000u32;
+        for (width, height) in [(1920, 1080), (2560, 1440)] {
+            let actual = encoded_bitrate(width, height, 60, BitrateTarget::BitsPerSecond(target));
+            println!(
+                "{width}x{height}@60 target 400 Mbps: {:.1} Mbps",
+                actual / 1e6
+            );
+            assert!(
+                actual > f64::from(target) * 0.5,
+                "{width}x{height}: {actual}"
+            );
         }
     }
 }
