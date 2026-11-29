@@ -62,9 +62,10 @@ pub struct RecordParams {
         help = "New '.ever' project path (defaults to <recordingId>.ever in the working directory). The path must not already exist, including an empty directory."
     )]
     path: Option<PathBuf>,
-    /// Maximum fps to record at (clamped to 1-120; camera recordings follow the desktop camera cap)
-    #[arg(long)]
+    #[arg(long, help = fps_help())]
     fps: Option<u32>,
+    #[arg(long, value_name = "MBPS", help = video_bitrate_help())]
+    video_bitrate: Option<f64>,
     /// Stop automatically after N seconds
     #[arg(long)]
     duration: Option<f64>,
@@ -84,6 +85,17 @@ impl RecordParams {
         }
         if self.fps == Some(0) {
             return Err("--fps must be greater than 0".to_string());
+        }
+        if let Some(mbps) = self.video_bitrate {
+            if self.recording_mode() != RecordMode::Studio {
+                return Err("--video-bitrate only applies to Studio recordings".to_string());
+            }
+            let (min, max) = video_bitrate_range_mbps();
+            if !mbps.is_finite() || !(min..=max).contains(&mbps) {
+                return Err(format!(
+                    "--video-bitrate must be between {min} and {max} Mbps"
+                ));
+            }
         }
         if self.target.audio && self.mic.is_none() && !self.system_audio {
             return Err(format!(
@@ -136,12 +148,42 @@ impl RecordParams {
             args.push("--fps".to_string());
             args.push(fps.to_string());
         }
+        if let Some(mbps) = self.video_bitrate {
+            args.push("--video-bitrate".to_string());
+            args.push(mbps.to_string());
+        }
         if let Some(duration) = self.duration {
             args.push("--duration".to_string());
             args.push(duration.to_string());
         }
         args
     }
+}
+
+fn fps_help() -> String {
+    format!(
+        "Maximum fps to record at, never above the display's refresh rate (Studio 1-{}, Instant 1-{})",
+        frameever_recording::MAX_STUDIO_FPS,
+        frameever_recording::MAX_INSTANT_FPS,
+    )
+}
+
+fn video_bitrate_range_mbps() -> (f64, f64) {
+    (
+        f64::from(frameever_recording::MIN_STUDIO_VIDEO_BITRATE) / 1_000_000.0,
+        f64::from(frameever_recording::MAX_STUDIO_VIDEO_BITRATE) / 1_000_000.0,
+    )
+}
+
+fn video_bitrate_help() -> String {
+    let (min, max) = video_bitrate_range_mbps();
+    format!(
+        "Studio screen video bitrate in Mbps ({min}-{max}), replacing the quality preset's target; the camera keeps its own"
+    )
+}
+
+fn video_bitrate_bps(mbps: f64) -> u32 {
+    (mbps * 1_000_000.0).round() as u32
 }
 
 pub(crate) const LOW_STORAGE_EXIT_CODE: i32 = 3;
@@ -1227,7 +1269,8 @@ async fn start_recording(
     match mode {
         RecordMode::Studio => {
             let builder = studio_defaults(&frameever_utils::storage::settings_file())
-                .apply_to_studio_builder(studio_builder, params.fps);
+                .apply_to_studio_builder(studio_builder, params.fps)
+                .with_video_bitrate(params.video_bitrate.map(video_bitrate_bps));
 
             builder
                 .build(
@@ -1814,8 +1857,55 @@ mod tests {
             system_audio: false,
             path: Some(path),
             fps: None,
+            video_bitrate: None,
             duration: Some(1.0),
         }
+    }
+
+    fn screen_params(mode: RecordMode, video_bitrate: Option<f64>) -> RecordParams {
+        RecordParams {
+            video_bitrate,
+            path: None,
+            ..camera_only_params(mode, PathBuf::new(), None)
+        }
+    }
+
+    #[test]
+    fn video_bitrate_is_validated_and_forwarded_for_studio_only() {
+        assert!(screen_params(RecordMode::Studio, None).validate().is_ok());
+        for mbps in [2.0, 12.5, 30.0, 400.0] {
+            let params = screen_params(RecordMode::Studio, Some(mbps));
+            assert!(params.validate().is_ok(), "{mbps}");
+            let args = params.to_cli_args();
+            let flag = args
+                .iter()
+                .position(|arg| arg == "--video-bitrate")
+                .unwrap();
+            assert_eq!(args[flag + 1].parse::<f64>().unwrap(), mbps);
+        }
+        for mbps in [0.0, 1.9, 400.5, f64::NAN, f64::INFINITY] {
+            let error = screen_params(RecordMode::Studio, Some(mbps))
+                .validate()
+                .unwrap_err();
+            assert!(error.contains("between 2 and 400 Mbps"), "{mbps}: {error}");
+        }
+        let instant = screen_params(RecordMode::Instant, Some(30.0)).validate();
+        assert!(instant.unwrap_err().contains("Studio"));
+        assert!(
+            !screen_params(RecordMode::Studio, None)
+                .to_cli_args()
+                .contains(&"--video-bitrate".to_string())
+        );
+        assert_eq!(video_bitrate_bps(12.5), 12_500_000);
+        assert_eq!(video_bitrate_bps(400.0), 400_000_000);
+    }
+
+    #[test]
+    fn fps_help_names_the_platform_ceilings() {
+        let ceiling = if cfg!(target_os = "macos") { 240 } else { 120 };
+        let help = fps_help();
+        assert!(help.contains(&format!("Studio 1-{ceiling}")), "{help}");
+        assert!(help.contains("Instant 1-120"), "{help}");
     }
 
     #[test]
@@ -1855,7 +1945,8 @@ mod tests {
         assert!(!deadlines.passed(SessionStatus::Saving, past_the_default));
         assert!(!deadlines.passed(
             SessionStatus::Saving,
-            requested + studio_recording::STUDIO_SAVE_CEILING.saturating_sub(Duration::from_secs(1))
+            requested
+                + studio_recording::STUDIO_SAVE_CEILING.saturating_sub(Duration::from_secs(1))
         ));
         assert!(deadlines.passed(
             SessionStatus::Saving,

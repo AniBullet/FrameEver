@@ -6,6 +6,7 @@ pub const DEFAULT_INSTANT_MODE_MAX_RESOLUTION: u32 = PRO_INSTANT_MODE_MAX_RESOLU
 pub const DEFAULT_STUDIO_MAX_FPS: u32 = 60;
 pub const MAX_STUDIO_FPS: u32 = if cfg!(target_os = "macos") { 240 } else { 120 };
 pub const DEFAULT_INSTANT_MODE_FPS: u32 = 30;
+pub const MAX_INSTANT_FPS: u32 = 120;
 pub const DEFAULT_CUSTOM_CURSOR_CAPTURE: bool = true;
 pub const DEFAULT_CAPTURE_KEYBOARD_EVENTS: bool = true;
 pub const DEFAULT_CRASH_RECOVERY_RECORDING: bool = true;

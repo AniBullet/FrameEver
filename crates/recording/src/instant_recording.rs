@@ -633,7 +633,7 @@ impl ActorBuilder {
     }
 
     pub fn with_max_fps(mut self, max_fps: u32) -> Self {
-        self.max_fps = max_fps.clamp(1, 120);
+        self.max_fps = max_fps.clamp(1, crate::defaults::MAX_INSTANT_FPS);
         self
     }
 
