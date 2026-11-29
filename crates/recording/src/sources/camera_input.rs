@@ -279,6 +279,57 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_ffmpeg_camera_encoder_writes_every_frame_it_was_sent() {
+        use crate::output_pipeline::{
+            OutputPipeline, WindowsCameraMuxer, WindowsCameraMuxerConfig,
+        };
+        use crate::sources::NativeCamera;
+
+        ffmpeg::init().unwrap();
+        let camera = SyntheticCamera::spawn(
+            "camera",
+            VideoInfo::from_raw(RawVideoFormat::Nv12, 320, 240, 30),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("camera.mp4");
+        let input = CameraTrackInput::new(Arc::new(camera.lock().await.unwrap()));
+        let encoder_preferences = crate::capture_pipeline::EncoderPreferences::new();
+        encoder_preferences.force_software_only();
+        let pipeline = OutputPipeline::builder(path.clone())
+            .with_video::<NativeCamera>(input)
+            .with_timestamps(frameever_timestamp::Timestamps::now())
+            .build::<WindowsCameraMuxer>(WindowsCameraMuxerConfig {
+                encoder_preferences,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let sent = 40;
+        for _ in 0..sent {
+            camera.push_native(nv12(320, 240)).await;
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+        let stopped = pipeline
+            .stop_with_outcome_or_late(|| {}, std::time::Instant::now() + Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert!(stopped.media_error.is_none(), "{:?}", stopped.media_error);
+
+        let mut file = ffmpeg::format::input(&path).unwrap();
+        let index = file
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .unwrap()
+            .index();
+        let written = file
+            .packets()
+            .filter(|(stream, _)| stream.index() == index)
+            .count();
+        assert_eq!(written, sent);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_camera_track_keeps_recording_through_a_switch_to_another_size_and_format() {
         use crate::output_pipeline::{OutputPipeline, WindowsCameraMuxer};
         use crate::sources::NativeCamera;
