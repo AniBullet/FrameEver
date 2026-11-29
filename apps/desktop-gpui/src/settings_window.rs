@@ -143,19 +143,26 @@ fn frame_rate_label(rate: FrameRate) -> String {
 }
 
 fn frame_rate_row(mode: RecordingMode) -> (Row, InfoNote, &'static str) {
+    let capped = store::frame_rate_ceiling(mode) < 240;
     match mode {
         RecordingMode::Studio => (
             Row::StudioFrameRate,
             InfoNote::StudioFrameRate,
-            n!(
-                "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
-            ),
+            if capped {
+                n!(
+                    "Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space."
+                )
+            } else {
+                n!(
+                    "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
+                )
+            },
         ),
         RecordingMode::Instant => (
             Row::InstantFrameRate,
             InfoNote::InstantFrameRate,
             n!(
-                "Applies to Instant recordings. Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
+                "Applies to Instant recordings. Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space."
             ),
         ),
     }
@@ -3880,6 +3887,17 @@ mod tests {
         assert_eq!(frame_rate_label(MatchDisplay), "Match display");
         assert_eq!(frame_rate_label(Fixed(60)), "60 FPS (Recommended)");
         assert_eq!(frame_rate_label(Fixed(48)), "48 FPS");
+    }
+
+    #[test]
+    fn match_display_help_names_the_frame_rate_cap_where_one_applies() {
+        for mode in [RecordingMode::Studio, RecordingMode::Instant] {
+            let (_, _, help) = frame_rate_row(mode);
+            let ceiling = store::frame_rate_ceiling(mode);
+            let cap = format!("up to {ceiling} FPS");
+            assert_eq!(help.contains(&cap), ceiling < 240, "{mode:?}: {help}");
+            assert!(help.contains("refresh rate"), "{mode:?}: {help}");
+        }
     }
 
     #[gpui::test]

@@ -406,8 +406,8 @@ const sections = [
 						en: "Frame rate",
 						zh: "帧率",
 						info: [
-							"Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
-							"跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+							"Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space.",
+							"跟随显示器按显示器的刷新率录制，最高 120 帧/秒。高于 60 帧/秒会多占 CPU 和磁盘空间。",
 						],
 						c: "select",
 						opts: [
@@ -427,7 +427,7 @@ const sections = [
 							"General · While recording (Maximum frame rate); now Studio only",
 							"通用 · 录制时（最高帧率）；现在只管工作室录制",
 						],
-						kit: "select; 144, 165 and 240 FPS are macOS only, and join Windows only if a measurement shows steady delivery",
+						kit: "select; 144, 165 and 240 FPS are macOS only, and join Windows only if a measurement shows steady delivery; on macOS the help drops \"up to 120 FPS\"",
 						fresh: true,
 					},
 					{
@@ -567,8 +567,8 @@ const sections = [
 						en: "Frame rate",
 						zh: "帧率",
 						info: [
-							"Applies to Instant recordings. Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
-							"只用于即时录制。跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+							"Applies to Instant recordings. Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space.",
+							"只用于即时录制。跟随显示器按显示器的刷新率录制，最高 120 帧/秒。高于 60 帧/秒会多占 CPU 和磁盘空间。",
 						],
 						c: "select",
 						opts: [

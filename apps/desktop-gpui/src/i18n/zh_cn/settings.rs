@@ -22,10 +22,14 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
         "跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
     ),
+    (
+        "Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space.",
+        "跟随显示器按显示器的刷新率录制，最高 120 帧/秒。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+    ),
     ("More about this", "了解更多"),
     (
-        "Applies to Instant recordings. Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
-        "只用于即时录制。跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+        "Applies to Instant recordings. Match display records at your display's refresh rate, up to 120 FPS. Above 60 FPS uses more CPU and disk space.",
+        "只用于即时录制。跟随显示器按显示器的刷新率录制，最高 120 帧/秒。高于 60 帧/秒会多占 CPU 和磁盘空间。",
     ),
     ("Set the screen bitrate yourself.", "自己设定屏幕码率。"),
     ("Bitrate", "码率"),
