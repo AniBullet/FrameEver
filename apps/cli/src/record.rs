@@ -2800,6 +2800,43 @@ mod tests {
     }
 
     #[test]
+    fn terminate_ends_a_running_worker() {
+        let mut worker = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let session = Session {
+            recording_id: "hung".to_string(),
+            pid: worker.id(),
+            pid_started_at: session::process_started_at(worker.id()),
+            path: PathBuf::from("hung.ever"),
+            status: SessionStatus::Saving,
+            started_at: Some(1),
+            recording_meta_exists: None,
+            error: None,
+            error_code: None,
+            stop_reason: None,
+            storage_low: false,
+            screen_frames: None,
+        };
+
+        session::terminate(&session);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while worker.try_wait().unwrap().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = worker.try_wait().unwrap().is_some();
+        if !ended {
+            worker.kill().unwrap();
+        }
+        worker.wait().unwrap();
+        assert!(ended, "terminate left the worker running");
+        assert!(!session.worker_running());
+    }
+
+    #[test]
     fn dead_recording_session_reports_error_status() {
         let row = session_status_row_with_alive(
             Session {
