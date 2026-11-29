@@ -25,6 +25,14 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("More about this", "了解更多"),
     ("Set the screen bitrate yourself.", "自己设定屏幕码率。"),
     ("Bitrate", "码率"),
+    (
+        "This display records at {width} × {height}",
+        "这台显示器按 {width} × {height} 录制",
+    ),
+    (
+        "Windows and areas record at their own size.",
+        "窗口和区域按它们自己的大小录制。",
+    ),
     ("{mbps} Mbps", "{mbps} Mbps"),
     (
         "Screen video only; the camera keeps its own quality. Higher keeps more detail and makes larger files.",
