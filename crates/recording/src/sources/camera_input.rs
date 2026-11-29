@@ -319,7 +319,11 @@ pub(crate) mod tests {
                 .await;
             tokio::time::sleep(frame_interval).await;
         }
-        pipeline.stop().await.unwrap();
+        let stopped = pipeline
+            .stop_with_outcome_or_late(|| {}, std::time::Instant::now() + Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert!(stopped.media_error.is_none(), "{:?}", stopped.media_error);
 
         let mut file = ffmpeg::format::input(&path).unwrap();
         let stream = file.streams().best(ffmpeg::media::Type::Video).unwrap();
