@@ -186,10 +186,8 @@ impl Actor {
         let result = async {
             if let Some(pipeline) = pipeline {
                 let (audio, video) = tokio::join!(
-                    futures::future::OptionFuture::from(
-                        pipeline.audio.map(OutputPipeline::stop_with_outcome)
-                    ),
-                    pipeline.video.stop_with_outcome()
+                    futures::future::OptionFuture::from(pipeline.audio.map(stop_track)),
+                    stop_track(pipeline.video)
                 );
                 let video = video?;
                 let audio = audio.transpose()?;
@@ -206,6 +204,21 @@ impl Actor {
         self.terminal_capture_stopped = result.as_ref().is_err_and(capture_stopped_after_failure);
         preserve_terminal_stop_error(&mut self.terminal_stop_error, result)
     }
+}
+
+#[cfg(windows)]
+async fn stop_track(
+    pipeline: OutputPipeline,
+) -> anyhow::Result<crate::output_pipeline::OutputPipelineStopOutcome> {
+    let save_by = std::time::Instant::now() + crate::studio_recording::STUDIO_SAVE_CEILING;
+    pipeline.stop_with_outcome_or_late(|| {}, save_by).await
+}
+
+#[cfg(not(windows))]
+async fn stop_track(
+    pipeline: OutputPipeline,
+) -> anyhow::Result<crate::output_pipeline::OutputPipelineStopOutcome> {
+    pipeline.stop_with_outcome().await
 }
 
 fn preserve_terminal_stop_error(
