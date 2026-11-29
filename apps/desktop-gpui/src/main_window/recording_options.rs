@@ -98,17 +98,34 @@ fn frame_rate_row(mode: Mode, settings: &GeneralSettings) -> OptionRow {
         RecordingMode::Instant => Row::InstantFrameRate,
     };
     let ceiling = store::frame_rate_ceiling(recording_mode).min(SEGMENTED_FRAME_RATES_UP_TO);
+    let current = settings.frame_rate(recording_mode);
+    let mut rates: Vec<FrameRate> = crate::settings_window::frame_rates_up_to(ceiling)
+        .map(|(rate, _)| *rate)
+        .collect();
+    if let FrameRate::Fixed(fps) = current
+        && !rates.contains(&current)
+        && let Some(nearest) = rates
+            .iter_mut()
+            .filter(|rate| matches!(rate, FrameRate::Fixed(_)))
+            .min_by_key(|rate| match rate {
+                FrameRate::Fixed(listed) => listed.abs_diff(fps),
+                FrameRate::MatchDisplay => u32::MAX,
+            })
+    {
+        *nearest = current;
+    }
     OptionRow {
         label: row.label(),
         key: frame_rate_key(recording_mode),
-        value: frame_rate_choice(settings.frame_rate(recording_mode)),
-        choices: crate::settings_window::frame_rates_up_to(ceiling)
-            .map(|(rate, _)| {
+        value: frame_rate_choice(current),
+        choices: rates
+            .into_iter()
+            .map(|rate| {
                 let label: SharedString = match rate {
                     FrameRate::MatchDisplay => t!("Match display").into(),
                     FrameRate::Fixed(fps) => fps.to_string().into(),
                 };
-                (label, frame_rate_choice(*rate))
+                (label, frame_rate_choice(rate))
             })
             .collect(),
         listed_in_menu: false,
@@ -193,9 +210,10 @@ fn rows(mode: Mode, settings: &GeneralSettings, own_presets: &OwnPresets) -> Vec
                 key: "studioRecordingQuality",
                 value: Value::from(settings.studio_recording_quality.as_json()),
                 choices: vec![
-                    (t!("Smaller files").into(), Value::from("compatibility")),
+                    (t!("Smaller").into(), Value::from("compatibility")),
                     (t!("Balanced").into(), Value::from("balanced")),
-                    (t!("Maximum detail").into(), Value::from("ultra")),
+                    (t!("Maximum").into(), Value::from("ultra")),
+                    (t!("Custom").into(), Value::from("custom")),
                 ],
                 listed_in_menu: false,
             }
@@ -857,7 +875,8 @@ mod tests {
     }
 
     #[test]
-    fn each_mode_frame_rate_row_offers_match_display_and_the_rates_up_to_120() {
+    fn each_mode_frame_rate_row_offers_match_display_the_rates_up_to_120_and_shows_the_current_one()
+    {
         let mut settings = GeneralSettings::default();
         let row = |mode, settings: &GeneralSettings| {
             rows(mode, settings, &OwnPresets::default())
@@ -878,7 +897,55 @@ mod tests {
         settings.studio_frame_rate = store::FrameRate::MatchDisplay;
         settings.instant_frame_rate = store::FrameRate::Fixed(48);
         assert_eq!(row(Mode::Studio, &settings).chosen(), Some(0));
-        assert_eq!(row(Mode::Instant, &settings).chosen(), None);
+        let instant = row(Mode::Instant, &settings);
+        let labels: Vec<String> = instant
+            .choices
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect();
+        assert_eq!(labels, ["Match display", "24", "25", "30", "48", "120"]);
+        assert_eq!(instant.chosen(), Some(4));
+        for fps in [144, 165, 240] {
+            settings.studio_frame_rate = store::FrameRate::Fixed(fps);
+            let studio = row(Mode::Studio, &settings);
+            assert_eq!(studio.choices.len(), 6);
+            assert_eq!(studio.chosen(), Some(5));
+            assert_eq!(studio.choices[5].0.to_string(), fps.to_string());
+        }
+    }
+
+    #[test]
+    fn the_studio_quality_row_offers_custom_with_the_stored_bitrate() {
+        let _store = TestStore::new();
+        assert!(store::set_studio_custom_bitrate(45));
+        assert!(store::set_store_setting(
+            store::GENERAL_SETTINGS,
+            "studioRecordingQuality",
+            Value::from("balanced")
+        ));
+        let quality_row = || {
+            rows(
+                Mode::Studio,
+                &GeneralSettings::load(),
+                &OwnPresets::default(),
+            )
+            .into_iter()
+            .find(|row| row.key == "studioRecordingQuality")
+            .unwrap()
+        };
+        let row = quality_row();
+        let labels: Vec<String> = row
+            .choices
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect();
+        assert_eq!(labels, ["Smaller", "Balanced", "Maximum", "Custom"]);
+        assert_eq!(row.chosen(), Some(1));
+        assert!(row.save(3));
+        let settings = GeneralSettings::load();
+        assert_eq!(settings.studio_recording_quality, StudioQuality::Custom);
+        assert_eq!(settings.studio_video_bitrate(), Some(45_000_000));
+        assert_eq!(quality_row().chosen(), Some(3));
     }
 
     #[test]

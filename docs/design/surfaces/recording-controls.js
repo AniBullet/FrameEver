@@ -348,6 +348,7 @@ const summary = () => {
 		balanced: ["Balanced", "均衡"],
 		small: ["Smaller", "更小"],
 		max: ["Maximum", "最高"],
+		custom: ["Custom", "自定义"],
 	}[opt.quality];
 	const first =
 		opt.mode === "studio" ? L(...q) : opt.res === "2160" ? "4K" : `${opt.res}p`;
@@ -368,6 +369,21 @@ const summaryState = () =>
 		? `<span class="sum-state">${opt.clicks ? icon("mouse-pointer-2", "sm") : ""}${opt.input ? icon("keyboard", "sm") : ""}</span>`
 		: "";
 
+const fpsSegments = (current) => {
+	const rates = ["24", "25", "30", "60", "120"];
+	if (current !== "match" && !rates.includes(current)) {
+		const distance = (rate) => Math.abs(Number(rate) - Number(current));
+		const nearest = rates.reduce((best, rate) =>
+			distance(rate) < distance(best) ? rate : best,
+		);
+		rates[rates.indexOf(nearest)] = current;
+	}
+	return [
+		["match", "Match display", "跟随显示器"],
+		...rates.map((rate) => [rate, rate]),
+	];
+};
+
 const optPop = (bottom) => {
 	const studio = opt.mode === "studio";
 	return `<div class="opt-pop" style="bottom:${bottom}px" role="dialog" aria-label="${pick("Recording options", "录制选项")}">
@@ -375,9 +391,10 @@ const optPop = (bottom) => {
 		<div class="opt-row"><span class="grow">${studio ? L("Studio quality", "工作室画质") : L("Instant resolution", "即时录制分辨率")}</span>${
 			studio
 				? seg("quality", opt.quality, [
-						["small", "Smaller files", "更小的文件"],
+						["small", "Smaller", "更小"],
 						["balanced", "Balanced", "均衡"],
-						["max", "Maximum detail", "最高细节"],
+						["max", "Maximum", "最高"],
+						["custom", "Custom", "自定义"],
 					])
 				: seg("res", opt.res, [
 						["720", "720p"],
@@ -389,14 +406,7 @@ const optPop = (bottom) => {
 		<div class="opt-row"><span class="grow">${L("Frame rate", "帧率")}</span>${seg(
 			studio ? "fps" : "instantFps",
 			studio ? opt.fps : opt.instantFps,
-			[
-				["match", "Match display", "跟随显示器"],
-				["24", "24"],
-				["25", "25"],
-				["30", "30"],
-				["60", "60"],
-				["120", "120"],
-			],
+			fpsSegments(studio ? opt.fps : opt.instantFps),
 		)}</div>
 		<div class="opt-row"><span class="grow">${L("Countdown", "倒计时")}</span>${seg(
 			"countdown",
@@ -527,8 +537,8 @@ const copy = () => {
 		],
 		"t-options": ["Recording options before you start", "开始前的录制选项"],
 		"l-options": [
-			"The compact window already holds source, camera, microphone and system audio, so the popover carries only what lives on the Recording settings page, with the same names, in the order they are used: quality, frame rate (each mode keeps its own), countdown, then the mode's own options (Studio: separate cursor and record input; Instant: click highlight and show input with its device, preset, size, opacity and corner), then auto-stop. The preset list holds gamepad presets while the device is Gamepad and keyboard presets otherwise. Size and opacity are steps here and sliders in Settings; the corner here is one of four, and Settings places the display anywhere. It opens from an icon button in the footer, so the window stays 386 px. The button's tooltip reads the whole setting (quality or resolution, frame rate, countdown). For Instant, a pointer icon and a keyboard icon sit beside it while click highlight and show input are on, because they change what the video contains. All recording settings opens the Studio or Instant page of the settings window. The button replaces the item count, which the library shows anyway. Open it with Tab and Enter, close it with Esc. The recording mode is Studio or Instant only. A screenshot is its own button beside Start recording: it captures the chosen source at once and takes none of these options.",
-			"紧凑窗口已经有来源、摄像头、麦克风和系统声音，所以这个浮层只放设置“录制”页里的项目，名称完全一致，按使用顺序排：画质、帧率（两种模式各有一个）、倒计时，然后是这个模式自己的选项（工作室：单独捕获光标和记录操作输入；即时：点击高亮、显示操作及其设备、预设、大小、不透明度和角落），最后是自动停止。设备选“手柄”时预设列表列手柄预设，否则列键盘预设。大小和不透明度在这里是几档，在设置里是滑块；这里的位置只有四个角，设置里可以放到任意位置。它从底栏的图标按钮打开，所以窗口保持 386 px。按钮的悬停提示写出完整设置（画质或分辨率、帧率、倒计时）。即时模式下，点击高亮和显示操作开着时，按钮旁边各有一个指针图标和键盘图标，因为它们会改变视频的内容。“全部录制设置”打开设置窗口的工作室页或即时页。这个按钮替换的是条目数，资源库里本来就有。Tab 加 Enter 打开，Esc 关闭。录制模式只有工作室和即时。截图是“开始录制”旁边单独的按钮：点一下就截取当前选的来源，不受这些选项影响。",
+			"The compact window already holds source, camera, microphone and system audio, so the popover carries only what lives on the Recording settings page, with the same names, in the order they are used: quality, frame rate (each mode keeps its own), countdown, then the mode's own options (Studio: separate cursor and record input; Instant: click highlight and show input with its device, preset, size, opacity and corner), then auto-stop. Studio quality uses the summary's short names and adds Custom, which records at the bitrate set in Settings; the slider stays there. A frame rate only Settings offers (144, 165 or 240 FPS on macOS) takes the nearest segment's place, so the current one is always selected. The preset list holds gamepad presets while the device is Gamepad and keyboard presets otherwise. Size and opacity are steps here and sliders in Settings; the corner here is one of four, and Settings places the display anywhere. It opens from an icon button in the footer, so the window stays 386 px. The button's tooltip reads the whole setting (quality or resolution, frame rate, countdown). For Instant, a pointer icon and a keyboard icon sit beside it while click highlight and show input are on, because they change what the video contains. All recording settings opens the Studio or Instant page of the settings window. The button replaces the item count, which the library shows anyway. Open it with Tab and Enter, close it with Esc. The recording mode is Studio or Instant only. A screenshot is its own button beside Start recording: it captures the chosen source at once and takes none of these options.",
+			"紧凑窗口已经有来源、摄像头、麦克风和系统声音，所以这个浮层只放设置“录制”页里的项目，名称完全一致，按使用顺序排：画质、帧率（两种模式各有一个）、倒计时，然后是这个模式自己的选项（工作室：单独捕获光标和记录操作输入；即时：点击高亮、显示操作及其设备、预设、大小、不透明度和角落），最后是自动停止。工作室画质用摘要里的短名，并多一个“自定义”，按设置里定的码率录制，滑块只在设置里。只有设置里才有的帧率（macOS 上的 144、165、240 帧/秒）会顶替最接近的那一段，所以当前帧率总有一段选中。设备选“手柄”时预设列表列手柄预设，否则列键盘预设。大小和不透明度在这里是几档，在设置里是滑块；这里的位置只有四个角，设置里可以放到任意位置。它从底栏的图标按钮打开，所以窗口保持 386 px。按钮的悬停提示写出完整设置（画质或分辨率、帧率、倒计时）。即时模式下，点击高亮和显示操作开着时，按钮旁边各有一个指针图标和键盘图标，因为它们会改变视频的内容。“全部录制设置”打开设置窗口的工作室页或即时页。这个按钮替换的是条目数，资源库里本来就有。Tab 加 Enter 打开，Esc 关闭。录制模式只有工作室和即时。截图是“开始录制”旁边单独的按钮：点一下就截取当前选的来源，不受这些选项影响。",
 		],
 		"t-keys": ["Keyboard", "键盘"],
 		"l-keys": [
