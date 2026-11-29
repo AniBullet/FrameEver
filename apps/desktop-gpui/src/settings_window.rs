@@ -138,6 +138,7 @@ fn frame_rate_label(rate: StudioFrameRate) -> String {
 enum InfoNote {
     RecordInput,
     FrameRate,
+    Bitrate,
 }
 
 impl InfoNote {
@@ -145,8 +146,47 @@ impl InfoNote {
         match self {
             Self::RecordInput => "record-input-info",
             Self::FrameRate => "frame-rate-info",
+            Self::Bitrate => "bitrate-info",
         }
     }
+}
+
+const BITRATE_INFO: &str = n!(
+    "Screen video only; the camera keeps its own quality. Higher keeps more detail and makes larger files."
+);
+
+fn bitrate_fraction(mbps: u32) -> f32 {
+    let (least, most) = (
+        store::MIN_STUDIO_VIDEO_BITRATE_MBPS as f32,
+        store::MAX_STUDIO_VIDEO_BITRATE_MBPS as f32,
+    );
+    ((mbps as f32 / least).ln() / (most / least).ln()).clamp(0., 1.)
+}
+
+fn bitrate_mbps_at(fraction: f32) -> u32 {
+    let (least, most) = (
+        store::MIN_STUDIO_VIDEO_BITRATE_MBPS,
+        store::MAX_STUDIO_VIDEO_BITRATE_MBPS,
+    );
+    let mbps = least as f32 * (most as f32 / least as f32).powf(fraction.clamp(0., 1.));
+    (mbps.round() as u32).clamp(least, most)
+}
+
+fn nudged_bitrate(key: &str, mbps: u32) -> Option<u32> {
+    let page = |by: f32| bitrate_mbps_at(bitrate_fraction(mbps) + by);
+    let next = match key {
+        "left" | "down" => mbps.saturating_sub(1),
+        "right" | "up" => mbps + 1,
+        "pagedown" => page(-0.1),
+        "pageup" => page(0.1),
+        "home" => store::MIN_STUDIO_VIDEO_BITRATE_MBPS,
+        "end" => store::MAX_STUDIO_VIDEO_BITRATE_MBPS,
+        _ => return None,
+    };
+    Some(next.clamp(
+        store::MIN_STUDIO_VIDEO_BITRATE_MBPS,
+        store::MAX_STUDIO_VIDEO_BITRATE_MBPS,
+    ))
 }
 
 const STAY_HIDDEN_OPTIONS: [(bool, &str); 2] =
@@ -190,6 +230,7 @@ const VOICE_ISOLATION_OPTIONS: [frameever_project::VoiceIsolation; 3] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dragged {
     Zoom,
+    Bitrate,
     InputSize,
     InputOpacity,
     InputPosition,
@@ -199,6 +240,7 @@ impl Dragged {
     fn row(self) -> Row {
         match self {
             Self::Zoom => Row::ZoomAmount,
+            Self::Bitrate => Row::StudioQuality,
             Self::InputSize => Row::InputSize,
             Self::InputOpacity => Row::InputOpacity,
             Self::InputPosition => Row::InputPosition,
@@ -335,6 +377,11 @@ const STUDIO_QUALITY_TIERS: &[(StudioQuality, &str, &str)] = &[
         n!("Maximum detail"),
         n!("For heavy editing; uses the most space."),
     ),
+    (
+        StudioQuality::Custom,
+        n!("Custom"),
+        n!("Set the screen bitrate yourself."),
+    ),
 ];
 
 const INSTANT_RESOLUTION_TIERS: &[(u32, &str)] = &[
@@ -425,6 +472,7 @@ pub struct SettingsWindow {
     placeholders_task: Option<gpui::Task<()>>,
     changelog_all: bool,
     slider_track: Rc<Cell<Option<Bounds<Pixels>>>>,
+    bitrate_track: Rc<Cell<Option<Bounds<Pixels>>>>,
     input_size_track: Rc<Cell<Option<Bounds<Pixels>>>>,
     input_opacity_track: Rc<Cell<Option<Bounds<Pixels>>>>,
     input_position_pad: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -502,6 +550,7 @@ impl SettingsWindow {
             placeholders_task: None,
             changelog_all: false,
             slider_track: Rc::new(Cell::new(None)),
+            bitrate_track: Rc::new(Cell::new(None)),
             input_size_track: Rc::new(Cell::new(None)),
             input_opacity_track: Rc::new(Cell::new(None)),
             input_position_pad: Rc::new(Cell::new(None)),
@@ -2321,11 +2370,9 @@ impl SettingsWindow {
         )
     }
 
-    fn info_note(&self, note: InfoNote, text: &'static str) -> Option<impl IntoElement> {
+    fn info_note(&self, note: InfoNote, text: &'static str) -> Option<gpui::Div> {
         (self.info == Some(note)).then(|| {
             self.note_box()
-                .mx(px(12.))
-                .mb(px(12.))
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .text_color(self.theme.settings_muted())
@@ -2356,20 +2403,122 @@ impl SettingsWindow {
                     .child(div().flex_1())
                     .child(control),
             )
-            .children(self.info_note(note, text))
+            .children(
+                self.info_note(note, text)
+                    .map(|note| note.mx(px(12.)).mb(px(12.))),
+            )
             .into_any_element()
     }
 
     fn select_studio_quality(&mut self, quality: StudioQuality, cx: &mut Context<Self>) {
-        self.studio_quality_save_failed = !store::set_store_setting(
-            GENERAL_SETTINGS,
-            "studioRecordingQuality",
-            Value::String(quality.as_json().to_string()),
-        );
+        let custom_mbps = (quality == StudioQuality::Custom).then(|| self.custom_bitrate_mbps(cx));
+        self.studio_quality_save_failed = !match custom_mbps {
+            Some(mbps) => store::set_studio_custom_bitrate(mbps),
+            None => store::set_store_setting(
+                GENERAL_SETTINGS,
+                "studioRecordingQuality",
+                Value::String(quality.as_json().to_string()),
+            ),
+        };
         if !self.studio_quality_save_failed {
             self.settings.studio_recording_quality = quality;
+            self.settings.studio_video_bitrate_mbps =
+                custom_mbps.or(self.settings.studio_video_bitrate_mbps);
         }
         cx.notify();
+    }
+
+    fn custom_bitrate_mbps(&self, cx: &gpui::App) -> u32 {
+        self.settings.studio_video_bitrate_mbps.unwrap_or_else(|| {
+            frameever_recording::balanced_studio_video_bitrate_for_display(
+                &crate::app_windows::display_to_record(cx),
+                self.settings.studio_frame_rate.max_fps(),
+            ) / 1_000_000
+        })
+    }
+
+    fn set_custom_bitrate(&mut self, mbps: u32, cx: &mut Context<Self>) {
+        if self.settings.studio_video_bitrate_mbps != Some(mbps) {
+            self.settings.studio_video_bitrate_mbps = Some(mbps);
+            cx.notify();
+        }
+    }
+
+    fn render_studio_bitrate(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let mbps = self.custom_bitrate_mbps(cx);
+        let shown: SharedString = t!("{mbps} Mbps", mbps = mbps).into();
+        let line = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.))
+                    .flex_shrink_0()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!("Bitrate"))
+                    .child(self.info_button(InfoNote::Bitrate, t!("More about this"), cx)),
+            )
+            .child(
+                div()
+                    .id("studio-bitrate")
+                    .accessibility_id("studio-bitrate")
+                    .role(gpui::Role::Slider)
+                    .aria_label(t!("Bitrate"))
+                    .aria_value(shown.clone())
+                    .aria_numeric_value(f64::from(mbps))
+                    .aria_min_numeric_value(f64::from(store::MIN_STUDIO_VIDEO_BITRATE_MBPS))
+                    .aria_max_numeric_value(f64::from(store::MAX_STUDIO_VIDEO_BITRATE_MBPS))
+                    .tab_index(0)
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(6.))
+                    .focus_visible(move |style| style.bg(theme.selection))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let mbps = this.custom_bitrate_mbps(cx);
+                            if let Some(next) = nudged_bitrate(event.keystroke.key.as_str(), mbps) {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                this.set_custom_bitrate(next, cx);
+                                this.write(
+                                    store::STUDIO_VIDEO_BITRATE_MBPS_KEY,
+                                    Value::from(next),
+                                    cx,
+                                );
+                            }
+                        },
+                    ))
+                    .child(self.render_slider(
+                        "bitrate-slider",
+                        bitrate_fraction(mbps),
+                        self.bitrate_track.clone(),
+                        Dragged::Bitrate,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(64.))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(12.))
+                    .text_color(theme.settings_muted())
+                    .child(shown),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(line)
+            .children(self.info_note(InfoNote::Bitrate, BITRATE_INFO))
     }
 
     fn render_studio_quality(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2442,8 +2591,11 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(10.))
             .child(div().flex().flex_row().gap(px(8.)).children(tiers))
+            .when(current == StudioQuality::Custom, |this| {
+                this.child(self.render_studio_bitrate(cx))
+            })
             .when(self.studio_quality_save_failed, |this| {
                 this.child(self.save_failed_note(theme))
             })
@@ -3379,6 +3531,16 @@ impl SettingsWindow {
         let slider = match self.dragging {
             None => return,
             Some(Dragged::Zoom) => return self.set_zoom_from(position, cx),
+            Some(Dragged::Bitrate) => {
+                if let Some(fraction) = self
+                    .bitrate_track
+                    .get()
+                    .and_then(|track| ui::fraction_from_x(position.x, track))
+                {
+                    self.set_custom_bitrate(bitrate_mbps_at(fraction), cx);
+                }
+                return;
+            }
             Some(Dragged::InputPosition) => {
                 let dropped = self
                     .input_position_pad
@@ -3420,6 +3582,10 @@ impl SettingsWindow {
                     ZOOM_MAX,
                     0.1,
                 ))),
+            ),
+            Some(Dragged::Bitrate) => (
+                store::STUDIO_VIDEO_BITRATE_MBPS_KEY,
+                Value::from(self.settings.studio_video_bitrate_mbps),
             ),
             Some(Dragged::InputSize) => (
                 InputSlider::Size.key(),
@@ -3560,13 +3726,17 @@ mod tests {
         );
     }
 
-    struct TestStore(tempfile::TempDir);
+    struct TestStore {
+        _directory: tempfile::TempDir,
+    }
 
     impl TestStore {
         fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
             store::set_test_tauri_store_path(Some(directory.path().join("store")));
-            Self(directory)
+            Self {
+                _directory: directory,
+            }
         }
     }
 
@@ -3630,6 +3800,68 @@ mod tests {
         assert_eq!(
             GeneralSettings::load().studio_frame_rate,
             StudioFrameRate::Fixed(30)
+        );
+    }
+
+    #[test]
+    fn the_bitrate_slider_reaches_every_whole_mbps_on_a_log_scale() {
+        let (least, most) = (
+            store::MIN_STUDIO_VIDEO_BITRATE_MBPS,
+            store::MAX_STUDIO_VIDEO_BITRATE_MBPS,
+        );
+        for mbps in least..=most {
+            assert_eq!(bitrate_mbps_at(bitrate_fraction(mbps)), mbps);
+        }
+        assert_eq!(bitrate_mbps_at(0.), least);
+        assert_eq!(bitrate_mbps_at(0.5), 28);
+        assert_eq!(bitrate_mbps_at(1.), most);
+        assert_eq!(bitrate_fraction(0), 0.);
+        assert_eq!(bitrate_fraction(9_999), 1.);
+    }
+
+    #[test]
+    fn bitrate_keys_step_one_mbps_page_a_tenth_of_the_track_and_jump_to_the_ends() {
+        assert_eq!(nudged_bitrate("right", 53), Some(54));
+        assert_eq!(nudged_bitrate("up", 53), Some(54));
+        assert_eq!(nudged_bitrate("left", 53), Some(52));
+        assert_eq!(nudged_bitrate("down", 53), Some(52));
+        assert_eq!(nudged_bitrate("left", 2), Some(2));
+        assert_eq!(nudged_bitrate("right", 400), Some(400));
+        assert_eq!(nudged_bitrate("pageup", 2), Some(3));
+        assert_eq!(nudged_bitrate("pagedown", 400), Some(bitrate_mbps_at(0.9)));
+        assert_eq!(nudged_bitrate("home", 53), Some(2));
+        assert_eq!(nudged_bitrate("end", 53), Some(400));
+        assert_eq!(nudged_bitrate("enter", 53), None);
+    }
+
+    #[gpui::test]
+    fn choosing_custom_shows_a_named_bitrate_slider_that_starts_at_balanced(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _store = TestStore::new();
+        let (settings, cx) =
+            cx.add_window_view(|window, cx| SettingsWindow::new(Page::Studio, window, cx));
+        let balanced = settings.update(cx, |settings, cx| {
+            frameever_recording::balanced_studio_video_bitrate_for_display(
+                &crate::app_windows::display_to_record(cx),
+                settings.settings.studio_frame_rate.max_fps(),
+            ) / 1_000_000
+        });
+        settings.update(cx, |settings, cx| {
+            settings.select_studio_quality(StudioQuality::Custom, cx);
+        });
+        let saved = GeneralSettings::load();
+        assert_eq!(saved.studio_recording_quality, StudioQuality::Custom);
+        assert_eq!(saved.studio_video_bitrate(), Some(balanced * 1_000_000));
+        crate::accessibility::assert_every_control_is_named(cx, &["studio-bitrate"]);
+
+        settings.update(cx, |settings, cx| {
+            settings.select_studio_quality(StudioQuality::Ultra, cx);
+            settings.select_studio_quality(StudioQuality::Custom, cx);
+        });
+        assert_eq!(
+            GeneralSettings::load().studio_video_bitrate(),
+            Some(balanced * 1_000_000)
         );
     }
 

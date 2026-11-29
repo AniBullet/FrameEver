@@ -1844,7 +1844,7 @@ fn recording_defaults(
             RecordingMode::Instant => INSTANT_FPS,
         },
         studio_recording_quality: settings.studio_recording_quality.into(),
-        studio_video_bitrate: None,
+        studio_video_bitrate: settings.studio_video_bitrate(),
         out_of_process_muxer: settings.out_of_process_muxer,
         instant_mode_max_resolution: frameever_recording::DEFAULT_INSTANT_MODE_MAX_RESOLUTION,
     }
@@ -2450,6 +2450,29 @@ mod tests {
         assert_eq!(
             recording_defaults(&settings, RecordingMode::Studio).max_fps,
             frameever_recording::MAX_STUDIO_FPS
+        );
+    }
+
+    #[test]
+    fn a_custom_bitrate_reaches_studio_recordings_on_top_of_balanced() {
+        use crate::store::StudioQuality;
+        let mut settings = crate::store::GeneralSettings {
+            studio_recording_quality: StudioQuality::Custom,
+            studio_video_bitrate_mbps: Some(45),
+            ..Default::default()
+        };
+        let studio = recording_defaults(&settings, RecordingMode::Studio);
+        assert_eq!(studio.studio_video_bitrate, Some(45_000_000));
+        assert_eq!(
+            studio.studio_recording_quality,
+            frameever_recording::StudioQuality::Balanced
+        );
+        settings.studio_recording_quality = StudioQuality::Ultra;
+        let studio = recording_defaults(&settings, RecordingMode::Studio);
+        assert_eq!(studio.studio_video_bitrate, None);
+        assert_eq!(
+            studio.studio_recording_quality,
+            frameever_recording::StudioQuality::Ultra
         );
     }
 

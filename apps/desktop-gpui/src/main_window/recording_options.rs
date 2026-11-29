@@ -18,6 +18,7 @@ fn summary(mode: Mode, settings: &GeneralSettings) -> String {
             StudioQuality::Compatibility => t!("Smaller"),
             StudioQuality::Balanced => t!("Balanced"),
             StudioQuality::Ultra => t!("Maximum"),
+            StudioQuality::Custom => t!("Custom"),
         }
         .to_string(),
         Mode::Instant => match settings.instant_mode_max_resolution {
@@ -708,6 +709,7 @@ mod tests {
             (StudioQuality::Compatibility, "Smaller · 48 FPS"),
             (StudioQuality::Balanced, "Balanced · 48 FPS"),
             (StudioQuality::Ultra, "Maximum · 48 FPS"),
+            (StudioQuality::Custom, "Custom · 48 FPS"),
         ] {
             settings.studio_recording_quality = quality;
             assert_eq!(summary(Mode::Studio, &settings), expected);

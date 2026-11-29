@@ -23,6 +23,13 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
     ),
     ("More about this", "了解更多"),
+    ("Set the screen bitrate yourself.", "自己设定屏幕码率。"),
+    ("Bitrate", "码率"),
+    ("{mbps} Mbps", "{mbps} Mbps"),
+    (
+        "Screen video only; the camera keeps its own quality. Higher keeps more detail and makes larger files.",
+        "只用于屏幕画面，摄像头保持自己的画质。码率越高，细节越多，文件也越大。",
+    ),
     ("Off", "关闭"),
     ("3 seconds", "3 秒"),
     ("5 seconds", "5 秒"),

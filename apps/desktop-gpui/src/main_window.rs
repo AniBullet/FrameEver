@@ -1930,6 +1930,12 @@ impl MainWindow {
     /// The concrete capture target the current UI state describes, or `None`
     /// when starting makes no sense yet (no target mode, Window mode with no
     /// window picked, Area mode -- which is drawn on the overlay).
+    pub(crate) fn chosen_display(&self) -> Option<scap_targets::Display> {
+        self.selected_display
+            .as_ref()
+            .and_then(|display| scap_targets::Display::from_id(&display.id))
+    }
+
     pub(crate) fn armed_target(&self) -> Option<ScreenCaptureTarget> {
         match self.target? {
             TargetType::Display => {

@@ -957,7 +957,7 @@ mod tests {
             "postDeletionBehaviour" => Row::AfterDelete,
             "keepMainHiddenAfterEditor" => Row::AfterEditorClose,
             "keepMainHiddenOnCancel" => Row::AfterCancel,
-            "studioRecordingQuality" => Row::StudioQuality,
+            "studioRecordingQuality" | "STUDIO_VIDEO_BITRATE_MBPS_KEY" => Row::StudioQuality,
             "instantModeMaxResolution" => Row::InstantResolution,
             "maxFps" | "MAX_FPS_MATCH_DISPLAY_KEY" => Row::FrameRate,
             "recordingCountdown" => Row::Countdown,

@@ -1324,6 +1324,13 @@ pub fn open_settings_row(row: crate::settings_window::catalog::Row, cx: &mut App
     cx.activate(true);
 }
 
+pub(crate) fn display_to_record(cx: &App) -> scap_targets::Display {
+    cx.try_global::<AppWindows>()
+        .and_then(|windows| windows.main.read(cx).ok())
+        .and_then(MainWindow::chosen_display)
+        .unwrap_or_else(scap_targets::Display::primary)
+}
+
 pub fn open_quality_settings(mode: Mode, cx: &mut App) {
     open_settings(Page::Recording, cx);
     if let Some(handle) = cx.global::<AppWindows>().settings {

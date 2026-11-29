@@ -839,6 +839,7 @@ settings_enum! {
         Compatibility = "compatibility", t!("Compatibility");
         Balanced = "balanced", t!("Balanced");
         Ultra = "ultra", t!("Ultra");
+        Custom = "custom", t!("Custom");
     }
     default = Balanced
 }
@@ -847,7 +848,7 @@ impl From<StudioQuality> for frameever_recording::StudioQuality {
     fn from(quality: StudioQuality) -> Self {
         match quality {
             StudioQuality::Compatibility => Self::Compatibility,
-            StudioQuality::Balanced => Self::Balanced,
+            StudioQuality::Balanced | StudioQuality::Custom => Self::Balanced,
             StudioQuality::Ultra => Self::Ultra,
         }
     }
@@ -1146,6 +1147,7 @@ pub struct GeneralSettings {
     pub instant_mode_max_resolution: u32,
     pub post_instant_recording_behaviour: PostInstantBehaviour,
     pub studio_recording_quality: StudioQuality,
+    pub studio_video_bitrate_mbps: Option<u32>,
     pub recording_countdown: Option<u32>,
     pub recording_auto_stop_minutes: u32,
     pub instant_click_highlight: bool,
@@ -1239,6 +1241,26 @@ pub fn set_studio_frame_rate(rate: StudioFrameRate) -> bool {
                 general.remove(MAX_FPS_MATCH_DISPLAY_KEY);
             }
         }
+        true
+    })
+}
+
+pub const STUDIO_VIDEO_BITRATE_MBPS_KEY: &str = "studioVideoBitrateMbps";
+pub const MIN_STUDIO_VIDEO_BITRATE_MBPS: u32 =
+    frameever_recording::MIN_STUDIO_VIDEO_BITRATE / 1_000_000;
+pub const MAX_STUDIO_VIDEO_BITRATE_MBPS: u32 =
+    frameever_recording::MAX_STUDIO_VIDEO_BITRATE / 1_000_000;
+
+pub fn set_studio_custom_bitrate(mbps: u32) -> bool {
+    update_store_section(GENERAL_SETTINGS, |general| {
+        general.insert(
+            "studioRecordingQuality".into(),
+            Value::from(StudioQuality::Custom.as_json()),
+        );
+        general.insert(
+            STUDIO_VIDEO_BITRATE_MBPS_KEY.into(),
+            Value::from(mbps.clamp(MIN_STUDIO_VIDEO_BITRATE_MBPS, MAX_STUDIO_VIDEO_BITRATE_MBPS)),
+        );
         true
     })
 }
@@ -1581,6 +1603,13 @@ impl PostInstantBehaviour {
 }
 
 impl GeneralSettings {
+    pub fn studio_video_bitrate(&self) -> Option<u32> {
+        match self.studio_recording_quality {
+            StudioQuality::Custom => self.studio_video_bitrate_mbps.map(|mbps| mbps * 1_000_000),
+            _ => None,
+        }
+    }
+
     pub fn new_zoom_amount(&self) -> f32 {
         self.zoom_amount_for(frameever_project::auto_zoom::AUTO_ZOOM_VERSION)
     }
@@ -1645,6 +1674,9 @@ impl GeneralSettings {
             instant_mode_max_resolution: u32_at(general, "instantModeMaxResolution", 1920),
             post_instant_recording_behaviour: enum_at(general, "postInstantRecordingBehaviour"),
             studio_recording_quality: enum_at(general, "studioRecordingQuality"),
+            studio_video_bitrate_mbps: opt_u32_at(general, STUDIO_VIDEO_BITRATE_MBPS_KEY).map(
+                |mbps| mbps.clamp(MIN_STUDIO_VIDEO_BITRATE_MBPS, MAX_STUDIO_VIDEO_BITRATE_MBPS),
+            ),
             recording_countdown: opt_u32_at(general, "recordingCountdown"),
             recording_auto_stop_minutes: u32_at(general, "recordingAutoStopMinutes", 0),
             instant_click_highlight: bool_at(general, "instantClickHighlight", false),
@@ -3519,6 +3551,58 @@ mod tests {
         assert_eq!(
             GeneralSettings::load().studio_frame_rate,
             StudioFrameRate::Fixed(25)
+        );
+    }
+
+    #[test]
+    fn custom_is_a_fourth_studio_quality_that_remembers_its_bitrate() {
+        let store = TempStore::new(
+            "studio-custom-bitrate",
+            Some(r#"{"general_settings":{"studioRecordingQuality":"ultra","future":true}}"#),
+        );
+        assert_eq!(GeneralSettings::load().studio_video_bitrate(), None);
+
+        assert!(set_studio_custom_bitrate(45));
+        let general = &store.read()[GENERAL_SETTINGS];
+        assert_eq!(general["studioRecordingQuality"], "custom");
+        assert_eq!(general[STUDIO_VIDEO_BITRATE_MBPS_KEY], 45);
+        assert_eq!(general["future"], true);
+        let settings = GeneralSettings::load();
+        assert_eq!(settings.studio_recording_quality, StudioQuality::Custom);
+        assert_eq!(settings.studio_video_bitrate(), Some(45_000_000));
+        assert_eq!(
+            frameever_recording::StudioQuality::from(settings.studio_recording_quality),
+            frameever_recording::StudioQuality::Balanced
+        );
+
+        assert!(set_store_setting(
+            GENERAL_SETTINGS,
+            "studioRecordingQuality",
+            Value::from("ultra")
+        ));
+        let settings = GeneralSettings::load();
+        assert_eq!(settings.studio_recording_quality, StudioQuality::Ultra);
+        assert_eq!(settings.studio_video_bitrate(), None);
+        assert_eq!(settings.studio_video_bitrate_mbps, Some(45));
+
+        for (stored, expected) in [
+            (9999, MAX_STUDIO_VIDEO_BITRATE_MBPS),
+            (0, MIN_STUDIO_VIDEO_BITRATE_MBPS),
+        ] {
+            assert!(set_studio_custom_bitrate(30));
+            assert!(set_store_setting(
+                GENERAL_SETTINGS,
+                STUDIO_VIDEO_BITRATE_MBPS_KEY,
+                Value::from(stored)
+            ));
+            assert_eq!(
+                GeneralSettings::load().studio_video_bitrate(),
+                Some(expected * 1_000_000)
+            );
+        }
+        assert_eq!(
+            (MIN_STUDIO_VIDEO_BITRATE_MBPS, MAX_STUDIO_VIDEO_BITRATE_MBPS),
+            (2, 400)
         );
     }
 

@@ -693,6 +693,7 @@ fn settings_snapshot() -> Value {
         "maxFpsMatchDisplay": settings.studio_frame_rate == store::StudioFrameRate::MatchDisplay,
         "instantModeMaxResolution": settings.instant_mode_max_resolution,
         "studioRecordingQuality": settings.studio_recording_quality.as_json(),
+        "studioVideoBitrate": settings.studio_video_bitrate(),
         "customCursorCapture": settings.custom_cursor_capture,
         "outOfProcessMuxer": settings.out_of_process_muxer,
         "crashRecoveryRecording": settings.crash_recovery_recording,
@@ -906,6 +907,20 @@ mod tests {
         assert_eq!(matching["maxFpsMatchDisplay"], true);
         assert_eq!(fixed["maxFps"], 30);
         assert_eq!(fixed["maxFpsMatchDisplay"], false);
+    }
+
+    #[test]
+    fn the_report_names_a_custom_studio_bitrate_in_bits_per_second() {
+        let directory = tempfile::tempdir().unwrap();
+        store::set_test_tauri_store_path(Some(directory.path().join("store")));
+        let tier = settings_snapshot();
+        assert!(store::set_studio_custom_bitrate(45));
+        let custom = settings_snapshot();
+        store::set_test_tauri_store_path(None);
+
+        assert_eq!(tier["studioVideoBitrate"], Value::Null);
+        assert_eq!(custom["studioRecordingQuality"], "custom");
+        assert_eq!(custom["studioVideoBitrate"], 45_000_000);
     }
 
     #[test]
