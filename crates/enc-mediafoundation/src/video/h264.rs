@@ -802,7 +802,7 @@ mod tests {
         assert!(error.should_fallback(), "{error}");
     }
 
-    fn encoded_bitrate(fps: u32, declared_fps: u32, bitrate: BitrateTarget) -> f64 {
+    fn encoded_bitrate(fps: u32, bitrate: BitrateTarget) -> f64 {
         use windows::Win32::Graphics::Direct3D11::{
             D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
         };
@@ -836,7 +836,7 @@ mod tests {
                 Width: width as i32,
                 Height: height as i32,
             },
-            declared_fps,
+            fps,
             bitrate,
         )
         .expect("create hardware H264 encoder");
@@ -888,7 +888,7 @@ mod tests {
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.expect("start Media Foundation");
         for fps in [30, 60, 120] {
             for target in [12_000_000u32, 40_000_000] {
-                let actual = encoded_bitrate(fps, fps, BitrateTarget::BitsPerSecond(target));
+                let actual = encoded_bitrate(fps, BitrateTarget::BitsPerSecond(target));
                 let ratio = actual / f64::from(target);
                 println!(
                     "1920x1080@{fps} target {:.0} Mbps: {:.2} Mbps ({:+.1}%)",
