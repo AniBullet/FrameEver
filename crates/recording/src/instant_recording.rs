@@ -1583,6 +1583,63 @@ mod non_linux_stop_tests {
         audio_failure_waits_for_video_and_remains_visible(true).await;
     }
 
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stop_waits_for_a_camera_track_that_takes_longer_than_ten_seconds_to_finish() {
+        let directory = tempfile::tempdir().unwrap();
+        let timestamps = Timestamps::now();
+        let video_info = VideoInfo::from_raw(frameever_media_info::RawVideoFormat::Bgra, 4, 4, 30);
+        let finished = Arc::new(AtomicBool::new(false));
+        let (release, blocked) = std::sync::mpsc::channel();
+        let (video_sender, video_receiver) = flume::bounded(4);
+        let video = OutputPipeline::builder(directory.path().join("camera"))
+            .with_video::<ChannelVideoSource<Frame>>(ChannelVideoSourceConfig::new(
+                video_info,
+                video_receiver,
+            ))
+            .with_timestamps(timestamps)
+            .build::<TestMuxer>(Finalizer {
+                entered: Arc::new(tokio::sync::Notify::new()),
+                finished: finished.clone(),
+                release: Some(blocked),
+                error: None,
+            })
+            .await
+            .unwrap();
+        video_sender
+            .send(Frame(Timestamp::Instant(timestamps.instant())))
+            .unwrap();
+        let mut actor = Actor {
+            diagnostic: None,
+            recording_dir: directory.path().to_path_buf(),
+            output_dir: directory.path().join("camera"),
+            capture_target: ScreenCaptureTarget::CameraOnly,
+            video_info,
+            state: ActorState::Recording {
+                pipeline: Pipeline {
+                    video,
+                    audio: None,
+                    input_display: None,
+                    video_info,
+                    segments_dir: directory.path().join("camera"),
+                    segment_rx: None,
+                },
+                segment_start_time: current_time_f64(),
+            },
+            total_pause_duration: Duration::ZERO,
+            pause_started_at: None,
+            terminal_stop_error: None,
+            terminal_capture_stopped: false,
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(12));
+            release.send(()).unwrap();
+        });
+
+        actor.stop().await.unwrap();
+        assert!(finished.load(Ordering::Acquire));
+    }
+
     #[tokio::test]
     async fn stop_after_the_encoder_fails_confirms_capture_stopped() {
         let directory = tempfile::tempdir().unwrap();
