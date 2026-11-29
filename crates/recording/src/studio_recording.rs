@@ -85,6 +85,15 @@ fn studio_max_capture_size(
         .or_else(|| cfg!(target_os = "macos").then_some((H264_MAX_DIMENSION, H264_MAX_DIMENSION)))
 }
 
+pub fn studio_display_recording_size(physical_width: u32, physical_height: u32) -> (u32, u32) {
+    let captured = screen_capture::constrain_capture_size(
+        scap_targets::bounds::PhysicalSize::new(physical_width as f64, physical_height as f64),
+        studio_max_capture_size(crate::StudioQuality::Balanced, false),
+    );
+    let (width, height) = (captured.width() as u32, captured.height() as u32);
+    calculate_gpu_compatible_size(width, height, H264_MAX_DIMENSION).unwrap_or((width, height))
+}
+
 #[allow(clippy::large_enum_variant)]
 enum ActorState {
     Recording {
