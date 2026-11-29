@@ -689,7 +689,8 @@ fn settings_snapshot() -> Value {
         .map(str::to_string);
 
     json!({
-        "maxFps": settings.max_fps,
+        "maxFps": settings.studio_frame_rate.max_fps(),
+        "maxFpsMatchDisplay": settings.studio_frame_rate == store::StudioFrameRate::MatchDisplay,
         "instantModeMaxResolution": settings.instant_mode_max_resolution,
         "studioRecordingQuality": settings.studio_recording_quality.as_json(),
         "customCursorCapture": settings.custom_cursor_capture,
@@ -731,7 +732,7 @@ pub fn collect_report(sync_test: Option<Value>, sync_test_error: Option<String>)
             settings: Some(settings_snapshot()),
             permissions: Some(permissions_snapshot()),
             recordings_dir: Some(recordings_dir.as_path()),
-            configured_max_fps: Some(settings.max_fps),
+            configured_max_fps: Some(settings.studio_frame_rate.max_fps()),
             fragmented_recording: settings.crash_recovery_recording,
             sync_test,
             sync_test_error,
@@ -885,6 +886,26 @@ mod tests {
         assert_eq!(about_input.len(), 1, "{about_input:?}");
         assert_eq!(about_input[0].0, "captureKeyboardEvents");
         assert!(about_input[0].1.is_boolean());
+    }
+
+    #[test]
+    fn the_report_names_the_studio_frame_rate_and_whether_it_follows_the_display() {
+        let directory = tempfile::tempdir().unwrap();
+        store::set_test_tauri_store_path(Some(directory.path().join("store")));
+        assert!(store::set_studio_frame_rate(
+            store::StudioFrameRate::MatchDisplay
+        ));
+        let matching = settings_snapshot();
+        assert!(store::set_studio_frame_rate(store::StudioFrameRate::Fixed(
+            30
+        )));
+        let fixed = settings_snapshot();
+        store::set_test_tauri_store_path(None);
+
+        assert_eq!(matching["maxFps"], frameever_recording::MAX_STUDIO_FPS);
+        assert_eq!(matching["maxFpsMatchDisplay"], true);
+        assert_eq!(fixed["maxFps"], 30);
+        assert_eq!(fixed["maxFpsMatchDisplay"], false);
     }
 
     #[test]

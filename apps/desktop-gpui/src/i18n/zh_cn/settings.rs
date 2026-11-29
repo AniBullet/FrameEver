@@ -14,6 +14,15 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("30 FPS", "30 帧/秒"),
     ("60 FPS (Recommended)", "60 帧/秒（推荐）"),
     ("120 FPS", "120 帧/秒"),
+    ("144 FPS", "144 帧/秒"),
+    ("165 FPS", "165 帧/秒"),
+    ("240 FPS", "240 帧/秒"),
+    ("Match display", "跟随显示器"),
+    (
+        "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
+        "跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+    ),
+    ("More about this", "了解更多"),
     ("Off", "关闭"),
     ("3 seconds", "3 秒"),
     ("5 seconds", "5 秒"),
@@ -633,7 +642,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("When recording starts", "开始录制时"),
     ("Studio quality", "工作室画质"),
     ("Instant resolution", "即时录制分辨率"),
-    ("Maximum frame rate", "最高帧率"),
     ("Confirm without microphone", "无麦克风时确认"),
     ("Separate cursor", "单独捕获光标"),
     ("Record input", "记录操作输入"),
@@ -665,10 +673,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     (
         "The most Instant recordings are saved at.",
         "即时录制保存时的最高分辨率。",
-    ),
-    (
-        "Higher rates can drop frames on some PCs.",
-        "部分电脑上较高帧率可能掉帧。",
     ),
     (
         "Ask first if no microphone is selected or available.",

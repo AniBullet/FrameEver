@@ -29,7 +29,7 @@ pub enum Row {
     AfterCancel,
     StudioQuality,
     InstantResolution,
-    MaxFps,
+    FrameRate,
     Countdown,
     ConfirmMicrophone,
     AutoStop,
@@ -174,12 +174,7 @@ const RECORDING: &[Group] = &[
     },
     Group {
         title: n!("While recording"),
-        rows: &[
-            Row::KeepDrawings,
-            Row::MaxFps,
-            Row::AutoStop,
-            Row::NotchOverlay,
-        ],
+        rows: &[Row::KeepDrawings, Row::AutoStop, Row::NotchOverlay],
     },
     Group {
         title: n!("Window recording"),
@@ -200,6 +195,7 @@ const STUDIO: &[Group] = &[
         title: n!("Recording"),
         rows: &[
             Row::StudioQuality,
+            Row::FrameRate,
             Row::SeparateCursor,
             Row::RecordInput,
             Row::CrashRecovery,
@@ -492,7 +488,7 @@ impl Row {
             Row::AfterCancel => n!("When you cancel"),
             Row::StudioQuality => n!("Studio quality"),
             Row::InstantResolution => n!("Instant resolution"),
-            Row::MaxFps => n!("Maximum frame rate"),
+            Row::FrameRate => n!("Frame rate"),
             Row::Countdown => n!("Countdown"),
             Row::ConfirmMicrophone => n!("Confirm without microphone"),
             Row::AutoStop => n!("Auto-stop"),
@@ -559,7 +555,6 @@ impl Row {
             Row::AfterEditorClose => n!("Applies once the last editor window closes."),
             Row::AfterCancel => n!("Applies when you press Esc or close the picker."),
             Row::InstantResolution => n!("The most Instant recordings are saved at."),
-            Row::MaxFps => n!("Higher rates can drop frames on some PCs."),
             Row::ConfirmMicrophone => n!("Ask first if no microphone is selected or available."),
             Row::SeparateCursor => n!("Adjust size and smoothing in the editor."),
             Row::ShowInput => n!("Draws your keys, mouse or gamepad into the video."),
@@ -704,7 +699,6 @@ mod tests {
                     "Countdown",
                     "Confirm without microphone",
                     "Keep drawings on screen",
-                    "Maximum frame rate",
                     "Auto-stop",
                     "Record a window as",
                     "Center the window on screen",
@@ -716,6 +710,7 @@ mod tests {
                 Page::Studio,
                 &[
                     "Studio quality",
+                    "Frame rate",
                     "Separate cursor",
                     "Record input",
                     "Crash recovery",
@@ -848,6 +843,7 @@ mod tests {
         let page = |row| place_of(row).unwrap().page;
         for row in [
             Row::StudioQuality,
+            Row::FrameRate,
             Row::SeparateCursor,
             Row::RecordInput,
             Row::CrashRecovery,
@@ -877,7 +873,6 @@ mod tests {
         }
         for row in [
             Row::Countdown,
-            Row::MaxFps,
             Row::AutoStop,
             Row::WindowStyle,
             Row::AfterScreenshot,
@@ -964,7 +959,7 @@ mod tests {
             "keepMainHiddenOnCancel" => Row::AfterCancel,
             "studioRecordingQuality" => Row::StudioQuality,
             "instantModeMaxResolution" => Row::InstantResolution,
-            "maxFps" => Row::MaxFps,
+            "maxFps" | "MAX_FPS_MATCH_DISPLAY_KEY" => Row::FrameRate,
             "recordingCountdown" => Row::Countdown,
             "confirmBeforeRecordingWithoutMicrophone" => Row::ConfirmMicrophone,
             "recordingAutoStopMinutes" => Row::AutoStop,

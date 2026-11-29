@@ -1,6 +1,6 @@
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
-use super::SettingsWindow;
+use super::{InfoNote, SettingsWindow};
 use crate::i18n::{Language, n, t, tr};
 
 pub const NOTICE: [&str; 3] = [
@@ -20,7 +20,7 @@ pub fn learn_more_url(language: Language) -> String {
 impl SettingsWindow {
     pub(super) fn render_record_input_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme;
-        let open = self.record_input_info;
+        let open = self.info == Some(InfoNote::RecordInput);
         let row = div()
             .flex()
             .flex_row()
@@ -29,16 +29,7 @@ impl SettingsWindow {
             .min_h(px(46.))
             .p(px(12.))
             .child(div().text_size(px(13.)).child(t!("Record input")))
-            .child(self.icon_button(
-                "record-input-info",
-                "icons/info.svg",
-                t!("About the input record"),
-                cx,
-                |this, cx| {
-                    this.record_input_info = !this.record_input_info;
-                    cx.notify();
-                },
-            ))
+            .child(self.info_button(InfoNote::RecordInput, t!("About the input record"), cx))
             .child(div().flex_1())
             .child(
                 self.toggle(

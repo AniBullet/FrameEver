@@ -26,7 +26,8 @@ use crate::{
         self, AppTheme, DEFAULT_PROJECT_NAME_TEMPLATE, GENERAL_SETTINGS, GeneralSettings,
         InstantInputDevice, MainWindowStartBehaviour, PostDeletionBehaviour, PostInstantBehaviour,
         PostScreenshotBehaviour, PostStudioBehaviour, RECORDING_START_SAFETY, SettingsEnum,
-        StudioQuality, UpdateChannel, UpdateDownloadPolicy, WindowCaptureStyle, WindowExclusion,
+        StudioFrameRate, StudioQuality, UpdateChannel, UpdateDownloadPolicy, WindowCaptureStyle,
+        WindowExclusion,
     },
     theme::Theme,
     ui,
@@ -71,7 +72,7 @@ pub(crate) enum MenuKind {
     PostDeletion,
     AfterEditorClose,
     AfterCancel,
-    MaxFps,
+    FrameRate,
     AfterScreenshot,
     AfterStudio,
     AfterInstant,
@@ -98,13 +99,55 @@ struct OpenMenu {
     state: ui::MenuState,
 }
 
-const MAX_FPS_OPTIONS: &[(u32, &str)] = &[
-    (24, n!("24 FPS")),
-    (25, n!("25 FPS")),
-    (30, n!("30 FPS")),
-    (60, n!("60 FPS (Recommended)")),
-    (120, n!("120 FPS")),
+const FRAME_RATE_OPTIONS: &[(StudioFrameRate, &str)] = &[
+    (StudioFrameRate::MatchDisplay, n!("Match display")),
+    (StudioFrameRate::Fixed(24), n!("24 FPS")),
+    (StudioFrameRate::Fixed(25), n!("25 FPS")),
+    (StudioFrameRate::Fixed(30), n!("30 FPS")),
+    (StudioFrameRate::Fixed(60), n!("60 FPS (Recommended)")),
+    (StudioFrameRate::Fixed(120), n!("120 FPS")),
+    (StudioFrameRate::Fixed(144), n!("144 FPS")),
+    (StudioFrameRate::Fixed(165), n!("165 FPS")),
+    (StudioFrameRate::Fixed(240), n!("240 FPS")),
 ];
+
+fn frame_rates_up_to(
+    ceiling: u32,
+) -> impl Iterator<Item = &'static (StudioFrameRate, &'static str)> {
+    FRAME_RATE_OPTIONS
+        .iter()
+        .filter(move |(rate, _)| match rate {
+            StudioFrameRate::MatchDisplay => true,
+            StudioFrameRate::Fixed(fps) => *fps <= ceiling,
+        })
+}
+
+fn frame_rate_options() -> impl Iterator<Item = &'static (StudioFrameRate, &'static str)> {
+    frame_rates_up_to(frameever_recording::MAX_STUDIO_FPS)
+}
+
+fn frame_rate_label(rate: StudioFrameRate) -> String {
+    FRAME_RATE_OPTIONS
+        .iter()
+        .find(|(option, _)| *option == rate)
+        .map(|(_, label)| tr(label).to_string())
+        .unwrap_or_else(|| t!("{fps} FPS", fps = rate.max_fps()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InfoNote {
+    RecordInput,
+    FrameRate,
+}
+
+impl InfoNote {
+    fn button_id(self) -> &'static str {
+        match self {
+            Self::RecordInput => "record-input-info",
+            Self::FrameRate => "frame-rate-info",
+        }
+    }
+}
 
 const STAY_HIDDEN_OPTIONS: [(bool, &str); 2] =
     [(false, n!("Show the app")), (true, n!("Stay hidden"))];
@@ -343,7 +386,7 @@ fn is_stacked(row: Row) -> bool {
 fn is_bare(row: Row) -> bool {
     matches!(
         row,
-        Row::Rules | Row::Version | Row::Changelog | Row::RecordInput
+        Row::Rules | Row::Version | Row::Changelog | Row::RecordInput | Row::FrameRate
     )
 }
 
@@ -357,7 +400,7 @@ pub struct SettingsWindow {
     pub(crate) page: Page,
     pub(crate) settings: GeneralSettings,
     menu: Option<OpenMenu>,
-    record_input_info: bool,
+    info: Option<InfoNote>,
     page_scroll: ScrollHandle,
     jump_anchor: ScrollAnchor,
     jump_pending: bool,
@@ -443,7 +486,7 @@ impl SettingsWindow {
             project_name: stored_template,
             settings,
             menu: None,
-            record_input_info: false,
+            info: None,
             jump_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
             page_scroll,
             jump_pending: false,
@@ -495,6 +538,7 @@ impl SettingsWindow {
         }
         self.instant_quality_save_failed = false;
         self.studio_quality_save_failed = false;
+        self.info = None;
         self.shortcuts_cancel(cx);
         self.page = page;
         LAST_PAGE.with(|last| last.set(page));
@@ -742,9 +786,10 @@ impl SettingsWindow {
                     .map(|(value, label)| ui::MenuItem::new(tr(label), *value == current))
                     .collect()
             }
-            MenuKind::MaxFps => MAX_FPS_OPTIONS
-                .iter()
-                .map(|(value, label)| ui::MenuItem::new(tr(label), *value == self.settings.max_fps))
+            MenuKind::FrameRate => frame_rate_options()
+                .map(|(rate, label)| {
+                    ui::MenuItem::new(tr(label), *rate == self.settings.studio_frame_rate)
+                })
                 .collect(),
             MenuKind::MainWindowStart => {
                 enum_items(self.settings.main_window_recording_start_behaviour)
@@ -801,10 +846,9 @@ impl SettingsWindow {
                     self.write_u32("recordingCountdown", *value, cx);
                 }
             }
-            MenuKind::MaxFps => {
-                if let Some((value, _)) = MAX_FPS_OPTIONS.get(index) {
-                    self.settings.max_fps = *value;
-                    self.write_u32("maxFps", *value, cx);
+            MenuKind::FrameRate => {
+                if let Some((rate, _)) = frame_rate_options().nth(index) {
+                    self.select_studio_frame_rate(*rate, cx);
                 }
             }
             MenuKind::MainWindowStart => {
@@ -1636,15 +1680,24 @@ impl SettingsWindow {
                 .into_any_element(),
             Row::StudioQuality => self.render_studio_quality(cx),
             Row::InstantResolution => self.render_instant_resolution(cx),
-            Row::MaxFps => {
-                let label = MAX_FPS_OPTIONS
-                    .iter()
-                    .find(|(value, _)| *value == settings.max_fps)
-                    .map(|(_, label)| tr(label).to_string())
-                    .unwrap_or_else(|| settings.max_fps.to_string());
-                self.select("max-fps", label, MenuKind::MaxFps, cx)
-                    .into_any_element()
-            }
+            Row::FrameRate => self.row_with_info(
+                row,
+                (
+                    InfoNote::FrameRate,
+                    n!(
+                        "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
+                    ),
+                ),
+                self.select(
+                    "frame-rate",
+                    frame_rate_label(settings.studio_frame_rate),
+                    MenuKind::FrameRate,
+                    cx,
+                )
+                .aria_label(tr(row.label()))
+                .into_any_element(),
+                cx,
+            ),
             Row::Countdown => {
                 let current = settings.recording_countdown.unwrap_or(0);
                 let label = COUNTDOWN_OPTIONS
@@ -2239,6 +2292,72 @@ impl SettingsWindow {
             .text_size(px(12.))
             .text_color(Hsla::from(theme.warning_text))
             .child(t!("Couldn't save your recording settings. Try again."))
+    }
+
+    fn select_studio_frame_rate(&mut self, rate: StudioFrameRate, cx: &mut Context<Self>) {
+        if store::set_studio_frame_rate(rate) {
+            self.settings.studio_frame_rate = rate;
+        } else {
+            self.settings = GeneralSettings::load();
+        }
+        cx.notify();
+    }
+
+    fn info_button(
+        &self,
+        note: InfoNote,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.icon_button(
+            note.button_id(),
+            "icons/info.svg",
+            label,
+            cx,
+            move |this, cx| {
+                this.info = (this.info != Some(note)).then_some(note);
+                cx.notify();
+            },
+        )
+    }
+
+    fn info_note(&self, note: InfoNote, text: &'static str) -> Option<impl IntoElement> {
+        (self.info == Some(note)).then(|| {
+            self.note_box()
+                .mx(px(12.))
+                .mb(px(12.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(self.theme.settings_muted())
+                .child(tr(text))
+        })
+    }
+
+    fn row_with_info(
+        &self,
+        row: Row,
+        (note, text): (InfoNote, &'static str),
+        control: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_h(px(46.))
+                    .p(px(12.))
+                    .child(div().text_size(px(13.)).child(tr(row.label())))
+                    .child(self.info_button(note, t!("More about this"), cx))
+                    .child(div().flex_1())
+                    .child(control),
+            )
+            .children(self.info_note(note, text))
+            .into_any_element()
     }
 
     fn select_studio_quality(&mut self, quality: StudioQuality, cx: &mut Context<Self>) {
@@ -3438,6 +3557,79 @@ mod tests {
                 "
 "
             )
+        );
+    }
+
+    struct TestStore(tempfile::TempDir);
+
+    impl TestStore {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            store::set_test_tauri_store_path(Some(directory.path().join("store")));
+            Self(directory)
+        }
+    }
+
+    impl Drop for TestStore {
+        fn drop(&mut self) {
+            store::set_test_tauri_store_path(None);
+        }
+    }
+
+    #[test]
+    fn the_frame_rate_menu_offers_match_display_and_only_the_rates_this_platform_records() {
+        use StudioFrameRate::{Fixed, MatchDisplay};
+        let offered = |ceiling| {
+            frame_rates_up_to(ceiling)
+                .map(|(rate, _)| *rate)
+                .collect::<Vec<_>>()
+        };
+        let up_to_120 = [
+            MatchDisplay,
+            Fixed(24),
+            Fixed(25),
+            Fixed(30),
+            Fixed(60),
+            Fixed(120),
+        ];
+        assert_eq!(offered(120), up_to_120);
+        assert_eq!(
+            offered(240),
+            [&up_to_120[..], &[Fixed(144), Fixed(165), Fixed(240)]].concat()
+        );
+        assert_eq!(
+            frame_rate_options()
+                .map(|(rate, _)| *rate)
+                .collect::<Vec<_>>(),
+            offered(if cfg!(target_os = "macos") { 240 } else { 120 })
+        );
+        assert_eq!(frame_rate_label(MatchDisplay), "Match display");
+        assert_eq!(frame_rate_label(Fixed(60)), "60 FPS (Recommended)");
+        assert_eq!(frame_rate_label(Fixed(48)), "48 FPS");
+    }
+
+    #[gpui::test]
+    fn choosing_a_frame_rate_in_the_menu_saves_it_for_studio(cx: &mut gpui::TestAppContext) {
+        let _store = TestStore::new();
+        let (settings, cx) =
+            cx.add_window_view(|window, cx| SettingsWindow::new(Page::Studio, window, cx));
+        settings.update_in(cx, |settings, window, cx| {
+            settings.choose(MenuKind::FrameRate, 0, window, cx);
+        });
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            StudioFrameRate::MatchDisplay
+        );
+        settings.update_in(cx, |settings, window, cx| {
+            settings.choose(MenuKind::FrameRate, 3, window, cx);
+            assert_eq!(
+                settings.settings.studio_frame_rate,
+                StudioFrameRate::Fixed(30)
+            );
+        });
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            StudioFrameRate::Fixed(30)
         );
     }
 

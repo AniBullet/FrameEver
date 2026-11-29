@@ -1829,6 +1829,27 @@ pub async fn attach_camera(
     Ok(())
 }
 
+pub(crate) const INSTANT_FPS: u32 = 60;
+
+fn recording_defaults(
+    settings: &crate::store::GeneralSettings,
+    mode: RecordingMode,
+) -> frameever_recording::RecordingDefaults {
+    frameever_recording::RecordingDefaults {
+        custom_cursor_capture: settings.custom_cursor_capture,
+        capture_keyboard_events: settings.capture_keyboard_events,
+        crash_recovery_recording: settings.crash_recovery_recording,
+        max_fps: match mode {
+            RecordingMode::Studio => settings.studio_frame_rate.max_fps(),
+            RecordingMode::Instant => INSTANT_FPS,
+        },
+        studio_recording_quality: settings.studio_recording_quality.into(),
+        studio_video_bitrate: None,
+        out_of_process_muxer: settings.out_of_process_muxer,
+        instant_mode_max_resolution: frameever_recording::DEFAULT_INSTANT_MODE_MAX_RESOLUTION,
+    }
+}
+
 async fn start_attempt(
     config: StartConfig,
     project_dir: PathBuf,
@@ -1943,20 +1964,8 @@ async fn start_attempt(
         _ => Some(read_shareable_content().await?),
     };
 
-    // `desktop_recording_defaults` (`src-tauri/src/recording.rs:1102-1116`):
-    // the user's persisted settings, applied through the same shared
-    // `RecordingDefaults` seam so both apps build recordings identically.
     let settings = crate::store::GeneralSettings::load();
-    let defaults = frameever_recording::RecordingDefaults {
-        custom_cursor_capture: settings.custom_cursor_capture,
-        capture_keyboard_events: settings.capture_keyboard_events,
-        crash_recovery_recording: settings.crash_recovery_recording,
-        max_fps: settings.max_fps,
-        studio_recording_quality: settings.studio_recording_quality.into(),
-        studio_video_bitrate: None,
-        out_of_process_muxer: settings.out_of_process_muxer,
-        instant_mode_max_resolution: frameever_recording::DEFAULT_INSTANT_MODE_MAX_RESOLUTION,
-    };
+    let defaults = recording_defaults(&settings, config.mode);
     let instant_max_resolution = settings.instant_mode_max_resolution;
 
     #[cfg(target_os = "macos")]
@@ -2417,6 +2426,32 @@ fn replace_datetime_template_token(
 mod tests {
     use super::*;
     use crate::store::BlurMode;
+
+    #[test]
+    fn instant_records_at_sixty_whatever_the_studio_frame_rate_is() {
+        use crate::store::StudioFrameRate;
+        let mut settings = crate::store::GeneralSettings::default();
+        for rate in [
+            StudioFrameRate::Fixed(24),
+            StudioFrameRate::Fixed(120),
+            StudioFrameRate::MatchDisplay,
+        ] {
+            settings.studio_frame_rate = rate;
+            assert_eq!(
+                recording_defaults(&settings, RecordingMode::Studio).max_fps,
+                rate.max_fps()
+            );
+            assert_eq!(
+                recording_defaults(&settings, RecordingMode::Instant).max_fps,
+                60
+            );
+        }
+        settings.studio_frame_rate = StudioFrameRate::MatchDisplay;
+        assert_eq!(
+            recording_defaults(&settings, RecordingMode::Studio).max_fps,
+            frameever_recording::MAX_STUDIO_FPS
+        );
+    }
 
     #[test]
     fn a_full_bubble_picture_keeps_its_own_aspect_in_the_project() {

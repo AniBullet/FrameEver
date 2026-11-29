@@ -1176,7 +1176,7 @@ pub struct GeneralSettings {
     pub default_zoom_amount: Option<f32>,
     pub capture_keyboard_events: bool,
     pub macbook_notch_overlay: bool,
-    pub max_fps: u32,
+    pub studio_frame_rate: StudioFrameRate,
     pub storage: frameever_utils::storage::StorageSettings,
     pub default_project_name_template: Option<String>,
     pub excluded_windows: Vec<WindowExclusion>,
@@ -1199,6 +1199,48 @@ pub struct GeneralSettings {
     /// `enabledByDefault`, rendered in the Recording card next to it.
     pub studio_sound_by_default: bool,
     pub studio_sound_isolation: frameever_project::VoiceIsolation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioFrameRate {
+    MatchDisplay,
+    Fixed(u32),
+}
+
+pub const MAX_FPS_MATCH_DISPLAY_KEY: &str = "maxFpsMatchDisplay";
+const MATCH_DISPLAY_STORED_FPS: u32 = 240;
+
+impl StudioFrameRate {
+    fn stored(max_fps: u32, match_display: bool) -> Self {
+        if match_display && max_fps == MATCH_DISPLAY_STORED_FPS {
+            Self::MatchDisplay
+        } else {
+            Self::Fixed(max_fps.clamp(1, frameever_recording::MAX_STUDIO_FPS))
+        }
+    }
+
+    pub fn max_fps(self) -> u32 {
+        match self {
+            Self::MatchDisplay => frameever_recording::MAX_STUDIO_FPS,
+            Self::Fixed(fps) => fps,
+        }
+    }
+}
+
+pub fn set_studio_frame_rate(rate: StudioFrameRate) -> bool {
+    update_store_section(GENERAL_SETTINGS, |general| {
+        match rate {
+            StudioFrameRate::MatchDisplay => {
+                general.insert("maxFps".into(), Value::from(MATCH_DISPLAY_STORED_FPS));
+                general.insert(MAX_FPS_MATCH_DISPLAY_KEY.into(), Value::Bool(true));
+            }
+            StudioFrameRate::Fixed(fps) => {
+                general.insert("maxFps".into(), Value::from(fps));
+                general.remove(MAX_FPS_MATCH_DISPLAY_KEY);
+            }
+        }
+        true
+    })
 }
 
 /// The section names, so the write calls read as the store keys they are.
@@ -1665,7 +1707,10 @@ impl GeneralSettings {
             default_zoom_amount: opt_f32_at(general, "defaultZoomAmount"),
             capture_keyboard_events: bool_at(general, "captureKeyboardEvents", true),
             macbook_notch_overlay: bool_at(general, "macbookNotchOverlay", false),
-            max_fps: u32_at(general, "maxFps", 60),
+            studio_frame_rate: StudioFrameRate::stored(
+                u32_at(general, "maxFps", 60),
+                bool_at(general, MAX_FPS_MATCH_DISPLAY_KEY, false),
+            ),
             storage: frameever_utils::storage::StorageSettings::from_general_settings(general),
             default_project_name_template: opt_string_at(general, "defaultProjectNameTemplate"),
             // Key absent -> the default exclusion list, matching the Rust
@@ -3155,7 +3200,10 @@ mod tests {
                         Value::from(24 + index)
                     ));
                     barrier.wait();
-                    assert_eq!(GeneralSettings::load().max_fps, 24 + index);
+                    assert_eq!(
+                        GeneralSettings::load().studio_frame_rate,
+                        StudioFrameRate::Fixed(24 + index)
+                    );
                     assert_eq!(std::env::var_os("FRAMEEVER_GPUI_TAURI_STORE"), original);
                 })
             })
@@ -3379,7 +3427,7 @@ mod tests {
         assert!(!settings.custom_cursor_capture);
         assert_eq!(settings.default_zoom_amount, Some(2.5));
         assert_eq!(settings.new_zoom_amount(), 2.5);
-        assert_eq!(settings.max_fps, 120);
+        assert_eq!(settings.studio_frame_rate, StudioFrameRate::Fixed(120));
         assert_eq!(settings.excluded_windows.len(), 1);
         assert_eq!(settings.excluded_windows[0].primary_label(), "FrameEver");
         // Absent keys take the page's defaults, not the struct's zero values.
@@ -3394,6 +3442,84 @@ mod tests {
         assert_eq!(settings.zoom_amount_for(0), 2.5);
         assert_eq!(GeneralSettings::default().recording_auto_stop_minutes, 0);
         assert!(!GeneralSettings::default().instant_click_highlight);
+    }
+
+    #[test]
+    fn the_frame_rate_chosen_before_it_moved_to_studio_stays_the_studio_frame_rate() {
+        for (stored, expected) in [
+            (None, 60),
+            (Some(24), 24),
+            (Some(25), 25),
+            (Some(30), 30),
+            (Some(60), 60),
+            (Some(120), 120),
+        ] {
+            let contents = match stored {
+                Some(fps) => format!(r#"{{"general_settings":{{"maxFps":{fps}}}}}"#),
+                None => r#"{"general_settings":{"theme":"dark"}}"#.to_string(),
+            };
+            let _store = TempStore::new(&format!("frame-rate-{expected}"), Some(&contents));
+            assert_eq!(
+                GeneralSettings::load().studio_frame_rate,
+                StudioFrameRate::Fixed(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_stored_frame_rate_above_what_this_platform_records_loads_as_its_ceiling() {
+        let ceiling = frameever_recording::MAX_STUDIO_FPS;
+        for stored in [144, 165, 240, 1000] {
+            let _store = TempStore::new(
+                &format!("frame-rate-above-{stored}"),
+                Some(&format!(r#"{{"general_settings":{{"maxFps":{stored}}}}}"#)),
+            );
+            assert_eq!(
+                GeneralSettings::load().studio_frame_rate,
+                StudioFrameRate::Fixed(stored.min(ceiling)),
+                "{stored}"
+            );
+        }
+    }
+
+    #[test]
+    fn match_display_round_trips_and_an_earlier_version_reads_it_as_a_high_rate() {
+        let store = TempStore::new(
+            "frame-rate-match-display",
+            Some(r#"{"general_settings":{"maxFps":60,"future":true}}"#),
+        );
+
+        assert!(set_studio_frame_rate(StudioFrameRate::MatchDisplay));
+        let general = &store.read()[GENERAL_SETTINGS];
+        assert_eq!(general["maxFps"], 240);
+        assert_eq!(general[MAX_FPS_MATCH_DISPLAY_KEY], true);
+        assert_eq!(general["future"], true);
+        let settings = GeneralSettings::load();
+        assert_eq!(settings.studio_frame_rate, StudioFrameRate::MatchDisplay);
+        assert_eq!(
+            settings.studio_frame_rate.max_fps(),
+            frameever_recording::MAX_STUDIO_FPS
+        );
+
+        assert!(set_store_setting(
+            GENERAL_SETTINGS,
+            "maxFps",
+            Value::from(30)
+        ));
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            StudioFrameRate::Fixed(30)
+        );
+
+        assert!(set_studio_frame_rate(StudioFrameRate::MatchDisplay));
+        assert!(set_studio_frame_rate(StudioFrameRate::Fixed(25)));
+        let general = &store.read()[GENERAL_SETTINGS];
+        assert_eq!(general["maxFps"], 25);
+        assert!(general.get(MAX_FPS_MATCH_DISPLAY_KEY).is_none());
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            StudioFrameRate::Fixed(25)
+        );
     }
 
     #[test]
@@ -3692,7 +3818,10 @@ mod tests {
             "maxFps",
             serde_json::json!(60)
         ));
-        assert_eq!(GeneralSettings::load().max_fps, 60);
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            StudioFrameRate::Fixed(60)
+        );
     }
 
     #[test]

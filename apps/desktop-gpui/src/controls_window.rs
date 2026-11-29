@@ -542,11 +542,24 @@ impl ControlsWindow {
                                     }
                                 })
                             });
+                            let max_fps = match mode {
+                                RecordingMode::Studio => settings.studio_frame_rate.max_fps(),
+                                RecordingMode::Instant => crate::recording::INSTANT_FPS,
+                            };
+                            let fps = target.as_ref().and_then(|target| target.display()).map_or(
+                                max_fps,
+                                |display| {
+                                    frameever_recording::screen_capture::capture_fps(
+                                        max_fps,
+                                        display.refresh_rate(),
+                                    )
+                                },
+                            );
                             format_options_header(
                                 mode,
                                 target.as_ref().and_then(source_label),
                                 size,
-                                settings.max_fps,
+                                fps,
                             )
                         });
                         let microphones =
