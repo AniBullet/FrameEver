@@ -195,20 +195,27 @@ const BITRATE_INFO: &str = n!(
 
 const STUDIO_RESOLUTION_INFO: &str = n!("Windows and areas record at their own size.");
 
-fn studio_recording_size(physical: Option<(u32, u32)>) -> Option<(u32, u32)> {
+fn studio_recording_size(
+    physical: Option<(u32, u32)>,
+    quality: StudioQuality,
+    camera_selected: bool,
+) -> Option<(u32, u32)> {
     physical
         .filter(|(width, height)| *width > 0 && *height > 0)
         .map(|(width, height)| {
-            frameever_recording::studio_recording::studio_display_recording_size(width, height)
+            frameever_recording::studio_recording::studio_display_recording_size(
+                width,
+                height,
+                quality.into(),
+                camera_selected,
+            )
         })
 }
 
-fn studio_recording_size_of(display: &scap_targets::Display) -> Option<(u32, u32)> {
-    studio_recording_size(
-        display
-            .physical_size()
-            .map(|size| (size.width() as u32, size.height() as u32)),
-    )
+fn studio_display_size(cx: &gpui::App) -> Option<(u32, u32)> {
+    crate::app_windows::display_to_record(cx)
+        .physical_size()
+        .map(|size| (size.width() as u32, size.height() as u32))
 }
 
 fn bitrate_fraction(mbps: u32) -> f32 {
@@ -516,7 +523,9 @@ pub struct SettingsWindow {
     flash_task: Option<gpui::Task<()>>,
     instant_quality_save_failed: bool,
     studio_quality_save_failed: bool,
-    studio_recording_size: Option<(u32, u32)>,
+    studio_display_size: Option<(u32, u32)>,
+    camera_selected: bool,
+    _main_window_changes: Option<gpui::Subscription>,
     pub(crate) pages: crate::settings_pages::PagesState,
     input_presets: Vec<crate::editor_input_display::ListedPreset>,
     gamepad_presets: Vec<crate::editor_input_display::ListedPreset>,
@@ -604,9 +613,12 @@ impl SettingsWindow {
             flash_task: None,
             instant_quality_save_failed: false,
             studio_quality_save_failed: false,
-            studio_recording_size: studio_recording_size_of(
-                &crate::app_windows::display_to_record(cx),
-            ),
+            studio_display_size: studio_display_size(cx),
+            camera_selected: crate::app_windows::camera_selected(cx),
+            _main_window_changes: cx
+                .try_global::<crate::app_windows::AppWindows>()
+                .and_then(|windows| windows.main.entity(cx).ok())
+                .map(|main| cx.observe(&main, |this, _, cx| this.refresh_studio_inputs(cx))),
             project_name_input,
             search_input,
             search: String::new(),
@@ -652,8 +664,7 @@ impl SettingsWindow {
         }
         self.instant_quality_save_failed = false;
         self.studio_quality_save_failed = false;
-        self.studio_recording_size =
-            studio_recording_size_of(&crate::app_windows::display_to_record(cx));
+        self.refresh_studio_inputs(cx);
         self.info = None;
         self.shortcuts_cancel(cx);
         self.page = page;
@@ -2503,6 +2514,25 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn refresh_studio_inputs(&mut self, cx: &mut Context<Self>) {
+        let inputs = (
+            studio_display_size(cx),
+            crate::app_windows::camera_selected(cx),
+        );
+        if inputs != (self.studio_display_size, self.camera_selected) {
+            (self.studio_display_size, self.camera_selected) = inputs;
+            cx.notify();
+        }
+    }
+
+    fn studio_recording_size(&self) -> Option<(u32, u32)> {
+        studio_recording_size(
+            self.studio_display_size,
+            self.settings.studio_recording_quality,
+            self.camera_selected,
+        )
+    }
+
     fn custom_bitrate_mbps(&self, cx: &gpui::App) -> u32 {
         self.settings.studio_video_bitrate_mbps.unwrap_or_else(|| {
             frameever_recording::balanced_studio_video_bitrate_for_display(
@@ -2700,7 +2730,7 @@ impl SettingsWindow {
                 this.child(self.render_studio_bitrate(cx))
             })
             .children(
-                self.studio_recording_size
+                self.studio_recording_size()
                     .map(|size| self.render_studio_resolution(size, cx)),
             )
             .when(self.studio_quality_save_failed, |this| {
@@ -3984,16 +4014,31 @@ mod tests {
 
     #[test]
     fn the_resolution_line_names_the_size_studio_records_for_the_display() {
+        let size = |physical, quality, camera_selected| {
+            studio_recording_size(physical, quality, camera_selected)
+        };
         assert_eq!(
-            studio_recording_size(Some((2560, 1440))),
+            size(Some((2560, 1440)), StudioQuality::Balanced, false),
             Some((2560, 1440))
         );
         assert_eq!(
-            studio_recording_size(Some((5120, 2880))),
+            size(Some((5120, 2880)), StudioQuality::Balanced, false),
             Some((4096, 2304))
         );
-        assert_eq!(studio_recording_size(Some((0, 0))), None);
-        assert_eq!(studio_recording_size(None), None);
+        assert_eq!(
+            size(Some((2560, 1440)), StudioQuality::Compatibility, true),
+            Some((1600, 900))
+        );
+        assert_eq!(
+            size(Some((2560, 1440)), StudioQuality::Compatibility, false),
+            Some((2560, 1440))
+        );
+        assert_eq!(
+            size(Some((2560, 1440)), StudioQuality::Custom, true),
+            Some((2560, 1440))
+        );
+        assert_eq!(size(Some((0, 0)), StudioQuality::Balanced, false), None);
+        assert_eq!(size(None, StudioQuality::Balanced, false), None);
         assert_eq!(
             t!(
                 "This display records at {width} × {height}",
@@ -4005,20 +4050,28 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_studio_page_says_what_this_display_records_at(cx: &mut gpui::TestAppContext) {
+    fn the_resolution_line_follows_the_display_camera_and_quality(cx: &mut gpui::TestAppContext) {
         let _store = TestStore::new();
         let (settings, cx) =
             cx.add_window_view(|window, cx| SettingsWindow::new(Page::Studio, window, cx));
-        let expected = cx.update(|_, cx| {
-            let display = crate::app_windows::display_to_record(cx);
-            studio_recording_size(
-                display
-                    .physical_size()
-                    .map(|size| (size.width() as u32, size.height() as u32)),
-            )
+        let display = cx.update(|_, cx| {
+            crate::app_windows::display_to_record(cx)
+                .physical_size()
+                .map(|size| (size.width() as u32, size.height() as u32))
         });
         settings.read_with(cx, |settings, _| {
-            assert_eq!(settings.studio_recording_size, expected);
+            assert_eq!(settings.studio_display_size, display);
+            assert!(!settings.camera_selected);
+        });
+        settings.update(cx, |settings, cx| {
+            settings.studio_display_size = Some((2560, 1440));
+            settings.camera_selected = true;
+            assert_eq!(settings.studio_recording_size(), Some((2560, 1440)));
+            settings.select_studio_quality(StudioQuality::Compatibility, cx);
+            assert_eq!(settings.studio_recording_size(), Some((1600, 900)));
+            settings.refresh_studio_inputs(cx);
+            assert_eq!(settings.studio_display_size, display);
+            assert!(!settings.camera_selected);
         });
     }
 

@@ -85,10 +85,15 @@ fn studio_max_capture_size(
         .or_else(|| cfg!(target_os = "macos").then_some((H264_MAX_DIMENSION, H264_MAX_DIMENSION)))
 }
 
-pub fn studio_display_recording_size(physical_width: u32, physical_height: u32) -> (u32, u32) {
+pub fn studio_display_recording_size(
+    physical_width: u32,
+    physical_height: u32,
+    quality: crate::StudioQuality,
+    camera_active: bool,
+) -> (u32, u32) {
     let captured = screen_capture::constrain_capture_size(
         scap_targets::bounds::PhysicalSize::new(physical_width as f64, physical_height as f64),
-        studio_max_capture_size(crate::StudioQuality::Balanced, false),
+        studio_max_capture_size(quality, camera_active),
     );
     let (width, height) = (captured.width() as u32, captured.height() as u32);
     calculate_gpu_compatible_size(width, height, H264_MAX_DIMENSION).unwrap_or((width, height))
@@ -6319,6 +6324,26 @@ mod tests {
                 COMPATIBILITY_CAMERA_ACTIVE_MAX_SCREEN_HEIGHT,
             ))
         );
+    }
+
+    #[test]
+    fn studio_display_recording_size_follows_the_compatibility_camera_cap() {
+        use crate::StudioQuality::{Balanced, Compatibility, Ultra};
+        for ((width, height), quality, camera_active, expected) in [
+            ((2560, 1440), Compatibility, true, (1600, 900)),
+            ((3840, 2160), Compatibility, true, (1600, 900)),
+            ((1920, 1200), Compatibility, true, (1600, 1000)),
+            ((1280, 720), Compatibility, true, (1280, 720)),
+            ((2560, 1440), Compatibility, false, (2560, 1440)),
+            ((2560, 1440), Balanced, true, (2560, 1440)),
+            ((2560, 1440), Ultra, true, (2560, 1440)),
+        ] {
+            assert_eq!(
+                studio_display_recording_size(width, height, quality, camera_active),
+                expected,
+                "{width}x{height} {quality:?} camera {camera_active}"
+            );
+        }
     }
 
     #[test]

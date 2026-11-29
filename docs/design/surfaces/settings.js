@@ -398,7 +398,7 @@ const sections = [
 							],
 						],
 						was: ["Recording quality", "录制画质"],
-						kit: "radio::RadioGroup + card body; Custom adds slider::Slider (2–400 Mbps, log scale); one muted line for the resolution",
+						kit: "radio::RadioGroup + card body; Custom adds slider::Slider (2–400 Mbps, log scale); one muted line for the resolution Studio records at, following the chosen display, the camera (Compatibility with a camera caps it at 1600 × 1000) and the quality",
 						fresh: true,
 					},
 					{

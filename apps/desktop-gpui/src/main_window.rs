@@ -1930,6 +1930,10 @@ impl MainWindow {
     /// The concrete capture target the current UI state describes, or `None`
     /// when starting makes no sense yet (no target mode, Window mode with no
     /// window picked, Area mode -- which is drawn on the overlay).
+    pub(crate) fn camera_selected(&self) -> bool {
+        self.camera_id.is_some()
+    }
+
     pub(crate) fn chosen_display(&self) -> Option<scap_targets::Display> {
         self.selected_display
             .as_ref()

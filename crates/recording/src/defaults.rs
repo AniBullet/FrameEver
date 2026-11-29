@@ -87,7 +87,12 @@ pub fn balanced_studio_video_bitrate_for_display(
 }
 
 pub fn balanced_studio_video_bitrate(width: u32, height: u32, fps: u32) -> u32 {
-    let (width, height) = crate::studio_recording::studio_display_recording_size(width, height);
+    let (width, height) = crate::studio_recording::studio_display_recording_size(
+        width,
+        height,
+        StudioQuality::Balanced,
+        false,
+    );
     let bitrate = frameever_enc_ffmpeg::h264::BitrateTarget::BitsPerPixel(
         frameever_enc_ffmpeg::h264::H264EncoderBuilder::QUALITY_BPP,
     )

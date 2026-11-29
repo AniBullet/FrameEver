@@ -824,7 +824,12 @@ mod tests {
             ((2160, 3840), (2160, 3840)),
             ((2880, 5120), (2304, 4096)),
         ] {
-            let recorded = crate::studio_recording::studio_display_recording_size(width, height);
+            let recorded = crate::studio_recording::studio_display_recording_size(
+                width,
+                height,
+                crate::StudioQuality::Balanced,
+                false,
+            );
             assert_eq!(recorded, expected, "{width}x{height}");
 
             for max_capture_size in [

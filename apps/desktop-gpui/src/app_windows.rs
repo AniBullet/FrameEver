@@ -1331,6 +1331,12 @@ pub(crate) fn display_to_record(cx: &App) -> scap_targets::Display {
         .unwrap_or_else(scap_targets::Display::primary)
 }
 
+pub(crate) fn camera_selected(cx: &App) -> bool {
+    cx.try_global::<AppWindows>()
+        .and_then(|windows| windows.main.read(cx).ok())
+        .is_some_and(MainWindow::camera_selected)
+}
+
 pub fn open_quality_settings(mode: Mode, cx: &mut App) {
     open_settings(Page::Recording, cx);
     if let Some(handle) = cx.global::<AppWindows>().settings {
