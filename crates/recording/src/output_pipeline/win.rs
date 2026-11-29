@@ -480,10 +480,11 @@ impl Muxer for WindowsMuxer {
                                 .context("queue_frame")?;
                         }
 
-                        let mut output = output
-                            .lock()
-                            .map_err(|_| anyhow!("Output mutex poisoned during encoder flush"))?;
-                        encoder.flush(&mut output).context("flush")?;
+                        if let Ok(mut output) = output.lock()
+                            && let Err(e) = encoder.flush(&mut output)
+                        {
+                            warn!("Failed to flush software encoder: {e}");
+                        }
 
                         Ok(())
                     }
@@ -1117,12 +1118,11 @@ impl Muxer for WindowsCameraMuxer {
                             }
                         }
 
-                        let mut output_guard = output.lock().map_err(|_| {
-                            anyhow!("Camera output mutex poisoned during encoder flush")
-                        })?;
-                        encoder
-                            .flush(&mut output_guard)
-                            .context("flush camera encoder")?;
+                        if let Ok(mut output_guard) = output.lock()
+                            && let Err(e) = encoder.flush(&mut output_guard)
+                        {
+                            warn!("Failed to flush camera software encoder: {e}");
+                        }
 
                         info!(
                             "Windows camera encoder finished (FFmpeg): {} frames encoded",

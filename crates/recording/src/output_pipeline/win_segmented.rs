@@ -607,10 +607,11 @@ impl WindowsSegmentedMuxer {
                                 })?;
                         }
 
-                        let mut output = output_clone
-                            .lock()
-                            .map_err(|_| anyhow!("Output mutex poisoned during encoder flush"))?;
-                        encoder.flush(&mut output).context("flush")?;
+                        if let Ok(mut output) = output_clone.lock()
+                            && let Err(e) = encoder.flush(&mut output)
+                        {
+                            warn!("Failed to flush software encoder: {e}");
+                        }
 
                         Ok(())
                     }

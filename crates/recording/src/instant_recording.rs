@@ -163,7 +163,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    async fn stop(&mut self) -> anyhow::Result<()> {
+    async fn stop(&mut self, stop: TrackStop) -> anyhow::Result<()> {
         if let Some(error) = &self.terminal_stop_error {
             let error = anyhow::anyhow!(error.clone());
             return Err(if self.terminal_capture_stopped {
@@ -186,8 +186,10 @@ impl Actor {
         let result = async {
             if let Some(pipeline) = pipeline {
                 let (audio, video) = tokio::join!(
-                    futures::future::OptionFuture::from(pipeline.audio.map(stop_track)),
-                    stop_track(pipeline.video)
+                    futures::future::OptionFuture::from(
+                        pipeline.audio.map(|audio| stop_track(audio, stop))
+                    ),
+                    stop_track(pipeline.video, stop)
                 );
                 let video = video?;
                 let audio = audio.transpose()?;
@@ -206,17 +208,30 @@ impl Actor {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TrackStop {
+    Save,
+    Discard,
+}
+
 #[cfg(windows)]
 async fn stop_track(
     pipeline: OutputPipeline,
+    stop: TrackStop,
 ) -> anyhow::Result<crate::output_pipeline::OutputPipelineStopOutcome> {
-    let save_by = std::time::Instant::now() + crate::studio_recording::STUDIO_SAVE_CEILING;
-    pipeline.stop_with_outcome_or_late(|| {}, save_by).await
+    match stop {
+        TrackStop::Save => {
+            let save_by = std::time::Instant::now() + crate::studio_recording::STUDIO_SAVE_CEILING;
+            pipeline.stop_with_outcome_or_late(|| {}, save_by).await
+        }
+        TrackStop::Discard => pipeline.stop_with_outcome().await,
+    }
 }
 
 #[cfg(not(windows))]
 async fn stop_track(
     pipeline: OutputPipeline,
+    _: TrackStop,
 ) -> anyhow::Result<crate::output_pipeline::OutputPipelineStopOutcome> {
     pipeline.stop_with_outcome().await
 }
@@ -282,7 +297,7 @@ impl Actor {
                 (result, state)
             });
 
-        self.stop().await?;
+        self.stop(TrackStop::Save).await?;
 
         let has_init = segments_dir.join("init.mp4").exists();
         let has_segments = has_init
@@ -423,7 +438,7 @@ impl Message<Cancel> for Actor {
         if let Some(diagnostic) = &mut self.diagnostic {
             diagnostic.stage("cancelling");
         }
-        let result = self.stop().await;
+        let result = self.stop(TrackStop::Discard).await;
         if let Some(diagnostic) = self.diagnostic.take() {
             diagnostic.finish(result.is_ok());
         }
@@ -1175,7 +1190,7 @@ mod tests {
         for _ in 0..2 {
             assert!(
                 actor
-                    .stop()
+                    .stop(TrackStop::Save)
                     .await
                     .unwrap_err()
                     .to_string()
@@ -1649,7 +1664,7 @@ mod non_linux_stop_tests {
             release.send(()).unwrap();
         });
 
-        actor.stop().await.unwrap();
+        actor.stop(TrackStop::Save).await.unwrap();
         assert!(finished.load(Ordering::Acquire));
     }
 
