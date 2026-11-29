@@ -822,3 +822,70 @@ fn duration_to_timespan(duration: Duration) -> TimeSpan {
         Duration: clamped as i64,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use frameever_media_info::RawVideoFormat;
+    use std::time::Instant;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_ffmpeg_segment_encoder_writes_every_frame_it_was_sent() {
+        ffmpeg::init().unwrap();
+        let (width, height) = (320, 240);
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let encoder_preferences = crate::capture_pipeline::EncoderPreferences::new();
+        encoder_preferences.force_software_only();
+        let dir = tempfile::tempdir().unwrap();
+        let mut tasks = TaskPool::default();
+        let mut muxer = <WindowsSegmentedMuxer as Muxer>::setup(
+            WindowsSegmentedMuxerConfig {
+                pixel_format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                d3d_device: device.clone(),
+                frame_rate: 30,
+                bitrate_multiplier: 0.15,
+                output_size: None,
+                encoder_preferences,
+                segment_duration: Duration::from_secs(60),
+            },
+            dir.path().join("display"),
+            Some(VideoInfo::from_raw(RawVideoFormat::Bgra, width, height, 30)),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            &mut tasks,
+        )
+        .await
+        .unwrap();
+
+        let sent = 40;
+        let start = Instant::now();
+        for _ in 0..sent {
+            muxer
+                .send_video_frame(
+                    screen_capture::VideoFrame {
+                        frame: screen_capture::ScreenFrame::solid_bgra(&device, width, height),
+                        timestamp: frameever_timestamp::Timestamp::Instant(Instant::now()),
+                    },
+                    start.elapsed(),
+                )
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+        muxer.stop();
+        muxer.finish(start.elapsed()).unwrap().unwrap();
+
+        let mut file =
+            ffmpeg::format::input(&dir.path().join("display").join("fragment_000.mp4")).unwrap();
+        let index = file
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .unwrap()
+            .index();
+        let written = file
+            .packets()
+            .filter(|(stream, _)| stream.index() == index)
+            .count();
+        assert_eq!(written, sent);
+    }
+}

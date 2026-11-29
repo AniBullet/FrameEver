@@ -349,6 +349,45 @@ impl WindowsFrameScaler {
     }
 }
 
+#[cfg(test)]
+impl ScreenFrame {
+    pub(crate) fn solid_bgra(device: &ID3D11Device, width: u32, height: u32) -> Self {
+        let pixel_data = vec![128u8; (width * height * 4) as usize];
+        let texture_desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: ::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let subresource_data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: pixel_data.as_ptr() as *const _,
+            SysMemPitch: width * 4,
+            SysMemSlicePitch: 0,
+        };
+        let mut texture = None;
+        unsafe {
+            device.CreateTexture2D(&texture_desc, Some(&subresource_data), Some(&mut texture))
+        }
+        .unwrap();
+        ScreenFrame::Scaled(ScaledScreenFrame {
+            texture: texture.unwrap(),
+            pixel_data,
+            width,
+            height,
+            pixel_format: scap_direct3d::PixelFormat::B8G8R8A8Unorm,
+        })
+    }
+}
+
 pub struct VideoFrame {
     pub frame: ScreenFrame,
     pub timestamp: Timestamp,

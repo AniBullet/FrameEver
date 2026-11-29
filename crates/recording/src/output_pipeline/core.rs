@@ -2757,6 +2757,16 @@ impl TaskPool {
         ));
     }
 
+    #[cfg(test)]
+    pub(crate) async fn join(self) -> anyhow::Result<()> {
+        for (name, handle) in self.0 {
+            handle
+                .await
+                .map_err(|e| anyhow!("Task {name} panicked: {e}"))??;
+        }
+        Ok(())
+    }
+
     pub fn spawn_thread(
         &mut self,
         name: &'static str,
