@@ -1,9 +1,10 @@
-use super::{MainWindow, Mode, surfaces::focus_ring};
+use super::{MainWindow, Mode, recording_mode_for, surfaces::focus_ring};
 use crate::{
     app_windows,
     i18n::{t, tr},
+    recording::RecordingMode,
     settings_window::Row,
-    store::{self, GeneralSettings, SettingsEnum, StudioQuality},
+    store::{self, FrameRate, GeneralSettings, SettingsEnum, StudioQuality},
     ui,
 };
 use gpui::{
@@ -40,13 +41,11 @@ fn summary(mode: Mode, settings: &GeneralSettings) -> String {
             }
         }
     }
-    result.push_str(&format!(
-        " · {}",
-        t!(
-            "{fps} FPS",
-            fps = settings.max_fps(crate::recording::RecordingMode::Studio)
-        )
-    ));
+    let frame_rate = match settings.frame_rate(recording_mode_for(mode)) {
+        FrameRate::MatchDisplay => t!("Match display").to_string(),
+        FrameRate::Fixed(fps) => t!("{fps} FPS", fps = fps),
+    };
+    result.push_str(&format!(" · {frame_rate}"));
     if let Some(seconds) = settings.recording_countdown.filter(|seconds| *seconds > 0) {
         result.push_str(&format!(" · {}", t!("{seconds} s", seconds = seconds)));
     }
@@ -67,6 +66,53 @@ fn state_icons(mode: Mode, settings: &GeneralSettings) -> Vec<&'static str> {
     .into_iter()
     .filter_map(|(on, icon)| on.then_some(icon))
     .collect()
+}
+
+const MATCH_DISPLAY_CHOICE: &str = "matchDisplay";
+const SEGMENTED_FRAME_RATES_UP_TO: u32 = 120;
+fn frame_rate_key(mode: RecordingMode) -> &'static str {
+    match mode {
+        RecordingMode::Studio => "maxFps",
+        RecordingMode::Instant => store::INSTANT_MAX_FPS_KEY,
+    }
+}
+
+fn frame_rate_choice(rate: FrameRate) -> Value {
+    match rate {
+        FrameRate::MatchDisplay => Value::from(MATCH_DISPLAY_CHOICE),
+        FrameRate::Fixed(fps) => Value::from(fps),
+    }
+}
+
+fn chosen_frame_rate(choice: &Value) -> Option<FrameRate> {
+    if choice.as_str() == Some(MATCH_DISPLAY_CHOICE) {
+        return Some(FrameRate::MatchDisplay);
+    }
+    choice.as_u64().map(|fps| FrameRate::Fixed(fps as u32))
+}
+
+fn frame_rate_row(mode: Mode, settings: &GeneralSettings) -> OptionRow {
+    let recording_mode = recording_mode_for(mode);
+    let row = match recording_mode {
+        RecordingMode::Studio => Row::StudioFrameRate,
+        RecordingMode::Instant => Row::InstantFrameRate,
+    };
+    let ceiling = store::frame_rate_ceiling(recording_mode).min(SEGMENTED_FRAME_RATES_UP_TO);
+    OptionRow {
+        label: row.label(),
+        key: frame_rate_key(recording_mode),
+        value: frame_rate_choice(settings.frame_rate(recording_mode)),
+        choices: crate::settings_window::frame_rates_up_to(ceiling)
+            .map(|(rate, _)| {
+                let label: SharedString = match rate {
+                    FrameRate::MatchDisplay => t!("Match display").into(),
+                    FrameRate::Fixed(fps) => fps.to_string().into(),
+                };
+                (label, frame_rate_choice(*rate))
+            })
+            .collect(),
+        listed_in_menu: false,
+    }
 }
 
 struct OptionRow {
@@ -119,9 +165,17 @@ impl OptionRow {
     }
 
     fn save(&self, index: usize) -> bool {
-        self.choices.get(index).is_some_and(|(_, value)| {
-            store::set_store_setting(store::GENERAL_SETTINGS, self.key, value.clone())
-        })
+        let frame_rate_of = [RecordingMode::Studio, RecordingMode::Instant]
+            .into_iter()
+            .find(|mode| frame_rate_key(*mode) == self.key);
+        self.choices
+            .get(index)
+            .is_some_and(|(_, value)| match frame_rate_of {
+                Some(mode) => {
+                    chosen_frame_rate(value).is_some_and(|rate| store::set_frame_rate(mode, rate))
+                }
+                None => store::set_store_setting(store::GENERAL_SETTINGS, self.key, value.clone()),
+            })
     }
 }
 
@@ -159,13 +213,7 @@ fn rows(mode: Mode, settings: &GeneralSettings, own_presets: &OwnPresets) -> Vec
                 listed_in_menu: false,
             }
         },
-        OptionRow {
-            label: Row::StudioFrameRate.label(),
-            key: "maxFps",
-            value: Value::from(settings.max_fps(crate::recording::RecordingMode::Studio)),
-            choices: numbers(&[(24, "24"), (25, "25"), (30, "30"), (60, "60"), (120, "120")]),
-            listed_in_menu: false,
-        },
+        frame_rate_row(mode, settings),
         OptionRow {
             label: Row::Countdown.label(),
             key: "recordingCountdown",
@@ -696,27 +744,30 @@ mod tests {
     fn recording_options_summary_follows_settings_and_screenshot_has_none() {
         let _store = TestStore::new();
         let mut settings = GeneralSettings::load();
-        settings.studio_frame_rate = store::FrameRate::Fixed(30);
+        settings.studio_frame_rate = store::FrameRate::Fixed(24);
+        settings.instant_frame_rate = store::FrameRate::Fixed(30);
         settings.recording_countdown = Some(5);
         settings.instant_mode_max_resolution = 2560;
         assert_eq!(summary(Mode::Instant, &settings), "1440p · 30 FPS · 5 s");
-        settings.studio_frame_rate = store::FrameRate::Fixed(60);
+        settings.instant_frame_rate = store::FrameRate::MatchDisplay;
         settings.recording_countdown = None;
-        assert_eq!(summary(Mode::Instant, &settings), "1440p · 60 FPS");
-        settings.studio_frame_rate = store::FrameRate::Fixed(48);
+        assert_eq!(summary(Mode::Instant, &settings), "1440p · Match display");
+        settings.instant_frame_rate = store::FrameRate::Fixed(48);
         settings.instant_mode_max_resolution = 2000;
         settings.recording_countdown = Some(7);
         assert_eq!(summary(Mode::Instant, &settings), "2000 px · 48 FPS · 7 s");
         settings.recording_countdown = Some(0);
         for (quality, expected) in [
-            (StudioQuality::Compatibility, "Smaller · 48 FPS"),
-            (StudioQuality::Balanced, "Balanced · 48 FPS"),
-            (StudioQuality::Ultra, "Maximum · 48 FPS"),
-            (StudioQuality::Custom, "Custom · 48 FPS"),
+            (StudioQuality::Compatibility, "Smaller · 24 FPS"),
+            (StudioQuality::Balanced, "Balanced · 24 FPS"),
+            (StudioQuality::Ultra, "Maximum · 24 FPS"),
+            (StudioQuality::Custom, "Custom · 24 FPS"),
         ] {
             settings.studio_recording_quality = quality;
             assert_eq!(summary(Mode::Studio, &settings), expected);
         }
+        settings.studio_frame_rate = store::FrameRate::MatchDisplay;
+        assert_eq!(summary(Mode::Studio, &settings), "Custom · Match display");
     }
     #[test]
     fn recording_options_write_the_recording_page_keys_without_losing_other_settings() {
@@ -739,6 +790,11 @@ mod tests {
             assert!(row.save(index));
         };
         choose(Mode::Studio, "studioRecordingQuality", Value::from("ultra"));
+        choose(Mode::Studio, "maxFps", Value::from("matchDisplay"));
+        assert_eq!(
+            GeneralSettings::load().studio_frame_rate,
+            store::FrameRate::MatchDisplay
+        );
         choose(Mode::Studio, "maxFps", Value::from(25));
         choose(Mode::Studio, "recordingCountdown", Value::from(10));
         choose(Mode::Studio, "custom_cursor_capture2", Value::Bool(false));
@@ -750,6 +806,10 @@ mod tests {
         assert!(!settings.custom_cursor_capture);
         assert!(!settings.capture_keyboard_events);
         assert_eq!(summary(Mode::Studio, &settings), "Maximum · 25 FPS · 10 s");
+        choose(Mode::Instant, "instantMaxFps", Value::from(120));
+        let settings = GeneralSettings::load();
+        assert_eq!(settings.instant_frame_rate, store::FrameRate::Fixed(120));
+        assert_eq!(settings.studio_frame_rate, store::FrameRate::Fixed(25));
         choose(Mode::Instant, "instantModeMaxResolution", Value::from(3840));
         choose(Mode::Instant, "recordingAutoStopMinutes", Value::from(15));
         choose(Mode::Instant, "instantClickHighlight", Value::Bool(true));
@@ -794,6 +854,31 @@ mod tests {
             "1080p · Click highlight · Show input · 60 FPS · 3 s"
         );
         assert_eq!(summary(Mode::Studio, &settings), "Balanced · 60 FPS · 3 s");
+    }
+
+    #[test]
+    fn each_mode_frame_rate_row_offers_match_display_and_the_rates_up_to_120() {
+        let mut settings = GeneralSettings::default();
+        let row = |mode, settings: &GeneralSettings| {
+            rows(mode, settings, &OwnPresets::default())
+                .into_iter()
+                .find(|row| row.key == frame_rate_key(recording_mode_for(mode)))
+                .unwrap()
+        };
+        for mode in [Mode::Studio, Mode::Instant] {
+            let labels: Vec<String> = row(mode, &settings)
+                .choices
+                .iter()
+                .map(|(label, _)| label.to_string())
+                .collect();
+            assert_eq!(labels, ["Match display", "24", "25", "30", "60", "120"]);
+            assert_eq!(row(mode, &settings).label, "Frame rate");
+            assert_eq!(row(mode, &settings).chosen(), Some(4));
+        }
+        settings.studio_frame_rate = store::FrameRate::MatchDisplay;
+        settings.instant_frame_rate = store::FrameRate::Fixed(48);
+        assert_eq!(row(Mode::Studio, &settings).chosen(), Some(0));
+        assert_eq!(row(Mode::Instant, &settings).chosen(), None);
     }
 
     #[test]
@@ -858,7 +943,7 @@ mod tests {
             keys(Mode::Instant, &settings),
             [
                 "instantModeMaxResolution",
-                "maxFps",
+                "instantMaxFps",
                 "recordingCountdown",
                 "instantClickHighlight",
                 "instantShowInput",
