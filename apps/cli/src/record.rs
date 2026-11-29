@@ -90,6 +90,12 @@ impl RecordParams {
             if self.recording_mode() != RecordMode::Studio {
                 return Err("--video-bitrate only applies to Studio recordings".to_string());
             }
+            if self.target.screen.is_none() && self.target.window.is_none() {
+                return Err(
+                    "--video-bitrate sets the screen video's bitrate; pass --screen or --window"
+                        .to_string(),
+                );
+            }
             let (min, max) = video_bitrate_range_mbps();
             if !mbps.is_finite() || !(min..=max).contains(&mbps) {
                 return Err(format!(
@@ -1864,9 +1870,37 @@ mod tests {
 
     fn screen_params(mode: RecordMode, video_bitrate: Option<f64>) -> RecordParams {
         RecordParams {
+            target: RecordTargets {
+                screen: Some("1".parse().unwrap()),
+                window: None,
+                audio: false,
+            },
             video_bitrate,
             path: None,
             ..camera_only_params(mode, PathBuf::new(), None)
+        }
+    }
+
+    #[test]
+    fn video_bitrate_is_rejected_when_there_is_no_screen_video() {
+        let camera_only = RecordParams {
+            video_bitrate: Some(30.0),
+            path: None,
+            ..camera_only_params(RecordMode::Studio, PathBuf::new(), None)
+        };
+        let audio_only = RecordParams {
+            target: RecordTargets {
+                screen: None,
+                window: None,
+                audio: true,
+            },
+            system_audio: true,
+            ..camera_only.clone()
+        };
+        for params in [camera_only, audio_only] {
+            let error = params.validate().unwrap_err();
+            assert!(error.contains("--video-bitrate"), "{error}");
+            assert!(error.contains("--screen or --window"), "{error}");
         }
     }
 
