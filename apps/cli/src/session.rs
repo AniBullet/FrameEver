@@ -237,4 +237,41 @@ pub fn terminate(session: &Session) {
 }
 
 #[cfg(not(unix))]
-pub fn terminate(_session: &Session) {}
+pub fn terminate(session: &Session) {
+    use windows::Win32::{
+        Foundation::{CloseHandle, FILETIME},
+        System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            TerminateProcess,
+        },
+    };
+
+    const WINDOWS_TO_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+
+    let Some(started_at) = session.pid_started_at else {
+        return;
+    };
+    unsafe {
+        let Ok(handle) = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            session.pid,
+        ) else {
+            return;
+        };
+        let mut created = FILETIME::default();
+        let mut unused = [FILETIME::default(); 3];
+        let [exited, kernel, user] = &mut unused;
+        let same_worker = GetProcessTimes(handle, &mut created, exited, kernel, user).is_ok()
+            && ((u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
+                / 10_000_000)
+                .checked_sub(WINDOWS_TO_UNIX_EPOCH_SECS)
+                == Some(started_at);
+        if same_worker && let Err(error) = TerminateProcess(handle, 1) {
+            tracing::warn!("Could not end recording worker {}: {error}", session.pid);
+        }
+        if let Err(error) = CloseHandle(handle) {
+            tracing::warn!("Could not close recording worker handle: {error}");
+        }
+    }
+}
