@@ -20,6 +20,7 @@ const v = {
 	instantRes: "1080",
 	studioQ: "balanced",
 	fps: "60",
+	bitrate: 53,
 	countdown: "0",
 	confirmMic: true,
 	keepDrawings: true,
@@ -267,23 +268,6 @@ const sections = [
 						fresh: true,
 					},
 					{
-						k: "fps",
-						en: "Maximum frame rate",
-						zh: "最高帧率",
-						den: "Higher rates can drop frames on some PCs.",
-						dzh: "部分电脑上较高帧率可能掉帧。",
-						c: "select",
-						opts: [
-							["24", "24 FPS", "24 帧/秒"],
-							["25", "25 FPS", "25 帧/秒"],
-							["30", "30 FPS", "30 帧/秒"],
-							["60", "60 FPS", "60 帧/秒"],
-							["120", "120 FPS", "120 帧/秒"],
-						],
-						was: ["General · Recording", "通用 · 录制"],
-						kit: "select",
-					},
-					{
 						k: "autoStop",
 						en: "Auto-stop",
 						zh: "自动停止",
@@ -404,9 +388,46 @@ const sections = [
 								"For heavy editing; uses the most space.",
 								"适合大量后期，最占空间。",
 							],
+							[
+								"custom",
+								"Custom",
+								"自定义",
+								"Set the screen bitrate yourself.",
+								"自己设定屏幕码率。",
+							],
 						],
 						was: ["Recording quality", "录制画质"],
-						kit: "radio::RadioGroup + card body",
+						kit: "radio::RadioGroup + card body; Custom adds slider::Slider (2–400 Mbps, log scale); one muted line for the resolution",
+						fresh: true,
+					},
+					{
+						k: "fps",
+						en: "Frame rate",
+						zh: "帧率",
+						info: [
+							"Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space.",
+							"跟随显示器按显示器的刷新率录制。高于 60 帧/秒会多占 CPU 和磁盘空间。",
+						],
+						c: "select",
+						opts: [
+							["match", "Match display", "跟随显示器"],
+							["24", "24 FPS", "24 帧/秒"],
+							["25", "25 FPS", "25 帧/秒"],
+							["30", "30 FPS", "30 帧/秒"],
+							["60", "60 FPS (Recommended)", "60 帧/秒（推荐）"],
+							["120", "120 FPS", "120 帧/秒"],
+						],
+						more: [
+							["144", "144 FPS", "144 帧/秒"],
+							["165", "165 FPS", "165 帧/秒"],
+							["240", "240 FPS", "240 帧/秒"],
+						],
+						was: [
+							"General · While recording (Maximum frame rate); now Studio only",
+							"通用 · 录制时（最高帧率）；现在只管工作室录制",
+						],
+						kit: "select; 144, 165 and 240 FPS are macOS only, and join Windows only if a measurement shows steady delivery",
+						fresh: true,
 					},
 					{
 						k: "cursor",
@@ -1153,10 +1174,17 @@ const controls = {
 			? `<div class="row-control" style="flex-direction:column;align-items:flex-end;gap:4px">${seg(row.k, row.opts)}<div class="hint">${L(...row.under)}</div></div>`
 			: `<div class="row-control">${seg(row.k, row.opts)}</div>`,
 	select: (row) => {
-		const current = row.opts.find(([value]) => value === v[row.k]);
+		const current = [...row.opts, ...(row.more ?? [])].find(
+			([value]) => value === v[row.k],
+		);
 		const open = ui.popup === row.k;
+		const item = ([value, en, zh]) =>
+			`<button data-pick="${row.k}:${value}">${L(en, zh)}${value === v[row.k] ? icon("check") : ""}</button>`;
+		const more = row.more
+			? `<hr><div class="menu-note">${L("macOS; Windows if measured steady", "macOS；Windows 实测稳定才有")}</div>${row.more.map(item).join("")}`
+			: "";
 		const menu = open
-			? `<div class="menu pop" style="top:34px;right:0">${row.opts.map(([value, en, zh]) => `<button data-pick="${row.k}:${value}">${L(en, zh)}${value === v[row.k] ? icon("check") : ""}</button>`).join("")}</div>`
+			? `<div class="menu pop" style="top:34px;right:0">${row.opts.map(item).join("")}${more}</div>`
 			: "";
 		return `<div class="row-control" style="position:relative"><button class="pick-select" data-popup="${row.k}"><span>${L(current[1], current[2])}</span>${icon("chevron-down")}</button>${menu}</div>`;
 	},
@@ -1172,7 +1200,7 @@ const controls = {
 			)
 			.join("")}</div></div>`,
 	tiers: (row) =>
-		`<div class="tiers">${row.opts.map(([value, en, zh, den, dzh]) => `<button class="tier ${v[row.k] === value ? "on" : ""}" data-pick="${row.k}:${value}"><b>${L(en, zh)}</b><small>${L(den, dzh)}</small></button>`).join("")}</div>`,
+		`<div class="tiers">${row.opts.map(([value, en, zh, den, dzh]) => `<button class="tier ${v[row.k] === value ? "on" : ""}" data-pick="${row.k}:${value}"><b>${L(en, zh)}</b><small>${L(den, dzh)}</small></button>`).join("")}</div>${row.k === "studioQ" ? studioQualityExtras() : ""}`,
 	slider: (row) => {
 		const [min, max, step, unit] = row.range ?? [1, 4, 0.1, "x"];
 		return `<div class="row-control"><input type="range" min="${min}" max="${max}" step="${step}" value="${v[row.k]}" data-range="${row.k}" data-unit="${unit}" data-digits="${step < 1 ? 1 : 0}" aria-label="${pick(row.en, row.zh)}" style="width:160px;accent-color:var(--primary)"><span class="tnum hint" style="width:32px">${Number(v[row.k]).toFixed(step < 1 ? 1 : 0)}${unit}</span></div>`;
@@ -1258,13 +1286,27 @@ const controls = {
 		`<div class="hint">${L("Based on Cap (AGPL-3.0). Icons: Lucide (ISC), Tabler (MIT). Chinese font: HarmonyOS Sans by Huawei.", "基于 Cap（AGPL-3.0）。图标：Lucide（ISC）、Tabler（MIT）。中文字体：华为 HarmonyOS Sans。")}</div>`,
 };
 
+const infoButton = (key, [en, zh]) =>
+	`<span class="info-wrap"><button class="info-btn ${ui.popup === `info-${key}` ? "on" : ""}" data-popup="info-${key}" aria-label="${pick("More about this", "了解更多")}">${icon("info")}</button>${ui.popup === `info-${key}` ? `<span class="info-pop">${L(en, zh)}</span>` : ""}</span>`;
+const bitrateSpan = [2, 400];
+const bitrateAt = (position) =>
+	Math.round(bitrateSpan[0] * (bitrateSpan[1] / bitrateSpan[0]) ** position);
+const bitratePosition = (mbps) =>
+	Math.log(mbps / bitrateSpan[0]) / Math.log(bitrateSpan[1] / bitrateSpan[0]);
+const studioQualityExtras = () => {
+	const bitrate =
+		v.studioQ === "custom"
+			? `<div class="bitrate-line"><span class="bitrate-label">${L("Bitrate", "码率")}${infoButton("bitrate", ["Screen video only; the camera keeps its own quality. Higher keeps more detail and makes larger files.", "只用于屏幕画面，摄像头保持自己的画质。码率越高，细节越多，文件也越大。"])}</span><input type="range" min="0" max="1" step="0.001" value="${bitratePosition(v.bitrate)}" data-bitrate aria-label="${pick("Bitrate", "码率")}" aria-valuetext="${v.bitrate} Mbps" style="accent-color:var(--primary)"><span class="tnum hint bitrate-value">${v.bitrate} Mbps</span></div>`
+			: "";
+	return `${bitrate}<div class="hint resolution-line">${L("This display records at 2560 × 1440", "这台显示器按 2560 × 1440 录制")}${infoButton("resolution", ["Windows and areas record at their own size.", "窗口和区域按它们自己的大小录制。"])}</div>`;
+};
 const follows = (row) =>
 	row.depIs ? v[row.dep] === row.depIs : Boolean(v[row.dep]);
 const rowHtml = (row) => {
 	if (row.bare) return controls[row.c](row);
 	const off = row.dep && !follows(row);
 	if (off && ui.flash !== row.k) return "";
-	const label = `<div class="row-label"><b>${L(row.en, row.zh)}</b>${row.den ? `<small>${L(row.den, row.dzh)}</small>` : ""}</div>`;
+	const label = `<div class="row-label"><b>${L(row.en, row.zh)}${row.info ? infoButton(row.k, row.info) : ""}</b>${row.den ? `<small>${L(row.den, row.dzh)}</small>` : ""}</div>`;
 	const stacked = row.stack || row.c === "tiers";
 	const hideLabel =
 		row.c === "folder" ||
@@ -1383,6 +1425,10 @@ document.addEventListener("input", (event) => {
 	if (event.target.matches("#stage [data-search]")) {
 		ui.search = event.target.value;
 		render();
+	} else if ("bitrate" in event.target.dataset) {
+		v.bitrate = bitrateAt(Number(event.target.value));
+		event.target.setAttribute("aria-valuetext", `${v.bitrate} Mbps`);
+		event.target.nextElementSibling.textContent = `${v.bitrate} Mbps`;
 	} else if (event.target.dataset.range) {
 		const key = event.target.dataset.range;
 		const { unit, digits } = event.target.dataset;

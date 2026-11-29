@@ -268,7 +268,7 @@ main {
 .pop {
 	position: absolute;
 	z-index: 5;
-	min-width: 180px;
+	min-width: 220px;
 }
 
 .themes {
@@ -312,8 +312,91 @@ main {
 
 .tiers {
 	display: grid;
-	grid-template-columns: repeat(3, 1fr);
+	grid-template-columns: repeat(4, 1fr);
 	gap: 8px;
+}
+
+.bitrate-line {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.bitrate-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	font-weight: 500;
+}
+
+.bitrate-line input {
+	flex: 1;
+	min-width: 0;
+}
+
+.bitrate-value {
+	width: 64px;
+	text-align: right;
+}
+
+.resolution-line {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.info-wrap {
+	position: relative;
+	display: inline-flex;
+	vertical-align: middle;
+}
+
+.info-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	margin-left: 2px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+
+.info-btn:hover,
+.info-btn.on {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.info-btn .i {
+	width: 14px;
+	height: 14px;
+}
+
+.info-pop {
+	position: absolute;
+	top: 24px;
+	left: 0;
+	z-index: 6;
+	width: 260px;
+	padding: 8px 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-md);
+	background: var(--popover);
+	color: var(--foreground);
+	font-size: var(--text-small);
+	font-weight: 400;
+	line-height: var(--line-small);
+}
+
+.menu-note {
+	padding: 4px 10px 2px;
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
 }
 
 .tier {
