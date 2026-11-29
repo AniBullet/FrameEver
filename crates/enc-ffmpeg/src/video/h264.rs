@@ -27,9 +27,24 @@ fn is_420(format: ffmpeg::format::Pixel) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum BitrateTarget {
+    BitsPerPixel(f32),
+    BitsPerSecond(u32),
+}
+
+impl BitrateTarget {
+    pub fn bits_per_second(self, width: u32, height: u32, frame_rate: f32) -> usize {
+        match self {
+            Self::BitsPerPixel(bpp) => get_bitrate(width, height, frame_rate, bpp),
+            Self::BitsPerSecond(bits_per_second) => (bits_per_second as usize).min(MAX_BITRATE),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct H264EncoderBuilder {
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     input_config: VideoInfo,
     preset: H264Preset,
     output_size: Option<(u32, u32)>,
@@ -80,7 +95,7 @@ impl H264EncoderBuilder {
     pub fn new(input_config: VideoInfo) -> Self {
         Self {
             input_config,
-            bpp: Self::QUALITY_BPP,
+            bitrate_target: BitrateTarget::BitsPerPixel(Self::QUALITY_BPP),
             preset: H264Preset::Ultrafast,
             output_size: None,
             external_conversion: false,
@@ -96,7 +111,14 @@ impl H264EncoderBuilder {
     }
 
     pub fn with_bpp(mut self, bpp: f32) -> Self {
-        self.bpp = bpp;
+        self.bitrate_target = BitrateTarget::BitsPerPixel(bpp);
+        self
+    }
+
+    pub fn with_video_bitrate(mut self, video_bitrate: Option<u32>) -> Self {
+        if let Some(bits_per_second) = video_bitrate {
+            self.bitrate_target = BitrateTarget::BitsPerSecond(bits_per_second);
+        }
         self
     }
 
@@ -193,7 +215,7 @@ impl H264EncoderBuilder {
                     &input_config,
                     output_width,
                     output_height,
-                    self.bpp,
+                    self.bitrate_target,
                     self.crf,
                 )
             {
@@ -213,7 +235,7 @@ impl H264EncoderBuilder {
                 output,
                 output_width,
                 output_height,
-                self.bpp,
+                self.bitrate_target,
                 self.external_conversion,
                 self.crf,
             ) {
@@ -273,7 +295,7 @@ impl H264EncoderBuilder {
         output: &mut format::context::Output,
         output_width: u32,
         output_height: u32,
-        bpp: f32,
+        bitrate_target: BitrateTarget,
         external_conversion: bool,
         crf: Option<u8>,
     ) -> Result<H264Encoder, H264EncoderError> {
@@ -293,7 +315,7 @@ impl H264EncoderBuilder {
             input_config,
             output_width,
             output_height,
-            bpp,
+            bitrate_target,
             external_conversion,
             crf,
         )?;
@@ -345,7 +367,7 @@ impl H264EncoderBuilder {
             &self.input_config,
             output_width,
             output_height,
-            self.bpp,
+            self.bitrate_target,
             self.external_conversion,
             self.crf,
         )
@@ -443,11 +465,10 @@ impl H264EncoderBuilder {
                     ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
             }
 
-            let bitrate = get_bitrate(
+            let bitrate = self.bitrate_target.bits_per_second(
                 output_width,
                 output_height,
                 input_config.frame_rate.0 as f32 / input_config.frame_rate.1 as f32,
-                self.bpp,
             );
             encoder.set_bit_rate(bitrate);
             encoder.set_max_bit_rate(bitrate * 3 / 2);
@@ -543,7 +564,7 @@ impl H264EncoderBuilder {
                     &input_config,
                     output_width,
                     output_height,
-                    self.bpp,
+                    self.bitrate_target,
                     self.crf,
                 )
             {
@@ -562,7 +583,7 @@ impl H264EncoderBuilder {
                 &input_config,
                 output_width,
                 output_height,
-                self.bpp,
+                self.bitrate_target,
                 self.external_conversion,
                 self.crf,
             ) {
@@ -598,7 +619,7 @@ impl H264EncoderBuilder {
         input_config: &VideoInfo,
         output_width: u32,
         output_height: u32,
-        bpp: f32,
+        bitrate_target: BitrateTarget,
         external_conversion: bool,
         crf: Option<u8>,
     ) -> Result<H264PacketEncoder, H264EncoderError> {
@@ -608,7 +629,7 @@ impl H264EncoderBuilder {
             input_config,
             output_width,
             output_height,
-            bpp,
+            bitrate_target,
             external_conversion,
             crf,
             true,
@@ -642,7 +663,7 @@ pub(crate) fn open_video_encoder(
     input_config: &VideoInfo,
     output_width: u32,
     output_height: u32,
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     external_conversion: bool,
     crf: Option<u8>,
 ) -> Result<OpenedVideoEncoder, H264EncoderError> {
@@ -652,7 +673,7 @@ pub(crate) fn open_video_encoder(
         input_config,
         output_width,
         output_height,
-        bpp,
+        bitrate_target,
         external_conversion,
         crf,
         false,
@@ -666,7 +687,7 @@ pub(crate) fn open_video_encoder_with_flags(
     input_config: &VideoInfo,
     output_width: u32,
     output_height: u32,
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     external_conversion: bool,
     crf: Option<u8>,
     global_header: bool,
@@ -677,7 +698,7 @@ pub(crate) fn open_video_encoder_with_flags(
         input_config,
         output_width,
         output_height,
-        bpp,
+        bitrate_target,
         external_conversion,
         crf,
         global_header,
@@ -701,7 +722,7 @@ fn open_video_encoder_inner(
     input_config: &VideoInfo,
     output_width: u32,
     output_height: u32,
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     external_conversion: bool,
     crf: Option<u8>,
     global_header: bool,
@@ -840,11 +861,10 @@ fn open_video_encoder_inner(
         if crf.is_some() {
             encoder.set_bit_rate(0);
         } else {
-            let bitrate = get_bitrate(
+            let bitrate = bitrate_target.bits_per_second(
                 output_width,
                 output_height,
                 input_config.frame_rate.0 as f32 / input_config.frame_rate.1 as f32,
-                bpp,
             );
             encoder.set_bit_rate(bitrate);
             encoder.set_max_bit_rate(bitrate * 3 / 2);
@@ -1553,7 +1573,7 @@ fn cached_hardware_self_test(
     input_config: &VideoInfo,
     output_width: u32,
     output_height: u32,
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     crf: Option<u8>,
 ) -> Result<(), String> {
     use std::{
@@ -1581,14 +1601,14 @@ fn cached_hardware_self_test(
     // keyframe interval), the input pixel format (it selects the negotiated
     // encode format), and the bitrate inputs — not just name and size.
     let mut key = format!(
-        "{}|{}x{}|{:?}|{}/{}|{}|{:?}",
+        "{}|{}x{}|{:?}|{}/{}|{:?}|{:?}",
         codec.name(),
         output_width,
         output_height,
         input_config.pixel_format,
         input_config.frame_rate.numerator(),
         input_config.frame_rate.denominator(),
-        bpp,
+        bitrate_target,
         crf,
     );
     for (k, v) in encoder_options.iter() {
@@ -1611,7 +1631,7 @@ fn cached_hardware_self_test(
                 input_config,
                 output_width,
                 output_height,
-                bpp,
+                bitrate_target,
                 crf,
             ))
         })
@@ -1624,7 +1644,7 @@ fn cached_hardware_self_test(
             input_config,
             output_width,
             output_height,
-            bpp,
+            bitrate_target,
             crf,
         )
     });
@@ -1683,7 +1703,7 @@ pub(crate) fn hardware_encoder_self_test(
     input_config: &VideoInfo,
     output_width: u32,
     output_height: u32,
-    bpp: f32,
+    bitrate_target: BitrateTarget,
     crf: Option<u8>,
 ) -> Result<(), String> {
     #[cfg(debug_assertions)]
@@ -1697,7 +1717,7 @@ pub(crate) fn hardware_encoder_self_test(
         input_config,
         output_width,
         output_height,
-        bpp,
+        bitrate_target,
         true,
         crf,
         false,
@@ -1949,8 +1969,16 @@ mod self_test_tests {
         options.set("preset", "ultrafast");
 
         let config = VideoInfo::from_raw(frameever_media_info::RawVideoFormat::Bgra, 160, 120, 30);
-        hardware_encoder_self_test(codec, options, &config, 160, 120, 0.3, None)
-            .expect("healthy encoder passes the round trip");
+        hardware_encoder_self_test(
+            codec,
+            options,
+            &config,
+            160,
+            120,
+            BitrateTarget::BitsPerPixel(0.3),
+            None,
+        )
+        .expect("healthy encoder passes the round trip");
     }
 
     #[cfg(target_os = "macos")]
@@ -2091,9 +2119,16 @@ mod self_test_tests {
                 .into_iter()
                 .next()
                 .expect("FFmpeg build has h264_mf");
-                let reason =
-                    cached_hardware_self_test(codec, &options, &config, width, height, 0.3, None)
-                        .unwrap_err();
+                let reason = cached_hardware_self_test(
+                    codec,
+                    &options,
+                    &config,
+                    width,
+                    height,
+                    BitrateTarget::BitsPerPixel(0.3),
+                    None,
+                )
+                .unwrap_err();
                 assert!(
                     reason.starts_with("encoder crashed its isolated self-test process"),
                     "{width}x{height}: {reason}"
@@ -2130,7 +2165,7 @@ mod rgb_color_tests {
             &config,
             192 / scale,
             64 / scale,
-            0.3,
+            BitrateTarget::BitsPerPixel(0.3),
             external,
             Some(18),
         )
@@ -2407,5 +2442,159 @@ mod rgb_color_tests {
         ] {
             assert!(!is_rgb(format));
         }
+    }
+}
+
+#[cfg(test)]
+mod video_bitrate_tests {
+    use super::*;
+
+    static ENCODERS: [&str; 5] = ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "libx264"];
+
+    fn moving_noise(width: u32, height: u32, index: u32) -> frame::Video {
+        let mut frame = frame::Video::new(format::Pixel::NV12, width, height);
+        let mut state = 0x9E37_79B9u32 ^ index.wrapping_mul(0x85EB_CA6B);
+        for plane in 0..2 {
+            let stride = frame.stride(plane);
+            let rows = if plane == 0 { height } else { height / 2 } as usize;
+            let data = frame.data_mut(plane);
+            for row in 0..rows {
+                for byte in &mut data[row * stride..row * stride + width as usize] {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    *byte = 112 + (state >> 27) as u8;
+                }
+            }
+        }
+        frame
+    }
+
+    fn encoded_bitrate(builder: H264EncoderBuilder, seconds: u32) -> Option<(String, f64)> {
+        let config = builder.input_config;
+        let fps = config.frame_rate.0 as u32 / config.frame_rate.1.max(1) as u32;
+        let mut encoder = builder.build_standalone().ok()?;
+        let mut bytes = 0usize;
+        let mut count = |packet: crate::video::h264_packet::EncodedPacket| {
+            bytes += packet.data.len();
+            Ok(())
+        };
+        for index in 0..fps * seconds {
+            encoder
+                .encode_frame(
+                    moving_noise(config.width, config.height, index),
+                    Duration::from_secs_f64(f64::from(index) / f64::from(fps)),
+                    &mut count,
+                )
+                .expect("frame encodes");
+        }
+        encoder.flush(&mut count).expect("encoder flushes");
+        Some((
+            encoder.codec_name().to_string(),
+            bytes as f64 * 8.0 / f64::from(seconds),
+        ))
+    }
+
+    fn nv12(width: u32, height: u32, fps: i32) -> VideoInfo {
+        VideoInfo {
+            pixel_format: format::Pixel::NV12,
+            width,
+            height,
+            time_base: ffmpeg::Rational(1, 1_000_000),
+            frame_rate: ffmpeg::Rational(fps, 1),
+        }
+    }
+
+    #[test]
+    fn libx264_encodes_at_the_video_bitrate_instead_of_the_quality_target() {
+        ffmpeg::init().ok();
+        let config = nv12(640, 360, 60);
+        let quality_target = get_bitrate(640, 360, 60.0, H264EncoderBuilder::QUALITY_BPP) as f64;
+        let builder = || {
+            H264EncoderBuilder::new(config)
+                .with_bpp(H264EncoderBuilder::QUALITY_BPP)
+                .with_encoder_priority_override(&["libx264"])
+        };
+        let (_, quality) = encoded_bitrate(builder().with_video_bitrate(None), 3).unwrap();
+        assert!(
+            (quality / quality_target - 1.0).abs() < 0.15,
+            "{quality} for {quality_target}"
+        );
+        for target in [2_000_000u32, 6_000_000] {
+            let (codec, actual) =
+                encoded_bitrate(builder().with_video_bitrate(Some(target)), 3).unwrap();
+            assert_eq!(codec, "libx264");
+            assert!(
+                (actual / f64::from(target) - 1.0).abs() < 0.15,
+                "{actual} for {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_bits_per_pixel_does_not_undo_the_video_bitrate_unless_asked() {
+        let config = nv12(1920, 1080, 60);
+        let target =
+            |builder: H264EncoderBuilder| builder.bitrate_target.bits_per_second(1920, 1080, 60.0);
+        let quality = get_bitrate(1920, 1080, 60.0, H264EncoderBuilder::QUALITY_BPP);
+        assert_eq!(target(H264EncoderBuilder::new(config)), quality);
+        assert_eq!(
+            target(H264EncoderBuilder::new(config).with_video_bitrate(Some(12_000_000))),
+            12_000_000
+        );
+        assert_eq!(
+            target(
+                H264EncoderBuilder::new(config)
+                    .with_video_bitrate(Some(12_000_000))
+                    .with_video_bitrate(None)
+            ),
+            12_000_000
+        );
+        assert_eq!(
+            target(
+                H264EncoderBuilder::new(config)
+                    .with_video_bitrate(Some(12_000_000))
+                    .with_bpp(H264EncoderBuilder::QUALITY_BPP)
+            ),
+            quality
+        );
+        assert_eq!(
+            target(H264EncoderBuilder::new(config).with_video_bitrate(Some(u32::MAX))),
+            MAX_BITRATE
+        );
+    }
+
+    #[test]
+    #[ignore = "measures every H.264 encoder this machine has; slow and hardware dependent"]
+    fn every_available_encoder_encodes_at_the_video_bitrate() {
+        ffmpeg::init().ok();
+        #[cfg(target_os = "windows")]
+        crate::video::isolated_self_test::tests::register_test_host();
+        let mut measured = 0;
+        for (width, height, fps) in [(1920, 1080, 60), (1920, 1080, 120), (2560, 1440, 100)] {
+            for bits_per_pixel in [0.05, 0.25] {
+                let pixel_rate = f64::from(width * height * fps as u32);
+                let target = (pixel_rate * bits_per_pixel / 1e6).round() as u32 * 1_000_000;
+                for name in ENCODERS.iter() {
+                    let builder = H264EncoderBuilder::new(nv12(width, height, fps))
+                        .with_encoder_priority_override(std::slice::from_ref(name))
+                        .with_video_bitrate(Some(target));
+                    let Some((codec, actual)) = encoded_bitrate(builder, 4) else {
+                        println!("{name}: unavailable");
+                        continue;
+                    };
+                    let ratio = actual / f64::from(target);
+                    println!(
+                        "{codec} {width}x{height}@{fps} target {:.1} Mbps: {:.2} Mbps ({:+.1}%)",
+                        f64::from(target) / 1e6,
+                        actual / 1e6,
+                        (ratio - 1.0) * 100.0
+                    );
+                    assert!((ratio - 1.0).abs() < 0.2, "{codec}: {actual} for {target}");
+                    measured += 1;
+                }
+            }
+        }
+        assert!(measured > 0);
     }
 }

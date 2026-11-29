@@ -457,7 +457,9 @@ impl WindowsSegmentedCameraMuxer {
                         input_size,
                         output_size,
                         frame_rate,
-                        bitrate_multiplier,
+                        frameever_enc_mediafoundation::video::BitrateTarget::Multiplier(
+                            bitrate_multiplier,
+                        ),
                     ) {
                         Ok(encoder) => {
                             if let Err(e) = encoder.validate() {

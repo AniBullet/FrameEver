@@ -248,15 +248,14 @@ impl H264Encoder {
         input_resolution: SizeInt32,
         output_resolution: SizeInt32,
         frame_rate: u32,
-        bitrate_multipler: f32,
+        bitrate: BitrateTarget,
         flags: MFT_ENUM_FLAG,
         enable_hardware_transforms: bool,
     ) -> Result<Self, NewVideoEncoderError> {
-        let bitrate = calculate_bitrate(
+        let bitrate = bitrate.bits_per_second(
             output_resolution.Width as u32,
             output_resolution.Height as u32,
             frame_rate,
-            bitrate_multipler,
         );
 
         let device =
@@ -462,7 +461,7 @@ impl H264Encoder {
         input_resolution: SizeInt32,
         output_resolution: SizeInt32,
         frame_rate: u32,
-        bitrate_multipler: f32,
+        bitrate: BitrateTarget,
     ) -> Result<Self, NewVideoEncoderError> {
         Self::new_with_scaled_output_with_flags(
             d3d_device,
@@ -470,7 +469,7 @@ impl H264Encoder {
             input_resolution,
             output_resolution,
             frame_rate,
-            bitrate_multipler,
+            bitrate,
             MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_TRANSCODE_ONLY,
             true,
         )
@@ -482,7 +481,7 @@ impl H264Encoder {
         input_resolution: SizeInt32,
         output_resolution: SizeInt32,
         frame_rate: u32,
-        bitrate_multipler: f32,
+        bitrate: BitrateTarget,
     ) -> Result<Self, NewVideoEncoderError> {
         Self::new_with_scaled_output_with_flags(
             d3d_device,
@@ -490,7 +489,7 @@ impl H264Encoder {
             input_resolution,
             output_resolution,
             frame_rate,
-            bitrate_multipler,
+            bitrate,
             MFT_ENUM_FLAG_TRANSCODE_ONLY,
             false,
         )
@@ -501,15 +500,10 @@ impl H264Encoder {
         format: DXGI_FORMAT,
         resolution: SizeInt32,
         frame_rate: u32,
-        bitrate_multipler: f32,
+        bitrate: BitrateTarget,
     ) -> Result<Self, NewVideoEncoderError> {
         Self::new_with_scaled_output(
-            d3d_device,
-            format,
-            resolution,
-            resolution,
-            frame_rate,
-            bitrate_multipler,
+            d3d_device, format, resolution, resolution, frame_rate, bitrate,
         )
     }
 
@@ -518,15 +512,10 @@ impl H264Encoder {
         format: DXGI_FORMAT,
         resolution: SizeInt32,
         frame_rate: u32,
-        bitrate_multipler: f32,
+        bitrate: BitrateTarget,
     ) -> Result<Self, NewVideoEncoderError> {
         Self::new_with_scaled_output_software(
-            d3d_device,
-            format,
-            resolution,
-            resolution,
-            frame_rate,
-            bitrate_multipler,
+            d3d_device, format, resolution, resolution, frame_rate, bitrate,
         )
     }
 
@@ -717,9 +706,22 @@ impl H264Encoder {
     }
 }
 
-fn calculate_bitrate(width: u32, height: u32, fps: u32, multiplier: f32) -> u32 {
-    let frame_rate_factor = (fps as f32 - 30.0).max(0.0) / 2.0 + 30.0;
-    (width as f32 * height as f32 * frame_rate_factor * multiplier) as u32
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BitrateTarget {
+    Multiplier(f32),
+    BitsPerSecond(u32),
+}
+
+impl BitrateTarget {
+    fn bits_per_second(self, width: u32, height: u32, fps: u32) -> u32 {
+        match self {
+            Self::Multiplier(multiplier) => {
+                let frame_rate_factor = (fps as f32 - 30.0).max(0.0) / 2.0 + 30.0;
+                (width as f32 * height as f32 * frame_rate_factor * multiplier) as u32
+            }
+            Self::BitsPerSecond(bits_per_second) => bits_per_second,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -787,7 +789,7 @@ mod tests {
                 Height: 720,
             },
             30,
-            0.15,
+            BitrateTarget::Multiplier(0.15),
         )
         .expect("create hardware H264 encoder");
         let event = unsafe { MFCreateMediaEvent(MEError.0 as u32, &GUID::zeroed(), E_FAIL, None) }
@@ -798,5 +800,107 @@ mod tests {
             .run(Arc::new(AtomicBool::new(false)), || Ok(None), |_| Ok(()))
             .expect_err("an unexpected media event ends the run with an error");
         assert!(error.should_fallback(), "{error}");
+    }
+
+    fn encoded_bitrate(fps: u32, declared_fps: u32, bitrate: BitrateTarget) -> f64 {
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+
+        let (width, height, seconds) = (1920u32, 1080u32, 4u32);
+        let d3d_device = crate::d3d::create_d3d_device().expect("create D3D11 device");
+        let context = unsafe { d3d_device.GetImmediateContext() }.expect("immediate context");
+        let description = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let mut texture = None;
+        unsafe { d3d_device.CreateTexture2D(&description, None, Some(&mut texture)) }
+            .expect("create input texture");
+        let texture = texture.expect("input texture");
+        let mut encoder = H264Encoder::new(
+            &d3d_device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            SizeInt32 {
+                Width: width as i32,
+                Height: height as i32,
+            },
+            declared_fps,
+            bitrate,
+        )
+        .expect("create hardware H264 encoder");
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let mut state = 0x9E37_79B9u32;
+        let mut index = 0u32;
+        let mut bytes = 0u64;
+        encoder
+            .run(
+                Arc::new(AtomicBool::new(false)),
+                || {
+                    if index == fps * seconds {
+                        return Ok(None);
+                    }
+                    for byte in &mut pixels {
+                        state ^= state << 13;
+                        state ^= state >> 17;
+                        state ^= state << 5;
+                        *byte = 112 + (state >> 27) as u8;
+                    }
+                    unsafe {
+                        context.UpdateSubresource(
+                            &texture,
+                            0,
+                            None,
+                            pixels.as_ptr().cast(),
+                            width * 4,
+                            0,
+                        )
+                    };
+                    let timestamp = TimeSpan {
+                        Duration: i64::from(index) * 10_000_000 / i64::from(fps),
+                    };
+                    index += 1;
+                    Ok(Some((texture.clone(), timestamp)))
+                },
+                |sample| {
+                    bytes += u64::from(unsafe { sample.GetTotalLength() }?);
+                    Ok(())
+                },
+            )
+            .expect("encode");
+        bytes as f64 * 8.0 / f64::from(seconds)
+    }
+
+    #[test]
+    #[ignore = "needs a hardware H264 encoder"]
+    fn hardware_encoder_encodes_at_the_requested_bitrate() {
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.expect("start Media Foundation");
+        for fps in [30, 60, 120] {
+            for target in [12_000_000u32, 40_000_000] {
+                let actual = encoded_bitrate(fps, fps, BitrateTarget::BitsPerSecond(target));
+                let ratio = actual / f64::from(target);
+                println!(
+                    "1920x1080@{fps} target {:.0} Mbps: {:.2} Mbps ({:+.1}%)",
+                    f64::from(target) / 1e6,
+                    actual / 1e6,
+                    (ratio - 1.0) * 100.0
+                );
+                assert!(
+                    (ratio - 1.0).abs() < 0.2,
+                    "{fps} fps: {actual} for {target}"
+                );
+            }
+        }
     }
 }

@@ -664,6 +664,7 @@ impl SegmentedVideoMuxer {
             segment_duration: self.segment_duration,
             preset: self.preset,
             bpp: H264EncoderBuilder::QUALITY_BPP,
+            video_bitrate: None,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
         };

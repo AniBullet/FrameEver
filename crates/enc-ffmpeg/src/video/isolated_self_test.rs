@@ -29,7 +29,7 @@ pub(crate) struct Request {
     pub frame_rate: (i32, i32),
     pub output_width: u32,
     pub output_height: u32,
-    pub bpp: f32,
+    pub bitrate_target: super::h264::BitrateTarget,
     pub crf: Option<u8>,
 }
 
@@ -40,7 +40,7 @@ impl Request {
         input_config: &VideoInfo,
         output_width: u32,
         output_height: u32,
-        bpp: f32,
+        bitrate_target: super::h264::BitrateTarget,
         crf: Option<u8>,
     ) -> Self {
         Self {
@@ -60,7 +60,7 @@ impl Request {
             frame_rate: (input_config.frame_rate.0, input_config.frame_rate.1),
             output_width,
             output_height,
-            bpp,
+            bitrate_target,
             crf,
         }
     }
@@ -147,7 +147,7 @@ fn serve(raw: &str) -> Result<(), String> {
         &input_config,
         request.output_width,
         request.output_height,
-        request.bpp,
+        request.bitrate_target,
         request.crf,
     )
 }
@@ -313,7 +313,15 @@ pub(crate) mod tests {
         };
         let mut options = Dictionary::new();
         options.set("preset", "ultrafast");
-        Request::new(codec, &options, &config, width, height, 0.3, None)
+        Request::new(
+            codec,
+            &options,
+            &config,
+            width,
+            height,
+            super::super::h264::BitrateTarget::BitsPerPixel(0.3),
+            None,
+        )
     }
 
     fn run_child(request: &Request, timeout: Duration) -> Result<(), String> {

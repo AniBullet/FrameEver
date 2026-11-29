@@ -120,6 +120,7 @@ pub struct WindowsOOPFragmentedM4SMuxerConfig {
     pub segment_duration: Duration,
     pub preset: H264Preset,
     pub bpp: f32,
+    pub video_bitrate: Option<u32>,
     pub output_size: Option<(u32, u32)>,
     pub shared_pause_state: Option<SharedPauseState>,
     pub disk_space_callback: Option<DiskSpaceCallback>,
@@ -133,6 +134,7 @@ impl Default for WindowsOOPFragmentedM4SMuxerConfig {
             segment_duration: Duration::from_secs(2),
             preset: H264Preset::Ultrafast,
             bpp: H264EncoderBuilder::QUALITY_BPP,
+            video_bitrate: None,
             output_size: None,
             shared_pause_state: None,
             disk_space_callback: None,
@@ -148,6 +150,7 @@ pub struct WindowsOOPFragmentedM4SMuxer {
     segment_duration: Duration,
     preset: H264Preset,
     bpp: f32,
+    video_bitrate: Option<u32>,
     output_size: Option<(u32, u32)>,
     state: Option<EncoderState>,
     pause: SharedPauseState,
@@ -189,6 +192,7 @@ impl Muxer for WindowsOOPFragmentedM4SMuxer {
             segment_duration: config.segment_duration,
             preset: config.preset,
             bpp: config.bpp,
+            video_bitrate: config.video_bitrate,
             output_size: config.output_size,
             state: None,
             pause,
@@ -263,6 +267,7 @@ impl WindowsOOPFragmentedM4SMuxer {
         let segment_duration = self.segment_duration;
         let preset = self.preset;
         let bpp = self.bpp;
+        let video_bitrate = self.video_bitrate;
         let output_size = self.output_size;
         let disk_space_callback = self.disk_space_callback.clone();
         let segment_tx = self.segment_tx.clone();
@@ -276,7 +281,8 @@ impl WindowsOOPFragmentedM4SMuxer {
 
                 let mut builder = H264EncoderBuilder::new(video_config)
                     .with_preset(preset)
-                    .with_bpp(bpp);
+                    .with_bpp(bpp)
+                    .with_video_bitrate(video_bitrate);
 
                 if let Some((width, height)) = output_size {
                     match builder.with_output_size(width, height) {

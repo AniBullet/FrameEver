@@ -2048,6 +2048,7 @@ pub struct ActorBuilder {
     use_oop_muxer: bool,
     max_fps: u32,
     quality: crate::StudioQuality,
+    video_bitrate: Option<u32>,
     window_only: bool,
     #[cfg(target_os = "macos")]
     excluded_windows: Vec<scap_targets::WindowId>,
@@ -2069,6 +2070,7 @@ impl ActorBuilder {
             use_oop_muxer: false,
             max_fps: 60,
             quality: crate::StudioQuality::Balanced,
+            video_bitrate: None,
             window_only: false,
             #[cfg(target_os = "macos")]
             excluded_windows: Vec::new(),
@@ -2140,6 +2142,16 @@ impl ActorBuilder {
         self
     }
 
+    pub fn with_video_bitrate(mut self, video_bitrate: Option<u32>) -> Self {
+        self.video_bitrate = video_bitrate.map(|bitrate| {
+            bitrate.clamp(
+                crate::defaults::MIN_STUDIO_VIDEO_BITRATE,
+                crate::defaults::MAX_STUDIO_VIDEO_BITRATE,
+            )
+        });
+        self
+    }
+
     #[cfg(target_os = "macos")]
     pub fn with_excluded_windows(mut self, excluded_windows: Vec<scap_targets::WindowId>) -> Self {
         self.excluded_windows = excluded_windows;
@@ -2175,6 +2187,7 @@ impl ActorBuilder {
             self.use_oop_muxer && !audio_only,
             self.max_fps,
             self.quality,
+            self.video_bitrate,
             self.pretty_name,
         );
         #[cfg(windows)]
@@ -2216,6 +2229,7 @@ async fn spawn_studio_recording_actor(
     use_oop_muxer: bool,
     max_fps: u32,
     quality: crate::StudioQuality,
+    video_bitrate: Option<u32>,
     pretty_name: Option<String>,
 ) -> anyhow::Result<ActorHandle> {
     use frameever_utils::operation_diagnostics::{Field, Operation};
@@ -2227,6 +2241,7 @@ async fn spawn_studio_recording_actor(
                 frameever_utils::operation_diagnostics::resource_id(&recording_dir),
             ),
             Field::number("requested_fps", max_fps as u64),
+            Field::number("video_bitrate", video_bitrate.unwrap_or(0) as u64),
             Field::flag("system_audio", base_inputs.capture_system_audio),
             Field::flag("microphone", base_inputs.mic_feed.is_some()),
             Field::flag("camera", base_inputs.camera_feed.is_some()),
@@ -2292,6 +2307,7 @@ async fn spawn_studio_recording_actor(
         use_oop_muxer,
         max_fps,
         quality,
+        video_bitrate,
         completion_tx.clone(),
     );
 
@@ -2941,6 +2957,7 @@ struct SegmentPipelineFactory {
     use_oop_muxer: bool,
     max_fps: u32,
     quality: crate::StudioQuality,
+    video_bitrate: Option<u32>,
     index: u32,
     completion_tx: watch::Sender<Option<Result<(), PipelineDoneError>>>,
     #[cfg(windows)]
@@ -2962,6 +2979,7 @@ impl SegmentPipelineFactory {
         use_oop_muxer: bool,
         max_fps: u32,
         quality: crate::StudioQuality,
+        video_bitrate: Option<u32>,
         completion_tx: watch::Sender<Option<Result<(), PipelineDoneError>>>,
     ) -> Self {
         Self {
@@ -2976,6 +2994,7 @@ impl SegmentPipelineFactory {
             use_oop_muxer,
             max_fps,
             quality,
+            video_bitrate,
             index: 0,
             completion_tx,
             #[cfg(windows)]
@@ -3011,6 +3030,7 @@ impl SegmentPipelineFactory {
                 self.use_oop_muxer,
                 self.max_fps,
                 self.quality,
+                self.video_bitrate,
                 Timestamps::now(),
                 #[cfg(windows)]
                 self.encoder_preferences.clone(),
@@ -3158,6 +3178,7 @@ async fn create_segment_pipeline(
     use_oop_muxer: bool,
     max_fps: u32,
     quality: crate::StudioQuality,
+    video_bitrate: Option<u32>,
     start_time: Timestamps,
     #[cfg(windows)] encoder_preferences: crate::capture_pipeline::EncoderPreferences,
     #[cfg(windows)] screen_frames: &screen_capture::frame_accounting::ScreenFrameLedger,
@@ -3303,6 +3324,7 @@ async fn create_segment_pipeline(
             shared_pause_state.clone(),
             output_size,
             quality,
+            video_bitrate,
             #[cfg(windows)]
             encoder_preferences.clone(),
         )
@@ -3980,6 +4002,7 @@ mod tests {
                     false,
                     30,
                     crate::StudioQuality::Balanced,
+                    None,
                     completion_tx.clone(),
                 );
                 let timestamps = Timestamps::now();
@@ -4094,6 +4117,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx.clone(),
         );
         let mut actor = Actor {
@@ -4297,6 +4321,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx.clone(),
         );
         let (input, input_stopped) = crate::cursor::CursorActor::reporting_stop();
@@ -4654,6 +4679,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx,
         );
         let seen = Arc::new(std::sync::Mutex::new(None));
@@ -4706,6 +4732,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx.clone(),
         );
         let timestamps = Timestamps::now();
@@ -4821,6 +4848,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx,
         );
         drop(factory.next_camera_input());
@@ -4859,6 +4887,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx,
         );
         drop(factory.next_camera_input());
@@ -4942,6 +4971,7 @@ mod tests {
                 false,
                 30,
                 crate::StudioQuality::Balanced,
+                None,
                 completion_tx.clone(),
             );
             factory.prepare_override = Some(prepare);
@@ -6314,6 +6344,65 @@ mod tests {
     }
 
     #[test]
+    fn video_bitrate_is_absent_by_default_and_clamped_when_set() {
+        let builder = || {
+            ActorBuilder::new(
+                PathBuf::from("unused.ever"),
+                screen_capture::ScreenCaptureTarget::CameraOnly,
+            )
+        };
+        assert_eq!(builder().video_bitrate, None);
+        let defaults = crate::RecordingDefaults::default();
+        assert_eq!(defaults.studio_video_bitrate, None);
+        assert_eq!(
+            defaults
+                .apply_to_studio_builder(builder(), None)
+                .video_bitrate,
+            None
+        );
+        assert_eq!(
+            crate::RecordingDefaults {
+                studio_video_bitrate: Some(30_000_000),
+                ..defaults
+            }
+            .apply_to_studio_builder(builder(), None)
+            .video_bitrate,
+            Some(30_000_000)
+        );
+        let set = |bitrate| builder().with_video_bitrate(Some(bitrate)).video_bitrate;
+        assert_eq!(set(30_000_000), Some(30_000_000));
+        assert_eq!(set(1), Some(crate::MIN_STUDIO_VIDEO_BITRATE));
+        assert_eq!(set(u32::MAX), Some(crate::MAX_STUDIO_VIDEO_BITRATE));
+        assert_eq!(
+            builder()
+                .with_video_bitrate(Some(30_000_000))
+                .with_video_bitrate(None)
+                .video_bitrate,
+            None
+        );
+    }
+
+    #[test]
+    fn balanced_bitrate_matches_the_default_studio_encoder_target() {
+        for (width, height, fps, expected_mbps) in [
+            (1920, 1080, 60, 30),
+            (1920, 1080, 30, 19),
+            (1920, 1080, 240, 97),
+            (2560, 1440, 100, 80),
+            (3840, 2160, 60, 119),
+            (5120, 2880, 60, 136),
+            (640, 480, 30, 3),
+            (320, 240, 24, 2),
+        ] {
+            assert_eq!(
+                crate::balanced_studio_video_bitrate(width, height, fps),
+                expected_mbps * 1_000_000,
+                "{width}x{height}@{fps}"
+            );
+        }
+    }
+
+    #[test]
     fn studio_capture_is_bounded_to_the_h264_limit_on_macos() {
         for quality in [
             crate::StudioQuality::Compatibility,
@@ -6922,6 +7011,7 @@ mod tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx.clone(),
         );
         (
@@ -7164,6 +7254,7 @@ mod windows_cancel_tests {
             false,
             30,
             crate::StudioQuality::Balanced,
+            None,
             completion_tx.clone(),
         );
         Actor {

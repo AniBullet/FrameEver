@@ -516,6 +516,7 @@ pub struct SegmentedVideoEncoderConfig {
     pub segment_duration: Duration,
     pub preset: H264Preset,
     pub bpp: f32,
+    pub video_bitrate: Option<u32>,
     pub output_size: Option<(u32, u32)>,
     /// On macOS, try to open the encoder for zero-copy VideoToolbox input
     /// (IOSurface-backed NV12 CVPixelBuffers queued via
@@ -530,6 +531,7 @@ impl Default for SegmentedVideoEncoderConfig {
             segment_duration: Duration::from_secs(DEFAULT_KEYFRAME_INTERVAL_SECS as u64),
             preset: H264Preset::Ultrafast,
             bpp: H264EncoderBuilder::QUALITY_BPP,
+            video_bitrate: None,
             output_size: None,
             prefer_videotoolbox_hw_input: false,
         }
@@ -603,7 +605,8 @@ impl SegmentedVideoEncoder {
 
         let mut builder = H264EncoderBuilder::new(video_config)
             .with_preset(config.preset)
-            .with_bpp(config.bpp);
+            .with_bpp(config.bpp)
+            .with_video_bitrate(config.video_bitrate);
         if let Some(priority) = encoder_priority {
             builder = builder.with_encoder_priority_override(priority);
         }
@@ -1417,6 +1420,56 @@ mod tests {
         assert!(encoder.init_segment_path().is_file());
         for (path, bytes) in retained_segments {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn segments_are_encoded_at_the_video_bitrate() {
+        ffmpeg::init().ok();
+        let config = VideoInfo {
+            width: 640,
+            height: 360,
+            frame_rate: ffmpeg::Rational(60, 1),
+            ..test_video_info()
+        };
+        for target in [2_000_000u32, 6_000_000] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut encoder = SegmentedVideoEncoder::init_libx264(
+                temp.path().to_path_buf(),
+                config,
+                SegmentedVideoEncoderConfig {
+                    video_bitrate: Some(target),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut state = 0x9E37_79B9u32;
+            for index in 0..180u32 {
+                let mut frame = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::NV12, 640, 360);
+                for plane in 0..frame.planes() {
+                    for byte in frame.data_mut(plane) {
+                        state ^= state << 13;
+                        state ^= state >> 17;
+                        state ^= state << 5;
+                        *byte = 112 + (state >> 27) as u8;
+                    }
+                }
+                encoder
+                    .queue_frame(frame, Duration::from_secs_f64(f64::from(index) / 60.0))
+                    .unwrap();
+            }
+            encoder.finish().unwrap();
+            let bytes: u64 = std::fs::read_dir(temp.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "m4s"))
+                .map(|path| std::fs::metadata(path).unwrap().len())
+                .sum();
+            let actual = bytes as f64 * 8.0 / 3.0;
+            assert!(
+                (actual / f64::from(target) - 1.0).abs() < 0.15,
+                "{actual} for {target}"
+            );
         }
     }
 

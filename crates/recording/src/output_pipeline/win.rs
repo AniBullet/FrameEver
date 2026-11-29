@@ -140,8 +140,8 @@ pub struct WindowsMuxer {
 pub struct WindowsMuxerConfig {
     pub pixel_format: DXGI_FORMAT,
     pub d3d_device: ID3D11Device,
-    pub frame_rate: u32,
     pub bitrate_multiplier: f32,
+    pub video_bitrate: Option<u32>,
     pub output_size: Option<SizeInt32>,
     pub encoder_preferences: crate::capture_pipeline::EncoderPreferences,
     pub fragmented: bool,
@@ -169,6 +169,15 @@ impl Muxer for WindowsMuxer {
             Height: video_config.height as i32,
         };
         let output_size = config.output_size.unwrap_or(input_size);
+        let frame_rate = video_config.fps();
+        let bitrate = match config.video_bitrate {
+            Some(bits_per_second) => {
+                frameever_enc_mediafoundation::video::BitrateTarget::BitsPerSecond(bits_per_second)
+            }
+            None => frameever_enc_mediafoundation::video::BitrateTarget::Multiplier(
+                config.bitrate_multiplier,
+            ),
+        };
         let fragmented = config.fragmented;
         let frag_duration_us = config.frag_duration_us;
         let buffer_size = get_muxer_buffer_size();
@@ -236,6 +245,7 @@ impl Muxer for WindowsMuxer {
                         };
 
                         frameever_enc_ffmpeg::h264::H264Encoder::builder(video_config)
+                            .with_video_bitrate(config.video_bitrate)
                             .with_output_size(fallback_width, fallback_height)
                             .and_then(|builder| builder.build(&mut output_guard))
                             .map(either::Right)
@@ -263,8 +273,8 @@ impl Muxer for WindowsMuxer {
                         config.pixel_format,
                         input_size,
                         output_size,
-                        config.frame_rate,
-                        config.bitrate_multiplier,
+                        frame_rate,
+                        bitrate,
                     ) {
                         Ok(encoder) => {
                             if let Err(e) = encoder.validate() {
@@ -308,7 +318,7 @@ impl Muxer for WindowsMuxer {
                                     frameever_mediafoundation_ffmpeg::MuxerConfig {
                                         width,
                                         height,
-                                        fps: config.frame_rate,
+                                        fps: frame_rate,
                                         bitrate: encoder.bitrate(),
                                         fragmented,
                                         frag_duration_us,
@@ -355,7 +365,7 @@ impl Muxer for WindowsMuxer {
                     either::Left((mut encoder, mut muxer, session)) => {
                         _media_foundation_session = Some(session);
                         trace!("Running native encoder with frame pacing");
-                        let mut pacer = FramePacer::new(config.frame_rate);
+                        let mut pacer = FramePacer::new(frame_rate);
                         let mut last_texture: Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D> = None;
                         let mut first_timestamp: Option<Duration> = None;
                         let mut frame_count: u64 = 0;
@@ -429,7 +439,7 @@ impl Muxer for WindowsMuxer {
                     }
                     either::Right(mut encoder) => {
                         trace!("Running FFmpeg encoder with frame pacing");
-                        let mut pacer = FramePacer::new(config.frame_rate);
+                        let mut pacer = FramePacer::new(frame_rate);
                         let mut last_ffmpeg_frame: Option<ffmpeg::frame::Video> = None;
                         let mut first_timestamp: Option<Duration> = None;
 
@@ -818,7 +828,9 @@ impl Muxer for WindowsCameraMuxer {
                         input_size,
                         output_size,
                         frame_rate,
-                        bitrate_multiplier,
+                        frameever_enc_mediafoundation::video::BitrateTarget::Multiplier(
+                            bitrate_multiplier,
+                        ),
                     ) {
                         Ok(encoder) => {
                             if let Err(e) = encoder.validate() {

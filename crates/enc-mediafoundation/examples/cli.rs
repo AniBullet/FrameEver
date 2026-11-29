@@ -120,7 +120,7 @@ mod win {
                 capturer.settings().pixel_format.as_dxgi(),
                 resolution,
                 frame_rate,
-                0.07,
+                frameever_enc_mediafoundation::video::BitrateTarget::Multiplier(0.07),
             )
             .unwrap();
 
