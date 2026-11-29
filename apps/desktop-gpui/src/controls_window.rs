@@ -542,10 +542,7 @@ impl ControlsWindow {
                                     }
                                 })
                             });
-                            let max_fps = match mode {
-                                RecordingMode::Studio => settings.studio_frame_rate.max_fps(),
-                                RecordingMode::Instant => crate::recording::INSTANT_FPS,
-                            };
+                            let max_fps = settings.max_fps(mode);
                             let fps = target.as_ref().and_then(|target| target.display()).map_or(
                                 max_fps,
                                 |display| {

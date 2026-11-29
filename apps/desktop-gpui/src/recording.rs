@@ -1829,8 +1829,6 @@ pub async fn attach_camera(
     Ok(())
 }
 
-pub(crate) const INSTANT_FPS: u32 = 60;
-
 fn recording_defaults(
     settings: &crate::store::GeneralSettings,
     mode: RecordingMode,
@@ -1839,10 +1837,7 @@ fn recording_defaults(
         custom_cursor_capture: settings.custom_cursor_capture,
         capture_keyboard_events: settings.capture_keyboard_events,
         crash_recovery_recording: settings.crash_recovery_recording,
-        max_fps: match mode {
-            RecordingMode::Studio => settings.studio_frame_rate.max_fps(),
-            RecordingMode::Instant => INSTANT_FPS,
-        },
+        max_fps: settings.max_fps(mode),
         studio_recording_quality: settings.studio_recording_quality.into(),
         studio_video_bitrate: settings.studio_video_bitrate(),
         out_of_process_muxer: settings.out_of_process_muxer,
@@ -2428,28 +2423,30 @@ mod tests {
     use crate::store::BlurMode;
 
     #[test]
-    fn instant_records_at_sixty_whatever_the_studio_frame_rate_is() {
-        use crate::store::StudioFrameRate;
-        let mut settings = crate::store::GeneralSettings::default();
-        for rate in [
-            StudioFrameRate::Fixed(24),
-            StudioFrameRate::Fixed(120),
-            StudioFrameRate::MatchDisplay,
-        ] {
-            settings.studio_frame_rate = rate;
-            assert_eq!(
-                recording_defaults(&settings, RecordingMode::Studio).max_fps,
-                rate.max_fps()
-            );
-            assert_eq!(
-                recording_defaults(&settings, RecordingMode::Instant).max_fps,
-                60
-            );
-        }
-        settings.studio_frame_rate = StudioFrameRate::MatchDisplay;
+    fn each_mode_records_at_its_own_frame_rate() {
+        use crate::store::FrameRate;
+        let mut settings = crate::store::GeneralSettings {
+            studio_frame_rate: FrameRate::Fixed(24),
+            instant_frame_rate: FrameRate::Fixed(120),
+            ..Default::default()
+        };
+        assert_eq!(
+            recording_defaults(&settings, RecordingMode::Studio).max_fps,
+            24
+        );
+        assert_eq!(
+            recording_defaults(&settings, RecordingMode::Instant).max_fps,
+            120
+        );
+        settings.studio_frame_rate = FrameRate::MatchDisplay;
+        settings.instant_frame_rate = FrameRate::MatchDisplay;
         assert_eq!(
             recording_defaults(&settings, RecordingMode::Studio).max_fps,
             frameever_recording::MAX_STUDIO_FPS
+        );
+        assert_eq!(
+            recording_defaults(&settings, RecordingMode::Instant).max_fps,
+            frameever_recording::MAX_INSTANT_FPS
         );
     }
 

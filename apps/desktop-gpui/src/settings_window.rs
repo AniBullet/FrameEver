@@ -22,11 +22,12 @@ use crate::{
     i18n::{n, t, tr},
     main_window::Mode,
     onboarding_doodles,
+    recording::RecordingMode,
     store::{
-        self, AppTheme, DEFAULT_PROJECT_NAME_TEMPLATE, GENERAL_SETTINGS, GeneralSettings,
-        InstantInputDevice, MainWindowStartBehaviour, PostDeletionBehaviour, PostInstantBehaviour,
-        PostScreenshotBehaviour, PostStudioBehaviour, RECORDING_START_SAFETY, SettingsEnum,
-        StudioFrameRate, StudioQuality, UpdateChannel, UpdateDownloadPolicy, WindowCaptureStyle,
+        self, AppTheme, DEFAULT_PROJECT_NAME_TEMPLATE, FrameRate, GENERAL_SETTINGS,
+        GeneralSettings, InstantInputDevice, MainWindowStartBehaviour, PostDeletionBehaviour,
+        PostInstantBehaviour, PostScreenshotBehaviour, PostStudioBehaviour, RECORDING_START_SAFETY,
+        SettingsEnum, StudioQuality, UpdateChannel, UpdateDownloadPolicy, WindowCaptureStyle,
         WindowExclusion,
     },
     theme::Theme,
@@ -72,7 +73,7 @@ pub(crate) enum MenuKind {
     PostDeletion,
     AfterEditorClose,
     AfterCancel,
-    FrameRate,
+    FrameRate(RecordingMode),
     AfterScreenshot,
     AfterStudio,
     AfterInstant,
@@ -99,45 +100,72 @@ struct OpenMenu {
     state: ui::MenuState,
 }
 
-const FRAME_RATE_OPTIONS: &[(StudioFrameRate, &str)] = &[
-    (StudioFrameRate::MatchDisplay, n!("Match display")),
-    (StudioFrameRate::Fixed(24), n!("24 FPS")),
-    (StudioFrameRate::Fixed(25), n!("25 FPS")),
-    (StudioFrameRate::Fixed(30), n!("30 FPS")),
-    (StudioFrameRate::Fixed(60), n!("60 FPS (Recommended)")),
-    (StudioFrameRate::Fixed(120), n!("120 FPS")),
-    (StudioFrameRate::Fixed(144), n!("144 FPS")),
-    (StudioFrameRate::Fixed(165), n!("165 FPS")),
-    (StudioFrameRate::Fixed(240), n!("240 FPS")),
+const MATCH_DISPLAY: &str = n!("Match display");
+
+const FRAME_RATE_OPTIONS: &[(FrameRate, &str)] = &[
+    (FrameRate::MatchDisplay, MATCH_DISPLAY),
+    (FrameRate::Fixed(24), n!("24 FPS")),
+    (FrameRate::Fixed(25), n!("25 FPS")),
+    (FrameRate::Fixed(30), n!("30 FPS")),
+    (FrameRate::Fixed(60), n!("60 FPS (Recommended)")),
+    (FrameRate::Fixed(120), n!("120 FPS")),
+    (FrameRate::Fixed(144), n!("144 FPS")),
+    (FrameRate::Fixed(165), n!("165 FPS")),
+    (FrameRate::Fixed(240), n!("240 FPS")),
 ];
 
-fn frame_rates_up_to(
+pub(crate) fn frame_rates_up_to(
     ceiling: u32,
-) -> impl Iterator<Item = &'static (StudioFrameRate, &'static str)> {
+) -> impl Iterator<Item = &'static (FrameRate, &'static str)> {
     FRAME_RATE_OPTIONS
         .iter()
         .filter(move |(rate, _)| match rate {
-            StudioFrameRate::MatchDisplay => true,
-            StudioFrameRate::Fixed(fps) => *fps <= ceiling,
+            FrameRate::MatchDisplay => true,
+            FrameRate::Fixed(fps) => *fps <= ceiling,
         })
 }
 
-fn frame_rate_options() -> impl Iterator<Item = &'static (StudioFrameRate, &'static str)> {
-    frame_rates_up_to(frameever_recording::MAX_STUDIO_FPS)
+fn frame_rate_options(
+    mode: RecordingMode,
+) -> impl Iterator<Item = &'static (FrameRate, &'static str)> {
+    frame_rates_up_to(store::frame_rate_ceiling(mode))
 }
 
-fn frame_rate_label(rate: StudioFrameRate) -> String {
+fn frame_rate_label(rate: FrameRate) -> String {
     FRAME_RATE_OPTIONS
         .iter()
         .find(|(option, _)| *option == rate)
         .map(|(_, label)| tr(label).to_string())
-        .unwrap_or_else(|| t!("{fps} FPS", fps = rate.max_fps()))
+        .unwrap_or_else(|| match rate {
+            FrameRate::MatchDisplay => tr(MATCH_DISPLAY).to_string(),
+            FrameRate::Fixed(fps) => t!("{fps} FPS", fps = fps),
+        })
+}
+
+fn frame_rate_row(mode: RecordingMode) -> (Row, InfoNote, &'static str) {
+    match mode {
+        RecordingMode::Studio => (
+            Row::StudioFrameRate,
+            InfoNote::StudioFrameRate,
+            n!(
+                "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
+            ),
+        ),
+        RecordingMode::Instant => (
+            Row::InstantFrameRate,
+            InfoNote::InstantFrameRate,
+            n!(
+                "Applies to Instant recordings. Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
+            ),
+        ),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InfoNote {
     RecordInput,
-    FrameRate,
+    StudioFrameRate,
+    InstantFrameRate,
     Bitrate,
     StudioResolution,
 }
@@ -146,7 +174,8 @@ impl InfoNote {
     fn button_id(self) -> &'static str {
         match self {
             Self::RecordInput => "record-input-info",
-            Self::FrameRate => "frame-rate-info",
+            Self::StudioFrameRate => "studio-frame-rate-info",
+            Self::InstantFrameRate => "instant-frame-rate-info",
             Self::Bitrate => "bitrate-info",
             Self::StudioResolution => "studio-resolution-info",
         }
@@ -453,7 +482,12 @@ fn is_stacked(row: Row) -> bool {
 fn is_bare(row: Row) -> bool {
     matches!(
         row,
-        Row::Rules | Row::Version | Row::Changelog | Row::RecordInput | Row::FrameRate
+        Row::Rules
+            | Row::Version
+            | Row::Changelog
+            | Row::RecordInput
+            | Row::StudioFrameRate
+            | Row::InstantFrameRate
     )
 }
 
@@ -861,9 +895,9 @@ impl SettingsWindow {
                     .map(|(value, label)| ui::MenuItem::new(tr(label), *value == current))
                     .collect()
             }
-            MenuKind::FrameRate => frame_rate_options()
+            MenuKind::FrameRate(mode) => frame_rate_options(mode)
                 .map(|(rate, label)| {
-                    ui::MenuItem::new(tr(label), *rate == self.settings.studio_frame_rate)
+                    ui::MenuItem::new(tr(label), *rate == self.settings.frame_rate(mode))
                 })
                 .collect(),
             MenuKind::MainWindowStart => {
@@ -921,9 +955,9 @@ impl SettingsWindow {
                     self.write_u32("recordingCountdown", *value, cx);
                 }
             }
-            MenuKind::FrameRate => {
-                if let Some((rate, _)) = frame_rate_options().nth(index) {
-                    self.select_studio_frame_rate(*rate, cx);
+            MenuKind::FrameRate(mode) => {
+                if let Some((rate, _)) = frame_rate_options(mode).nth(index) {
+                    self.select_frame_rate(mode, *rate, cx);
                 }
             }
             MenuKind::MainWindowStart => {
@@ -1755,24 +1789,8 @@ impl SettingsWindow {
                 .into_any_element(),
             Row::StudioQuality => self.render_studio_quality(cx),
             Row::InstantResolution => self.render_instant_resolution(cx),
-            Row::FrameRate => self.row_with_info(
-                row,
-                (
-                    InfoNote::FrameRate,
-                    n!(
-                        "Match display records at your display's refresh rate. Above 60 FPS uses more CPU and disk space."
-                    ),
-                ),
-                self.select(
-                    "frame-rate",
-                    frame_rate_label(settings.studio_frame_rate),
-                    MenuKind::FrameRate,
-                    cx,
-                )
-                .aria_label(tr(row.label()))
-                .into_any_element(),
-                cx,
-            ),
+            Row::StudioFrameRate => self.render_frame_rate_row(RecordingMode::Studio, cx),
+            Row::InstantFrameRate => self.render_frame_rate_row(RecordingMode::Instant, cx),
             Row::Countdown => {
                 let current = settings.recording_countdown.unwrap_or(0);
                 let label = COUNTDOWN_OPTIONS
@@ -2369,13 +2387,37 @@ impl SettingsWindow {
             .child(t!("Couldn't save your recording settings. Try again."))
     }
 
-    fn select_studio_frame_rate(&mut self, rate: StudioFrameRate, cx: &mut Context<Self>) {
-        if store::set_studio_frame_rate(rate) {
-            self.settings.studio_frame_rate = rate;
+    fn select_frame_rate(&mut self, mode: RecordingMode, rate: FrameRate, cx: &mut Context<Self>) {
+        if store::set_frame_rate(mode, rate) {
+            match mode {
+                RecordingMode::Studio => self.settings.studio_frame_rate = rate,
+                RecordingMode::Instant => self.settings.instant_frame_rate = rate,
+            }
         } else {
             self.settings = GeneralSettings::load();
         }
         cx.notify();
+    }
+
+    fn render_frame_rate_row(&self, mode: RecordingMode, cx: &mut Context<Self>) -> AnyElement {
+        let (row, note, help) = frame_rate_row(mode);
+        let id = match mode {
+            RecordingMode::Studio => "studio-frame-rate",
+            RecordingMode::Instant => "instant-frame-rate",
+        };
+        self.row_with_info(
+            row,
+            (note, help),
+            self.select(
+                id,
+                frame_rate_label(self.settings.frame_rate(mode)),
+                MenuKind::FrameRate(mode),
+                cx,
+            )
+            .aria_label(tr(row.label()))
+            .into_any_element(),
+            cx,
+        )
     }
 
     fn info_button(
@@ -2458,7 +2500,7 @@ impl SettingsWindow {
         self.settings.studio_video_bitrate_mbps.unwrap_or_else(|| {
             frameever_recording::balanced_studio_video_bitrate_for_display(
                 &crate::app_windows::display_to_record(cx),
-                self.settings.studio_frame_rate.max_fps(),
+                self.settings.max_fps(RecordingMode::Studio),
             ) / 1_000_000
         })
     }
@@ -3805,8 +3847,8 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_rate_menu_offers_match_display_and_only_the_rates_this_platform_records() {
-        use StudioFrameRate::{Fixed, MatchDisplay};
+    fn each_frame_rate_menu_offers_match_display_and_only_the_rates_its_mode_records() {
+        use FrameRate::{Fixed, MatchDisplay};
         let offered = |ceiling| {
             frame_rates_up_to(ceiling)
                 .map(|(rate, _)| *rate)
@@ -3825,40 +3867,39 @@ mod tests {
             offered(240),
             [&up_to_120[..], &[Fixed(144), Fixed(165), Fixed(240)]].concat()
         );
-        assert_eq!(
-            frame_rate_options()
+        let options = |mode| {
+            frame_rate_options(mode)
                 .map(|(rate, _)| *rate)
-                .collect::<Vec<_>>(),
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            options(RecordingMode::Studio),
             offered(if cfg!(target_os = "macos") { 240 } else { 120 })
         );
+        assert_eq!(options(RecordingMode::Instant), up_to_120);
         assert_eq!(frame_rate_label(MatchDisplay), "Match display");
         assert_eq!(frame_rate_label(Fixed(60)), "60 FPS (Recommended)");
         assert_eq!(frame_rate_label(Fixed(48)), "48 FPS");
     }
 
     #[gpui::test]
-    fn choosing_a_frame_rate_in_the_menu_saves_it_for_studio(cx: &mut gpui::TestAppContext) {
+    fn choosing_a_frame_rate_saves_it_for_that_mode_only(cx: &mut gpui::TestAppContext) {
         let _store = TestStore::new();
         let (settings, cx) =
             cx.add_window_view(|window, cx| SettingsWindow::new(Page::Studio, window, cx));
         settings.update_in(cx, |settings, window, cx| {
-            settings.choose(MenuKind::FrameRate, 0, window, cx);
+            settings.choose(MenuKind::FrameRate(RecordingMode::Studio), 0, window, cx);
         });
-        assert_eq!(
-            GeneralSettings::load().studio_frame_rate,
-            StudioFrameRate::MatchDisplay
-        );
+        let saved = GeneralSettings::load();
+        assert_eq!(saved.studio_frame_rate, FrameRate::MatchDisplay);
+        assert_eq!(saved.instant_frame_rate, FrameRate::Fixed(60));
         settings.update_in(cx, |settings, window, cx| {
-            settings.choose(MenuKind::FrameRate, 3, window, cx);
-            assert_eq!(
-                settings.settings.studio_frame_rate,
-                StudioFrameRate::Fixed(30)
-            );
+            settings.choose(MenuKind::FrameRate(RecordingMode::Instant), 3, window, cx);
+            assert_eq!(settings.settings.instant_frame_rate, FrameRate::Fixed(30));
         });
-        assert_eq!(
-            GeneralSettings::load().studio_frame_rate,
-            StudioFrameRate::Fixed(30)
-        );
+        let saved = GeneralSettings::load();
+        assert_eq!(saved.studio_frame_rate, FrameRate::MatchDisplay);
+        assert_eq!(saved.instant_frame_rate, FrameRate::Fixed(30));
     }
 
     #[test]
@@ -3902,7 +3943,7 @@ mod tests {
         let balanced = settings.update(cx, |settings, cx| {
             frameever_recording::balanced_studio_video_bitrate_for_display(
                 &crate::app_windows::display_to_record(cx),
-                settings.settings.studio_frame_rate.max_fps(),
+                settings.settings.max_fps(RecordingMode::Studio),
             ) / 1_000_000
         });
         settings.update(cx, |settings, cx| {
@@ -4058,6 +4099,7 @@ mod tests {
             drawn(&settings, None),
             [
                 Row::InstantResolution,
+                Row::InstantFrameRate,
                 Row::ClickHighlight,
                 Row::ShowInput,
                 Row::AfterInstant,
@@ -4072,6 +4114,7 @@ mod tests {
             drawn(&settings, None),
             [
                 Row::InstantResolution,
+                Row::InstantFrameRate,
                 Row::ClickHighlight,
                 Row::ShowInput,
                 Row::InputDevice,

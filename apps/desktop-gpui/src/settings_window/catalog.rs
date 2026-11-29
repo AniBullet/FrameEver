@@ -29,7 +29,8 @@ pub enum Row {
     AfterCancel,
     StudioQuality,
     InstantResolution,
-    FrameRate,
+    StudioFrameRate,
+    InstantFrameRate,
     Countdown,
     ConfirmMicrophone,
     AutoStop,
@@ -195,7 +196,7 @@ const STUDIO: &[Group] = &[
         title: n!("Recording"),
         rows: &[
             Row::StudioQuality,
-            Row::FrameRate,
+            Row::StudioFrameRate,
             Row::SeparateCursor,
             Row::RecordInput,
             Row::CrashRecovery,
@@ -219,7 +220,7 @@ const STUDIO: &[Group] = &[
 const INSTANT: &[Group] = &[
     Group {
         title: n!("Recording"),
-        rows: &[Row::InstantResolution],
+        rows: &[Row::InstantResolution, Row::InstantFrameRate],
     },
     Group {
         title: n!("Drawn into the video"),
@@ -488,7 +489,7 @@ impl Row {
             Row::AfterCancel => n!("When you cancel"),
             Row::StudioQuality => n!("Studio quality"),
             Row::InstantResolution => n!("Instant resolution"),
-            Row::FrameRate => n!("Frame rate"),
+            Row::StudioFrameRate | Row::InstantFrameRate => n!("Frame rate"),
             Row::Countdown => n!("Countdown"),
             Row::ConfirmMicrophone => n!("Confirm without microphone"),
             Row::AutoStop => n!("Auto-stop"),
@@ -725,6 +726,7 @@ mod tests {
                 Page::Instant,
                 &[
                     "Instant resolution",
+                    "Frame rate",
                     "Click highlight",
                     "Show input",
                     "Input device",
@@ -843,7 +845,7 @@ mod tests {
         let page = |row| place_of(row).unwrap().page;
         for row in [
             Row::StudioQuality,
-            Row::FrameRate,
+            Row::StudioFrameRate,
             Row::SeparateCursor,
             Row::RecordInput,
             Row::CrashRecovery,
@@ -857,6 +859,7 @@ mod tests {
         }
         for row in [
             Row::InstantResolution,
+            Row::InstantFrameRate,
             Row::ClickHighlight,
             Row::ShowInput,
             Row::InputDevice,
@@ -959,7 +962,8 @@ mod tests {
             "keepMainHiddenOnCancel" => Row::AfterCancel,
             "studioRecordingQuality" | "STUDIO_VIDEO_BITRATE_MBPS_KEY" => Row::StudioQuality,
             "instantModeMaxResolution" => Row::InstantResolution,
-            "maxFps" | "MAX_FPS_MATCH_DISPLAY_KEY" => Row::FrameRate,
+            "maxFps" => Row::StudioFrameRate,
+            "INSTANT_MAX_FPS_KEY" => Row::InstantFrameRate,
             "recordingCountdown" => Row::Countdown,
             "confirmBeforeRecordingWithoutMicrophone" => Row::ConfirmMicrophone,
             "recordingAutoStopMinutes" => Row::AutoStop,

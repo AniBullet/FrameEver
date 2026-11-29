@@ -42,7 +42,10 @@ fn summary(mode: Mode, settings: &GeneralSettings) -> String {
     }
     result.push_str(&format!(
         " · {}",
-        t!("{fps} FPS", fps = settings.studio_frame_rate.max_fps())
+        t!(
+            "{fps} FPS",
+            fps = settings.max_fps(crate::recording::RecordingMode::Studio)
+        )
     ));
     if let Some(seconds) = settings.recording_countdown.filter(|seconds| *seconds > 0) {
         result.push_str(&format!(" · {}", t!("{seconds} s", seconds = seconds)));
@@ -157,9 +160,9 @@ fn rows(mode: Mode, settings: &GeneralSettings, own_presets: &OwnPresets) -> Vec
             }
         },
         OptionRow {
-            label: Row::FrameRate.label(),
+            label: Row::StudioFrameRate.label(),
             key: "maxFps",
-            value: Value::from(settings.studio_frame_rate.max_fps()),
+            value: Value::from(settings.max_fps(crate::recording::RecordingMode::Studio)),
             choices: numbers(&[(24, "24"), (25, "25"), (30, "30"), (60, "60"), (120, "120")]),
             listed_in_menu: false,
         },
@@ -693,14 +696,14 @@ mod tests {
     fn recording_options_summary_follows_settings_and_screenshot_has_none() {
         let _store = TestStore::new();
         let mut settings = GeneralSettings::load();
-        settings.studio_frame_rate = store::StudioFrameRate::Fixed(30);
+        settings.studio_frame_rate = store::FrameRate::Fixed(30);
         settings.recording_countdown = Some(5);
         settings.instant_mode_max_resolution = 2560;
         assert_eq!(summary(Mode::Instant, &settings), "1440p · 30 FPS · 5 s");
-        settings.studio_frame_rate = store::StudioFrameRate::Fixed(60);
+        settings.studio_frame_rate = store::FrameRate::Fixed(60);
         settings.recording_countdown = None;
         assert_eq!(summary(Mode::Instant, &settings), "1440p · 60 FPS");
-        settings.studio_frame_rate = store::StudioFrameRate::Fixed(48);
+        settings.studio_frame_rate = store::FrameRate::Fixed(48);
         settings.instant_mode_max_resolution = 2000;
         settings.recording_countdown = Some(7);
         assert_eq!(summary(Mode::Instant, &settings), "2000 px · 48 FPS · 7 s");
@@ -742,10 +745,7 @@ mod tests {
         choose(Mode::Studio, "captureKeyboardEvents", Value::Bool(false));
         let settings = GeneralSettings::load();
         assert_eq!(settings.studio_recording_quality, StudioQuality::Ultra);
-        assert_eq!(
-            settings.studio_frame_rate,
-            store::StudioFrameRate::Fixed(25)
-        );
+        assert_eq!(settings.studio_frame_rate, store::FrameRate::Fixed(25));
         assert_eq!(settings.recording_countdown, Some(10));
         assert!(!settings.custom_cursor_capture);
         assert!(!settings.capture_keyboard_events);

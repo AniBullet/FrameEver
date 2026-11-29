@@ -30,7 +30,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::i18n::{n, t, tr};
-use crate::{permissions, store};
+use crate::{permissions, recording::RecordingMode, store};
 
 /// The rolling log file's prefix. Deliberately *not* the Tauri app's
 /// `cap-desktop.log`: both apps write into the same directory on macOS, and a
@@ -689,8 +689,10 @@ fn settings_snapshot() -> Value {
         .map(str::to_string);
 
     json!({
-        "maxFps": settings.studio_frame_rate.max_fps(),
-        "maxFpsMatchDisplay": settings.studio_frame_rate == store::StudioFrameRate::MatchDisplay,
+        "maxFps": settings.max_fps(RecordingMode::Studio),
+        "maxFpsMatchDisplay": settings.studio_frame_rate == store::FrameRate::MatchDisplay,
+        "instantMaxFps": settings.max_fps(RecordingMode::Instant),
+        "instantMaxFpsMatchDisplay": settings.instant_frame_rate == store::FrameRate::MatchDisplay,
         "instantModeMaxResolution": settings.instant_mode_max_resolution,
         "studioRecordingQuality": settings.studio_recording_quality.as_json(),
         "studioVideoBitrate": settings.studio_video_bitrate(),
@@ -733,7 +735,7 @@ pub fn collect_report(sync_test: Option<Value>, sync_test_error: Option<String>)
             settings: Some(settings_snapshot()),
             permissions: Some(permissions_snapshot()),
             recordings_dir: Some(recordings_dir.as_path()),
-            configured_max_fps: Some(settings.studio_frame_rate.max_fps()),
+            configured_max_fps: Some(settings.max_fps(RecordingMode::Studio)),
             fragmented_recording: settings.crash_recovery_recording,
             sync_test,
             sync_test_error,
@@ -890,23 +892,41 @@ mod tests {
     }
 
     #[test]
-    fn the_report_names_the_studio_frame_rate_and_whether_it_follows_the_display() {
+    fn the_report_names_each_mode_frame_rate_and_whether_it_follows_the_display() {
+        use store::FrameRate;
         let directory = tempfile::tempdir().unwrap();
         store::set_test_tauri_store_path(Some(directory.path().join("store")));
-        assert!(store::set_studio_frame_rate(
-            store::StudioFrameRate::MatchDisplay
+        assert!(store::set_frame_rate(
+            RecordingMode::Studio,
+            FrameRate::MatchDisplay
         ));
-        let matching = settings_snapshot();
-        assert!(store::set_studio_frame_rate(store::StudioFrameRate::Fixed(
-            30
-        )));
-        let fixed = settings_snapshot();
+        assert!(store::set_frame_rate(
+            RecordingMode::Instant,
+            FrameRate::Fixed(30)
+        ));
+        let first = settings_snapshot();
+        assert!(store::set_frame_rate(
+            RecordingMode::Studio,
+            FrameRate::Fixed(25)
+        ));
+        assert!(store::set_frame_rate(
+            RecordingMode::Instant,
+            FrameRate::MatchDisplay
+        ));
+        let second = settings_snapshot();
         store::set_test_tauri_store_path(None);
 
-        assert_eq!(matching["maxFps"], frameever_recording::MAX_STUDIO_FPS);
-        assert_eq!(matching["maxFpsMatchDisplay"], true);
-        assert_eq!(fixed["maxFps"], 30);
-        assert_eq!(fixed["maxFpsMatchDisplay"], false);
+        assert_eq!(first["maxFps"], frameever_recording::MAX_STUDIO_FPS);
+        assert_eq!(first["maxFpsMatchDisplay"], true);
+        assert_eq!(first["instantMaxFps"], 30);
+        assert_eq!(first["instantMaxFpsMatchDisplay"], false);
+        assert_eq!(second["maxFps"], 25);
+        assert_eq!(second["maxFpsMatchDisplay"], false);
+        assert_eq!(
+            second["instantMaxFps"],
+            frameever_recording::MAX_INSTANT_FPS
+        );
+        assert_eq!(second["instantMaxFpsMatchDisplay"], true);
     }
 
     #[test]
