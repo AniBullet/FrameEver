@@ -117,30 +117,33 @@ pub(super) struct AreaScreen {
 }
 
 impl AreaScreen {
-    pub(super) fn owns(&self, locked: &LockedArea) -> bool {
-        match (locked.screen_uuid.as_deref(), self.uuid.as_deref()) {
+    pub(super) fn owns(&self, saved: &SavedArea) -> bool {
+        match (saved.screen_uuid.as_deref(), self.uuid.as_deref()) {
             (Some(saved), Some(current)) => saved == current,
-            _ => locked.screen_id == self.id,
+            _ => saved.screen_id == self.id,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct LockedArea {
+pub(super) struct SavedArea {
     pub(super) screen_id: String,
     pub(super) screen_uuid: Option<String>,
     pub(super) bounds: AreaRect,
 }
 
-pub(super) fn stored_locked_area() -> Option<LockedArea> {
+const LOCKED_KEY: &str = "locked";
+const LAST_KEY: &str = "last";
+
+fn stored_area(key: &str) -> Option<SavedArea> {
     let section = crate::store::store_section(AREA_SELECTION_STORE);
-    let locked = section.get("locked")?;
-    let screen_id = locked.get("screenId")?.as_str()?.to_string();
-    let screen_uuid = locked
+    let saved = section.get(key)?;
+    let screen_id = saved.get("screenId")?.as_str()?.to_string();
+    let screen_uuid = saved
         .get("screenUuid")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
-    let bounds = locked.get("bounds")?;
+    let bounds = saved.get("bounds")?;
     let value = |key: &str| bounds.get(key)?.as_f64().map(|value| value as f32);
     let bounds = AreaRect {
         x: value("x")?,
@@ -151,15 +154,15 @@ pub(super) fn stored_locked_area() -> Option<LockedArea> {
     [bounds.x, bounds.y, bounds.width, bounds.height]
         .iter()
         .all(|value| value.is_finite())
-        .then_some(LockedArea {
+        .then_some(SavedArea {
             screen_id,
             screen_uuid,
             bounds,
         })
 }
 
-pub(super) fn store_locked_area(locked: Option<(&AreaScreen, AreaRect)>) {
-    let value = match locked {
+fn store_area(key: &str, saved: Option<(&AreaScreen, AreaRect)>) {
+    let value = match saved {
         Some((screen, bounds)) => serde_json::json!({
             "screenId": screen.id,
             "screenUuid": screen.uuid,
@@ -172,19 +175,70 @@ pub(super) fn store_locked_area(locked: Option<(&AreaScreen, AreaRect)>) {
         }),
         None => serde_json::Value::Null,
     };
-    crate::store::set_store_setting(AREA_SELECTION_STORE, "locked", value);
+    crate::store::set_store_setting(AREA_SELECTION_STORE, key, value);
 }
 
-pub(super) fn locked_area_for(
+pub(super) fn stored_locked_area() -> Option<SavedArea> {
+    stored_area(LOCKED_KEY)
+}
+
+pub(super) fn store_locked_area(locked: Option<(&AreaScreen, AreaRect)>) {
+    store_area(LOCKED_KEY, locked);
+}
+
+pub(super) fn store_last_area(screen: &AreaScreen, bounds: AreaRect) {
+    store_area(LAST_KEY, Some((screen, bounds)));
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct StartingArea {
+    pub(super) bounds: Option<AreaRect>,
+    pub(super) locked: bool,
+}
+
+fn area_on(
+    saved: Option<SavedArea>,
     screen: &AreaScreen,
     display_size: (f32, f32),
     min: f32,
 ) -> Option<AreaRect> {
-    let locked = stored_locked_area()?;
-    screen
-        .owns(&locked)
-        .then(|| locked.bounds.clamped(display_size))
+    saved
+        .filter(|saved| screen.owns(saved))
+        .map(|saved| saved.bounds.clamped(display_size))
         .filter(|bounds| bounds.is_valid_for(min))
+}
+
+fn starting_area_from(
+    locked: Option<SavedArea>,
+    last: Option<SavedArea>,
+    screen: &AreaScreen,
+    display_size: (f32, f32),
+    min: f32,
+) -> StartingArea {
+    match area_on(locked, screen, display_size, min) {
+        Some(bounds) => StartingArea {
+            bounds: Some(bounds),
+            locked: true,
+        },
+        None => StartingArea {
+            bounds: area_on(last, screen, display_size, min),
+            locked: false,
+        },
+    }
+}
+
+pub(super) fn starting_area(
+    screen: &AreaScreen,
+    display_size: (f32, f32),
+    min: f32,
+) -> StartingArea {
+    starting_area_from(
+        stored_locked_area(),
+        stored_area(LAST_KEY),
+        screen,
+        display_size,
+        min,
+    )
 }
 
 pub(super) fn norm_area_rect(rect: AreaRect, display_size: (f32, f32)) -> NormRect {
@@ -533,6 +587,61 @@ mod tests {
             && area.bottom() <= display.1 + 0.01
     }
 
+    fn saved(screen: &str, bounds: AreaRect) -> SavedArea {
+        SavedArea {
+            screen_id: screen.to_string(),
+            screen_uuid: None,
+            bounds,
+        }
+    }
+
+    #[test]
+    fn the_picker_starts_on_the_last_area_drawn_on_its_screen_unless_one_is_locked() {
+        let screen = AreaScreen {
+            id: "1".into(),
+            uuid: None,
+        };
+        let display = (1920., 1080.);
+        let last = rect(100., 100., 800., 450.);
+        let locked = rect(0., 0., 640., 360.);
+
+        assert_eq!(
+            starting_area_from(None, Some(saved("1", last)), &screen, display, 32.),
+            StartingArea {
+                bounds: Some(last),
+                locked: false
+            }
+        );
+        assert_eq!(
+            starting_area_from(
+                Some(saved("1", locked)),
+                Some(saved("1", last)),
+                &screen,
+                display,
+                32.
+            ),
+            StartingArea {
+                bounds: Some(locked),
+                locked: true
+            }
+        );
+        assert_eq!(
+            starting_area_from(None, Some(saved("2", last)), &screen, display, 32.),
+            StartingArea::default()
+        );
+        assert_eq!(
+            starting_area_from(
+                None,
+                Some(saved("1", rect(1500., 900., 800., 450.))),
+                &screen,
+                display,
+                32.
+            )
+            .bounds,
+            Some(rect(1120., 630., 800., 450.))
+        );
+    }
+
     #[test]
     fn a_drawn_area_keeps_the_chosen_aspect_ratio() {
         let display = (1920., 1080.);
@@ -869,7 +978,7 @@ mod tests {
             id: id.into(),
             uuid: uuid.map(str::to_string),
         };
-        let locked = |id: &str, uuid: Option<&str>| LockedArea {
+        let locked = |id: &str, uuid: Option<&str>| SavedArea {
             screen_id: id.into(),
             screen_uuid: uuid.map(str::to_string),
             bounds,

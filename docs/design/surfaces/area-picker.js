@@ -1330,6 +1330,14 @@ const copy = () => {
 				],
 			],
 			[
+				["Start on the last area drawn", "从上次框的区域开始"],
+				["Neither ours nor upstream", "我们和上游都没有"],
+				[
+					"New: the picker opens on the last area drawn on that display, ready to use or redraw; Lock keeps it fixed",
+					"新增：框选打开时放着这块屏上次框的区域，可直接用或重画；锁定则让它固定不动",
+				],
+			],
+			[
 				["Rule of thirds while dragging", "拖动时显示三分线"],
 				["Upstream only", "仅上游"],
 				["Port", "移植"],

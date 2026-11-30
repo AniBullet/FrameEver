@@ -44,10 +44,10 @@ use attached_bar::{BAR_EDGE, BAR_HEIGHT, BarSpot, BarTarget, place_bar, work_are
 use area_math::{
     AREA_RATIOS, AreaScreen, area_between, area_exact_size, area_fill, area_from_anchor_with_ratio,
     area_resize_with_ratio, area_resized_by, area_snap_rects, area_with_ratio, drag_ratio,
-    exact_common_ratio, fit_candidate, locked_area_for, ratio_value, snap_area_point,
-    snap_area_rect, snap_area_to_ratio, snap_resize_point, store_area_ratio,
-    store_area_snap_to_ratio, store_locked_area, stored_area_ratio, stored_area_snap_to_ratio,
-    stored_locked_area,
+    exact_common_ratio, fit_candidate, ratio_value, snap_area_point, snap_area_rect,
+    snap_area_to_ratio, snap_resize_point, starting_area, store_area_ratio,
+    store_area_snap_to_ratio, store_last_area, store_locked_area, stored_area_ratio,
+    stored_area_snap_to_ratio, stored_locked_area,
 };
 
 fn area_screen(display: &scap_targets::Display, cx: &App) -> AreaScreen {
@@ -868,7 +868,7 @@ impl OverlayWindow {
             });
 
         let area_screen = area_screen(display, cx);
-        let locked_area = locked_area_for(
+        let starting = starting_area(
             &area_screen,
             logical,
             area_min_size(select.read(cx).purpose),
@@ -888,7 +888,7 @@ impl OverlayWindow {
                 .map(|size| (size.width() as u32, size.height() as u32)),
             refresh_rate: display.refresh_rate(),
             focus: cx.focus_handle(),
-            crop: locked_area,
+            crop: starting.bounds,
             drag: None,
             screenshot_frame: magnifier::Capture::Empty,
             screenshot_frame_epoch: 0,
@@ -896,7 +896,7 @@ impl OverlayWindow {
             magnifier_cursor: None,
             snap_guides: Vec::new(),
             area_ratio: stored_area_ratio(),
-            area_locked: locked_area.is_some(),
+            area_locked: starting.locked,
             area_screen,
             area_snap_to_ratio: stored_area_snap_to_ratio(),
             area_snap: area_snap_rects(controls_work_area, &[], logical),
@@ -2941,6 +2941,7 @@ impl OverlayWindow {
                 }
             } else {
                 self.crop = Some(crop.clamped(self.display_size));
+                self.persist_area();
             }
         }
         self.sync_area_camera(cx);
@@ -3000,11 +3001,14 @@ impl OverlayWindow {
         }
     }
 
-    fn persist_locked_area(&self) {
-        let Some(crop) = self.crop.filter(|_| self.area_locked) else {
+    fn persist_area(&self) {
+        let Some(crop) = self.crop else {
             return;
         };
-        if stored_locked_area().is_some_and(|locked| self.area_screen.owns(&locked)) {
+        store_last_area(&self.area_screen, crop);
+        if self.area_locked
+            && stored_locked_area().is_some_and(|locked| self.area_screen.owns(&locked))
+        {
             store_locked_area(Some((&self.area_screen, crop)));
         }
     }
@@ -3131,7 +3135,7 @@ impl OverlayWindow {
             }
             .clamped(self.display_size)
         });
-        self.persist_locked_area();
+        self.persist_area();
         self.sync_area_camera(cx);
         cx.notify();
         true
@@ -3251,7 +3255,7 @@ impl OverlayWindow {
         };
         self.reshape = Some((from, Instant::now()));
         self.crop = Some(to.clamped(self.display_size));
-        self.persist_locked_area();
+        self.persist_area();
         self.sync_area_camera(cx);
         cx.notify();
     }
