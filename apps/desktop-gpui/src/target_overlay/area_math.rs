@@ -199,12 +199,12 @@ pub(super) struct StartingArea {
 fn area_on(
     saved: Option<SavedArea>,
     screen: &AreaScreen,
-    display_size: (f32, f32),
+    space: AreaRect,
     min: f32,
 ) -> Option<AreaRect> {
     saved
         .filter(|saved| screen.owns(saved))
-        .map(|saved| saved.bounds.clamped(display_size))
+        .map(|saved| saved.bounds.clamped_within(space))
         .filter(|bounds| bounds.is_valid_for(min))
 }
 
@@ -212,31 +212,27 @@ fn starting_area_from(
     locked: Option<SavedArea>,
     last: Option<SavedArea>,
     screen: &AreaScreen,
-    display_size: (f32, f32),
+    space: AreaRect,
     min: f32,
 ) -> StartingArea {
-    match area_on(locked, screen, display_size, min) {
+    match area_on(locked, screen, space, min) {
         Some(bounds) => StartingArea {
             bounds: Some(bounds),
             locked: true,
         },
         None => StartingArea {
-            bounds: area_on(last, screen, display_size, min),
+            bounds: area_on(last, screen, space, min),
             locked: false,
         },
     }
 }
 
-pub(super) fn starting_area(
-    screen: &AreaScreen,
-    display_size: (f32, f32),
-    min: f32,
-) -> StartingArea {
+pub(super) fn starting_area(screen: &AreaScreen, space: AreaRect, min: f32) -> StartingArea {
     starting_area_from(
         stored_locked_area(),
         stored_area(LAST_KEY),
         screen,
-        display_size,
+        space,
         min,
     )
 }
@@ -601,7 +597,7 @@ mod tests {
             id: "1".into(),
             uuid: None,
         };
-        let display = (1920., 1080.);
+        let display = AreaRect::of_size((1920., 1080.));
         let last = rect(100., 100., 800., 450.);
         let locked = rect(0., 0., 640., 360.);
 
@@ -639,6 +635,12 @@ mod tests {
             )
             .bounds,
             Some(rect(1120., 630., 800., 450.))
+        );
+        let two_displays = rect(0., 0., 3840., 1080.);
+        let across = rect(1500., 300., 800., 450.);
+        assert_eq!(
+            starting_area_from(None, Some(saved("1", across)), &screen, two_displays, 32.).bounds,
+            Some(across)
         );
     }
 

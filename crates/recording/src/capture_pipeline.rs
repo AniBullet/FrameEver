@@ -481,19 +481,9 @@ pub fn target_to_display_and_crop(
 
             #[cfg(windows)]
             {
-                let raw_display_size = display
-                    .physical_size()
-                    .ok_or_else(|| anyhow!("No display bounds"))?;
-                let logical_display_size = display
-                    .logical_size()
-                    .ok_or_else(|| anyhow!("No display logical size"))?;
                 Some(
-                    screen_capture::logical_area_to_physical_bounds(
-                        *relative_bounds,
-                        logical_display_size,
-                        raw_display_size,
-                    )
-                    .ok_or_else(|| anyhow!("Invalid display bounds"))?,
+                    screen_capture::windows_area_crop(&display, *relative_bounds)
+                        .ok_or_else(|| anyhow!("Invalid display bounds"))?,
                 )
             }
         }

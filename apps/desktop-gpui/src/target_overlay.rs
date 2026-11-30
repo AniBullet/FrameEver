@@ -59,27 +59,23 @@ fn area_screen(display: &scap_targets::Display, cx: &App) -> AreaScreen {
 
 const AREA_SELECTION_STORE: &str = "area_selection";
 
-fn usable_last_area(
-    bounds: AreaRect,
-    display_size: (f32, f32),
-    purpose: PickerPurpose,
-) -> Option<AreaRect> {
+fn usable_last_area(bounds: AreaRect, space: AreaRect, purpose: PickerPurpose) -> Option<AreaRect> {
     [
         bounds.x,
         bounds.y,
         bounds.width,
         bounds.height,
-        display_size.0,
-        display_size.1,
+        space.width,
+        space.height,
     ]
     .into_iter()
     .all(f32::is_finite)
     .then_some(bounds)
     .filter(|bounds| {
-        bounds.x >= 0.
-            && bounds.y >= 0.
-            && bounds.right() <= display_size.0
-            && bounds.bottom() <= display_size.1
+        bounds.x >= space.x
+            && bounds.y >= space.y
+            && bounds.right() <= space.right()
+            && bounds.bottom() <= space.bottom()
             && bounds.is_valid_for(area_min_size(purpose))
     })
 }
@@ -90,11 +86,9 @@ pub(crate) fn last_locked_target(purpose: PickerPurpose, cx: &App) -> Option<Scr
         .into_iter()
         .find(|display| area_screen(display, cx).owns(&locked))?;
     let size = display.logical_size()?;
-    let bounds = usable_last_area(
-        locked.bounds,
-        (size.width() as f32, size.height() as f32),
-        purpose,
-    )?;
+    let size = (size.width() as f32, size.height() as f32);
+    let space = area_space(DesktopFrame::of(&display), size);
+    let bounds = usable_last_area(locked.bounds, space, purpose)?;
     Some(ScreenCaptureTarget::Area {
         screen: display.id(),
         bounds: bounds.to_bounds(),
@@ -114,11 +108,15 @@ mod tray_last_area_tests {
             height: 600.,
         };
         assert_eq!(
-            usable_last_area(area, (1920., 1080.), PickerPurpose::Record),
+            usable_last_area(
+                area,
+                AreaRect::of_size((1920., 1080.)),
+                PickerPurpose::Record
+            ),
             Some(area)
         );
         assert_eq!(
-            usable_last_area(area, (640., 480.), PickerPurpose::Record),
+            usable_last_area(area, AreaRect::of_size((640., 480.)), PickerPurpose::Record),
             None
         );
         assert_eq!(
@@ -127,7 +125,7 @@ mod tray_last_area_tests {
                     width: f32::NAN,
                     ..area
                 },
-                (1920., 1080.),
+                AreaRect::of_size((1920., 1080.)),
                 PickerPurpose::Record
             ),
             None
@@ -135,7 +133,7 @@ mod tray_last_area_tests {
         assert_eq!(
             usable_last_area(
                 AreaRect { x: -5., ..area },
-                (1920., 1080.),
+                AreaRect::of_size((1920., 1080.)),
                 PickerPurpose::Screenshot
             ),
             None
@@ -146,12 +144,26 @@ mod tray_last_area_tests {
             ..area
         };
         assert_eq!(
-            usable_last_area(small, (1920., 1080.), PickerPurpose::Record),
+            usable_last_area(
+                small,
+                AreaRect::of_size((1920., 1080.)),
+                PickerPurpose::Record
+            ),
             None
         );
         assert_eq!(
-            usable_last_area(small, (1920., 1080.), PickerPurpose::Screenshot),
+            usable_last_area(
+                small,
+                AreaRect::of_size((1920., 1080.)),
+                PickerPurpose::Screenshot
+            ),
             Some(small)
+        );
+        let across = AreaRect { x: 1700., ..area };
+        let two_displays = AreaRect::of_size((3840., 1080.));
+        assert_eq!(
+            usable_last_area(across, two_displays, PickerPurpose::Record),
+            Some(across)
         );
     }
 }
@@ -324,6 +336,7 @@ pub struct TargetSelect {
     arranged: HashMap<String, ArrangedWindow>,
     pub focus_window: bool,
     pub focus_center: bool,
+    pub span: Option<SpanArea>,
     _poll: Option<gpui::Task<()>>,
 }
 
@@ -398,6 +411,7 @@ impl TargetSelect {
             arranged: HashMap::new(),
             focus_window: saved_focus(),
             focus_center: crate::store::GeneralSettings::load().focus_center,
+            span: None,
             _poll: None,
         });
         cx.set_global(TargetSelectGlobal(select.clone()));
@@ -431,6 +445,7 @@ impl TargetSelect {
             return;
         }
         self.mode = mode;
+        self.span = None;
         self.hovered_window = None;
         if mode.is_some() {
             self.start_polling(cx);
@@ -439,6 +454,13 @@ impl TargetSelect {
             self.cursor_display = None;
         }
         cx.notify();
+    }
+
+    pub fn set_span(&mut self, span: Option<SpanArea>, cx: &mut Context<Self>) {
+        if self.span != span {
+            self.span = span;
+            cx.notify();
+        }
     }
 
     pub fn set_recording_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -603,6 +625,37 @@ impl AreaRect {
         }
     }
 
+    pub(crate) fn of_size(size: (f32, f32)) -> Self {
+        Self {
+            x: 0.,
+            y: 0.,
+            width: size.0,
+            height: size.1,
+        }
+    }
+
+    fn offset(self, dx: f32, dy: f32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+    }
+
+    fn clamped_within(self, space: AreaRect) -> Self {
+        self.offset(-space.x, -space.y)
+            .clamped((space.width, space.height))
+            .offset(space.x, space.y)
+    }
+
+    fn extends_beyond(&self, display: (f32, f32)) -> bool {
+        const SLACK: f32 = 0.5;
+        self.x < -SLACK
+            || self.y < -SLACK
+            || self.right() > display.0 + SLACK
+            || self.bottom() > display.1 + SLACK
+    }
+
     fn clamped(self, display: (f32, f32)) -> Self {
         let width = self.width.min(display.0);
         let height = self.height.min(display.1);
@@ -637,6 +690,78 @@ impl AreaRect {
             LogicalSize::new(self.width as f64, self.height as f64),
         )
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DesktopFrame {
+    origin: (f64, f64),
+    scale: f64,
+}
+
+impl DesktopFrame {
+    pub(crate) fn of(display: &scap_targets::Display) -> Option<Self> {
+        let bounds = display.raw_handle().physical_bounds()?;
+        let logical = display.logical_size()?;
+        Some(Self {
+            origin: (bounds.position().x(), bounds.position().y()),
+            scale: bounds.size().width() / logical.width().max(1.),
+        })
+    }
+
+    fn to_desktop(self, area: AreaRect) -> [f64; 4] {
+        [
+            self.origin.0 + f64::from(area.x) * self.scale,
+            self.origin.1 + f64::from(area.y) * self.scale,
+            f64::from(area.width) * self.scale,
+            f64::from(area.height) * self.scale,
+        ]
+    }
+
+    fn to_local(self, [x, y, width, height]: [f64; 4]) -> AreaRect {
+        AreaRect {
+            x: ((x - self.origin.0) / self.scale) as f32,
+            y: ((y - self.origin.1) / self.scale) as f32,
+            width: (width / self.scale) as f32,
+            height: (height / self.scale) as f32,
+        }
+    }
+}
+
+fn desktop_union(displays: &[[f64; 4]]) -> Option<[f64; 4]> {
+    let left = displays.iter().map(|d| d[0]).reduce(f64::min)?;
+    let top = displays.iter().map(|d| d[1]).reduce(f64::min)?;
+    let right = displays.iter().map(|d| d[0] + d[2]).reduce(f64::max)?;
+    let bottom = displays.iter().map(|d| d[1] + d[3]).reduce(f64::max)?;
+    Some([left, top, right - left, bottom - top])
+}
+
+fn area_space(frame: Option<DesktopFrame>, display_size: (f32, f32)) -> AreaRect {
+    if !cfg!(windows) {
+        return AreaRect::of_size(display_size);
+    }
+    let displays: Vec<[f64; 4]> = scap_targets::Display::list()
+        .iter()
+        .filter_map(|display| display.raw_handle().physical_bounds())
+        .map(|bounds| {
+            [
+                bounds.position().x(),
+                bounds.position().y(),
+                bounds.size().width(),
+                bounds.size().height(),
+            ]
+        })
+        .collect();
+    match (frame, desktop_union(&displays)) {
+        (Some(frame), Some(union)) if displays.len() > 1 => frame.to_local(union),
+        _ => AreaRect::of_size(display_size),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpanArea {
+    pub owner: DisplayId,
+    pub desktop: [f64; 4],
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,6 +835,7 @@ impl AreaHandle {
     }
 }
 
+#[derive(Clone, Copy)]
 enum AreaDrag {
     /// Drawing a fresh selection from an anchor point.
     Draw {
@@ -741,6 +867,8 @@ pub struct OverlayWindow {
     physical_size: Option<(u32, u32)>,
     refresh_rate: f64,
     focus: gpui::FocusHandle,
+    desktop_frame: Option<DesktopFrame>,
+    space: AreaRect,
     crop: Option<AreaRect>,
     drag: Option<AreaDrag>,
     screenshot_frame: magnifier::Capture,
@@ -817,8 +945,11 @@ impl OverlayWindow {
     ) -> Self {
         crate::theme::bind_window(window, cx);
         let theme = Theme::for_window(window, cx, false);
-        cx.observe_in(&select, window, |_, _, window, cx| repaint(window, cx))
-            .detach();
+        cx.observe_in(&select, window, |this, _, window, cx| {
+            this.yield_lost_span(cx);
+            repaint(window, cx)
+        })
+        .detach();
         let session = crate::session::RecordingSession::global(cx);
         let mut drawn_phase = session.read(cx).phase;
         cx.observe_in(&session, window, move |_, session, window, cx| {
@@ -868,11 +999,18 @@ impl OverlayWindow {
             });
 
         let area_screen = area_screen(display, cx);
-        let starting = starting_area(
-            &area_screen,
-            logical,
-            area_min_size(select.read(cx).purpose),
-        );
+        let desktop_frame = DesktopFrame::of(display);
+        let space = area_space(desktop_frame, logical);
+        let starting = starting_area(&area_screen, space, area_min_size(select.read(cx).purpose));
+        if starting
+            .bounds
+            .is_some_and(|bounds| bounds.extends_beyond(logical))
+        {
+            let overlay = cx.weak_entity();
+            cx.defer(move |cx| {
+                overlay.update(cx, |this, cx| this.publish_span(cx)).ok();
+            });
+        }
 
         Self {
             theme,
@@ -888,6 +1026,8 @@ impl OverlayWindow {
                 .map(|size| (size.width() as u32, size.height() as u32)),
             refresh_rate: display.refresh_rate(),
             focus: cx.focus_handle(),
+            desktop_frame,
+            space,
             crop: starting.bounds,
             drag: None,
             screenshot_frame: magnifier::Capture::Empty,
@@ -929,8 +1069,8 @@ impl OverlayWindow {
         if self.recording_area {
             return;
         }
-        self.crop = Some(crop.clamped(self.display_size));
-        self.sync_area_camera(cx);
+        self.crop = Some(crop.clamped_within(self.space_for(Some(crop))));
+        self.crop_changed(cx);
         cx.notify();
     }
 
@@ -976,6 +1116,7 @@ impl OverlayWindow {
                         id: window.id.clone(),
                     })
             }
+            TargetType::Area if self.foreign_span(cx).is_some() => None,
             TargetType::Area => self.crop.filter(|crop| crop.is_valid_for(min)).map(|crop| {
                 ScreenCaptureTarget::Area {
                     screen: self.display_id.clone(),
@@ -1058,6 +1199,87 @@ impl OverlayWindow {
         self.inline_camera = camera;
     }
 
+    fn crop_changed(&self, cx: &mut Context<Self>) {
+        self.publish_span(cx);
+        self.sync_area_camera(cx);
+    }
+
+    fn spans(&self, crop: Option<AreaRect>) -> bool {
+        crop.is_some_and(|crop| crop.extends_beyond(self.display_size))
+    }
+
+    fn space_for(&self, crop: Option<AreaRect>) -> AreaRect {
+        if self.spans(crop) {
+            self.space
+        } else {
+            AreaRect::of_size(self.display_size)
+        }
+    }
+
+    fn visible_part(&self, crop: AreaRect) -> AreaRect {
+        crop.intersected(self.display_size).unwrap_or(crop)
+    }
+
+    fn foreign_span(&self, cx: &App) -> Option<(AreaRect, bool)> {
+        let span = self.select.read(cx).span.as_ref()?;
+        if span.owner == self.display_id {
+            return None;
+        }
+        let local = self.desktop_frame?.to_local(span.desktop);
+        local
+            .intersected(self.display_size)
+            .map(|_| (local, span.locked))
+    }
+
+    fn publish_span(&self, cx: &mut Context<Self>) {
+        let owned = self
+            .select
+            .read(cx)
+            .span
+            .as_ref()
+            .is_some_and(|span| span.owner == self.display_id);
+        let next = self
+            .crop
+            .filter(|crop| crop.extends_beyond(self.display_size))
+            .zip(self.desktop_frame)
+            .map(|(crop, frame)| SpanArea {
+                owner: self.display_id.clone(),
+                desktop: frame.to_desktop(crop),
+                locked: self.area_locked,
+            });
+        if next.is_some() || owned {
+            self.select
+                .update(cx, |select, cx| select.set_span(next, cx));
+        }
+    }
+
+    fn claim_foreign_span(&mut self, cx: &mut Context<Self>) {
+        let Some((local, locked)) = self.foreign_span(cx) else {
+            return;
+        };
+        self.crop = Some(local);
+        self.reshape = None;
+        self.area_locked = locked;
+        if locked {
+            store_locked_area(Some((&self.area_screen, local)));
+        }
+        self.publish_span(cx);
+    }
+
+    fn yield_lost_span(&mut self, cx: &mut Context<Self>) {
+        let taken = self
+            .select
+            .read(cx)
+            .span
+            .as_ref()
+            .is_some_and(|span| span.owner != self.display_id);
+        if taken && self.drag.is_none() && self.spans(self.crop) {
+            self.crop = None;
+            self.reshape = None;
+            self.area_locked = false;
+        }
+    }
+
     fn sync_area_camera(&self, cx: &mut Context<Self>) {
         if self.select.read(cx).purpose == PickerPurpose::Screenshot {
             return;
@@ -1097,7 +1319,7 @@ impl Render for OverlayWindow {
             self.crop = self.crop.map(|crop| crop.clamped(display_size));
             self.drag = None;
             self.snap_guides.clear();
-            self.sync_area_camera(cx);
+            self.crop_changed(cx);
         }
         let mode = self.select.read(cx).mode;
         self.sync_screenshot_frame(window, cx);
@@ -1770,8 +1992,15 @@ impl OverlayWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let interacting = self.drag.is_some();
+        let foreign = (!interacting && !self.recording_area)
+            .then(|| self.foreign_span(cx))
+            .flatten();
         // `shouldShowOverlay = isInteracting() || isActiveDisplay()`.
-        let visible = self.recording_area || interacting || self.is_active_display(cx);
+        let visible = self.recording_area
+            || interacting
+            || foreign.is_some()
+            || self.spans(self.crop)
+            || self.is_active_display(cx);
         let crop = self.crop;
         let shown = self.displayed_crop(window);
         let min = area_min_size(self.select.read(cx).purpose);
@@ -1794,29 +2023,33 @@ impl OverlayWindow {
                             this.area_mouse_down(event.position, cx);
                         }),
                     )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                        this.area_mouse_move(
-                            event.position,
-                            snap_off(&event.modifiers),
-                            event.modifiers.shift,
-                            cx,
-                        );
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.area_mouse_up(
-                                event.position,
-                                snap_off(&event.modifiers),
-                                event.modifiers.shift,
-                                cx,
-                            );
-                        }),
-                    )
+                    .when(!interacting, |this| {
+                        this.on_mouse_move(cx.listener(
+                            |this, event: &MouseMoveEvent, _window, cx| {
+                                this.area_mouse_move(
+                                    event.position,
+                                    snap_off(&event.modifiers),
+                                    event.modifiers.shift,
+                                    cx,
+                                );
+                            },
+                        ))
+                    })
+                    .when(interacting, |this| this.child(self.drag_tracker(cx)))
             });
 
         if !visible {
             return root.invisible();
+        }
+
+        if let Some((slice, _)) = foreign {
+            return root
+                .children(scrim(
+                    Some(slice),
+                    self.display_size,
+                    self.theme.overlay.into(),
+                ))
+                .child(self.render_crop_region(slice, false));
         }
 
         if self.recording_area {
@@ -1873,13 +2106,56 @@ impl OverlayWindow {
         }
         root.child(match shown {
             Some(shown) => self.place_attached_bar(
-                BarTarget::Rect(shown),
+                BarTarget::Rect(self.visible_part(shown)),
                 self.render_bar(BarBody::Area { valid }, cx),
             ),
             None => {
                 self.place_attached_bar(BarTarget::Pending, self.render_bar(BarBody::AreaEmpty, cx))
             }
         })
+    }
+
+    fn drag_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let overlay = cx.entity().downgrade();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                let moving = overlay.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    moving
+                        .update(cx, |this, cx| {
+                            this.area_mouse_move(
+                                event.position,
+                                snap_off(&event.modifiers),
+                                event.modifiers.shift,
+                                cx,
+                            );
+                        })
+                        .ok();
+                });
+                let releasing = overlay.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        return;
+                    }
+                    releasing
+                        .update(cx, |this, cx| {
+                            this.area_mouse_up(
+                                event.position,
+                                snap_off(&event.modifiers),
+                                event.modifiers.shift,
+                                cx,
+                            );
+                        })
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     fn render_crop_region(&self, crop: AreaRect, interactive: bool) -> impl IntoElement {
@@ -2712,6 +2988,7 @@ impl OverlayWindow {
             return;
         }
         self.area_snap_to_ratio = stored_area_snap_to_ratio();
+        self.claim_foreign_span(cx);
         if self.area_locked {
             self.aspect_menu = None;
             cx.notify();
@@ -2757,7 +3034,7 @@ impl OverlayWindow {
                 })
             }
         };
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
     }
 
@@ -2785,8 +3062,41 @@ impl OverlayWindow {
             }
             return;
         };
-        let x = f32::from(position.x).clamp(0., self.display_size.0);
-        let y = f32::from(position.y).clamp(0., self.display_size.1);
+        let pointer = (f32::from(position.x), f32::from(position.y));
+        let started = match drag {
+            AreaDrag::Move { start, .. } | AreaDrag::Resize { start, .. } => Some(*start),
+            AreaDrag::Draw { .. } => None,
+        };
+        let outside = pointer.0 < 0.
+            || pointer.1 < 0.
+            || pointer.0 > self.display_size.0
+            || pointer.1 > self.display_size.1;
+        let spanning = cfg!(windows) && (outside || self.spans(started));
+        let space = if spanning {
+            self.space
+        } else {
+            AreaRect::of_size(self.display_size)
+        };
+        let free = free || spanning;
+        let size = (space.width, space.height);
+        let (ox, oy) = (space.x, space.y);
+        let x = (pointer.0 - ox).clamp(0., size.0);
+        let y = (pointer.1 - oy).clamp(0., size.1);
+        let translated = match *drag {
+            AreaDrag::Draw { anchor, previous } => AreaDrag::Draw {
+                anchor: (anchor.0 - ox, anchor.1 - oy),
+                previous,
+            },
+            AreaDrag::Move { grab, start } => AreaDrag::Move {
+                grab: (grab.0 - ox, grab.1 - oy),
+                start: start.offset(-ox, -oy),
+            },
+            AreaDrag::Resize { handle, start } => AreaDrag::Resize {
+                handle,
+                start: start.offset(-ox, -oy),
+            },
+        };
+        let drag = &translated;
 
         let start = match drag {
             AreaDrag::Resize { start, .. } => Some(*start),
@@ -2884,9 +3194,9 @@ impl OverlayWindow {
             }
         };
 
-        self.crop = Some(next);
+        self.crop = Some(next.offset(ox, oy));
         self.snap_guides = guides;
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
     }
 
@@ -2940,11 +3250,11 @@ impl OverlayWindow {
                     self.fit_area_to_window_at((f32::from(position.x), f32::from(position.y)), cx);
                 }
             } else {
-                self.crop = Some(crop.clamped(self.display_size));
+                self.crop = Some(crop.clamped_within(self.space_for(Some(crop))));
                 self.persist_area();
             }
         }
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         if matches!(drag, AreaDrag::Draw { .. })
             && !clicked
             && self.select.read(cx).purpose == PickerPurpose::Screenshot
@@ -2964,7 +3274,7 @@ impl OverlayWindow {
             AreaDrag::Move { start, .. } | AreaDrag::Resize { start, .. } => Some(start),
         };
         self.snap_guides.clear();
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
         true
     }
@@ -3120,22 +3430,16 @@ impl OverlayWindow {
             return false;
         };
         self.reshape = None;
+        let min = area_min_size(self.select.read(cx).purpose);
         self.crop = Some(if command {
-            area_resized_by(
-                crop,
-                (dx, dy),
-                area_min_size(self.select.read(cx).purpose),
-                self.display_size,
-            )
+            self.in_space(crop, |crop, size| {
+                area_resized_by(crop, (dx, dy), min, size)
+            })
         } else {
-            AreaRect {
-                x: crop.x + dx,
-                y: crop.y + dy,
-                ..crop
-            }
-            .clamped(self.display_size)
+            crop.offset(dx, dy)
+                .clamped_within(self.space_for(Some(crop)))
         });
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
         true
     }
@@ -3180,8 +3484,14 @@ impl OverlayWindow {
         crate::window_arrange::SIZES
             .into_iter()
             .filter_map(move |(name, width, height)| {
-                area_exact_size(self.crop, (width, height), scale, self.display_size)
-                    .map(|area| (name, width, height, area))
+                let space = self.space_for(self.crop);
+                area_exact_size(
+                    self.crop.map(|crop| crop.offset(-space.x, -space.y)),
+                    (width, height),
+                    scale,
+                    (space.width, space.height),
+                )
+                .map(|area| (name, width, height, area.offset(space.x, space.y)))
             })
     }
 
@@ -3253,9 +3563,9 @@ impl OverlayWindow {
             (None, _) => area_fill(self.display_size, None),
         };
         self.reshape = Some((from, Instant::now()));
-        self.crop = Some(to.clamped(self.display_size));
+        self.crop = Some(to.clamped_within(self.space_for(Some(to))));
         self.persist_area();
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
     }
 
@@ -3273,7 +3583,7 @@ impl OverlayWindow {
         }
         self.reshape = None;
         self.crop = None;
-        self.sync_area_camera(cx);
+        self.crop_changed(cx);
         cx.notify();
     }
 
@@ -3284,13 +3594,23 @@ impl OverlayWindow {
         self.area_ratio = ratio;
         store_area_ratio(ratio);
         if let (Some(ratio), Some(crop)) = (ratio, self.crop) {
-            self.reshape_area(
-                area_with_ratio(crop, ratio_value(ratio), self.display_size),
-                cx,
-            );
+            let reshaped = self.in_space(crop, |crop, size| {
+                area_with_ratio(crop, ratio_value(ratio), size)
+            });
+            self.reshape_area(reshaped, cx);
         } else {
             cx.notify();
         }
+    }
+
+    fn in_space(
+        &self,
+        crop: AreaRect,
+        reshape: impl FnOnce(AreaRect, (f32, f32)) -> AreaRect,
+    ) -> AreaRect {
+        let space = self.space_for(Some(crop));
+        reshape(crop.offset(-space.x, -space.y), (space.width, space.height))
+            .offset(space.x, space.y)
     }
 
     fn pixels_per_point(&self) -> f32 {
@@ -3313,8 +3633,8 @@ impl OverlayWindow {
         overlay_badge(&theme)
             .id("area-locked-badge")
             .absolute()
-            .left(px(crop.x + 8.))
-            .top(px(crop.y + 8.))
+            .left(px(self.visible_part(crop).x + 8.))
+            .top(px(self.visible_part(crop).y + 8.))
             .cursor_pointer()
             .tooltip(move |_, cx| {
                 crate::ui::Tooltip::new(&theme, SharedString::from(t!("Unlock area")))
@@ -3348,6 +3668,8 @@ impl OverlayWindow {
             )
             .to_string()
         };
+        let full = crop;
+        let crop = self.visible_part(crop);
         let badge = overlay_badge(&self.theme).absolute().when(!valid, |this| {
             this.bg(self.theme.danger)
                 .text_color(self.theme.danger_foreground)
@@ -3362,7 +3684,7 @@ impl OverlayWindow {
                     crop.bottom() - 32.
                 }))
                 .child(if valid {
-                    self.area_readout(crop)
+                    self.area_readout(full)
                 } else {
                     label
                 })
@@ -3845,6 +4167,75 @@ fn request_media_access(permission: crate::permissions::OSPermission, cx: &mut A
         });
     } else {
         access.update(cx, |access, cx| access.request(permission, cx));
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> AreaRect {
+        AreaRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn an_area_dragged_past_the_edge_maps_onto_a_neighbour_with_another_scale() {
+        let left = DesktopFrame {
+            origin: (0., 0.),
+            scale: 1.,
+        };
+        let right = DesktopFrame {
+            origin: (1920., 0.),
+            scale: 1.5,
+        };
+        let drawn_on_left = rect(1720., 100., 600., 300.);
+        let desktop = left.to_desktop(drawn_on_left);
+        assert_eq!(desktop, [1720., 100., 600., 300.]);
+        let on_right = right.to_local(desktop);
+        assert!((on_right.x - -200. / 1.5).abs() < 1e-3);
+        assert!((on_right.width - 400.).abs() < 1e-3);
+        let back = left.to_local(right.to_desktop(on_right));
+        assert!((back.x - drawn_on_left.x).abs() < 1e-3);
+        assert!((back.right() - drawn_on_left.right()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_space_an_area_may_take_is_the_whole_desktop() {
+        let union =
+            desktop_union(&[[0., 0., 1920., 1080.], [-1280., -200., 1280., 1024.]]).unwrap();
+        assert_eq!(union, [-1280., -200., 3200., 1280.]);
+        let frame = DesktopFrame {
+            origin: (0., 0.),
+            scale: 1.25,
+        };
+        assert_eq!(frame.to_local(union), rect(-1024., -160., 2560., 1024.));
+    }
+
+    #[test]
+    fn only_an_area_past_the_display_edge_spans() {
+        let display = (1920., 1080.);
+        assert!(!rect(0., 0., 1920., 1080.).extends_beyond(display));
+        assert!(!rect(-0.3, 0., 1920.2, 1080.).extends_beyond(display));
+        assert!(rect(1700., 0., 400., 300.).extends_beyond(display));
+        assert!(rect(100., -20., 400., 300.).extends_beyond(display));
+    }
+
+    #[test]
+    fn clamping_within_a_space_with_a_negative_origin_keeps_the_area_inside_it() {
+        let space = rect(-1280., -200., 3200., 1280.);
+        assert_eq!(
+            rect(-1500., 900., 600., 500.).clamped_within(space),
+            rect(-1280., 580., 600., 500.)
+        );
+        assert_eq!(
+            rect(100., 100., 600., 500.).clamped_within(space),
+            rect(100., 100., 600., 500.)
+        );
     }
 }
 

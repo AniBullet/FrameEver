@@ -137,6 +137,44 @@ mod tests {
         ((i * 7919 + 104_729) % (2 * max + 1)) - max
     }
 
+    fn merged(sources: &[(i64, i64)], seconds: i64) -> Vec<i64> {
+        let mut timestamps: Vec<i64> = sources
+            .iter()
+            .flat_map(|&(interval, phase)| {
+                (0..)
+                    .map(move |i| phase + i * interval)
+                    .take_while(move |ts| *ts < seconds * 1_000_000)
+            })
+            .collect();
+        timestamps.sort_unstable();
+        timestamps
+    }
+
+    fn largest_gap(admitted: &[i64]) -> i64 {
+        admitted.windows(2).map(|w| w[1] - w[0]).max().unwrap()
+    }
+
+    #[test]
+    fn two_displays_out_of_phase_still_record_at_the_nominal_rate() {
+        let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
+        let admitted = run_source(&mut gate, &merged(&[(16_667, 0), (16_667, 7_000)], 10));
+        assert!((595..=605).contains(&admitted.len()), "{}", admitted.len());
+        assert!(largest_gap(&admitted[60..]) < 2 * NOMINAL_60FPS);
+    }
+
+    #[test]
+    fn a_fast_and_a_slow_display_reach_a_high_nominal_rate() {
+        let nominal_120 = 8_333;
+        let mut gate = FrameCadenceGate::new(nominal_120);
+        let admitted = run_source(&mut gate, &merged(&[(6_944, 0), (16_667, 3_000)], 10));
+        assert!(
+            (1_190..=1_210).contains(&admitted.len()),
+            "{}",
+            admitted.len()
+        );
+        assert!(largest_gap(&admitted[120..]) < 2 * nominal_120);
+    }
+
     #[test]
     fn nominal_rate_source_is_never_dropped() {
         let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);

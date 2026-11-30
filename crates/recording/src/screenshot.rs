@@ -955,7 +955,63 @@ fn try_fast_capture(target: &ScreenCaptureTarget) -> Option<DynamicImage> {
     Some(image)
 }
 
+#[cfg(target_os = "windows")]
+fn stitch_span(
+    span: &crate::sources::screen_capture::span::SpanLayout<RgbImage>,
+) -> anyhow::Result<RgbImage> {
+    let mut canvas = RgbImage::new(span.width, span.height);
+    for piece in &span.pieces {
+        let source = piece.source;
+        let (x, y) = (source.x.max(0) as u32, source.y.max(0) as u32);
+        if x + source.width > piece.display.width() || y + source.height > piece.display.height() {
+            return Err(anyhow!(
+                "Display capture is smaller than its part of the area"
+            ));
+        }
+        let part = image::imageops::crop_imm(&piece.display, x, y, source.width, source.height);
+        image::imageops::replace(
+            &mut canvas,
+            &*part,
+            piece.dest_x as i64,
+            piece.dest_y as i64,
+        );
+    }
+    Ok(canvas)
+}
+
+#[cfg(target_os = "windows")]
+async fn capture_span_screenshot(
+    span: crate::sources::screen_capture::span::SpanLayout<scap_targets::Display>,
+) -> anyhow::Result<DynamicImage> {
+    let mut pieces = Vec::with_capacity(span.pieces.len());
+    for piece in span.pieces {
+        let image = Box::pin(capture_screenshot(ScreenCaptureTarget::Display {
+            id: piece.display.id(),
+        }))
+        .await?
+        .into_rgb8();
+        pieces.push(crate::sources::screen_capture::span::SpanPiece {
+            display: image,
+            source: piece.source,
+            dest_x: piece.dest_x,
+            dest_y: piece.dest_y,
+        });
+    }
+    let stitched = stitch_span(&crate::sources::screen_capture::span::SpanLayout {
+        width: span.width,
+        height: span.height,
+        pieces,
+    })?;
+    debug!("Windows cross-display area screenshot");
+    Ok(DynamicImage::ImageRgb8(stitched))
+}
+
 pub async fn capture_screenshot(target: ScreenCaptureTarget) -> anyhow::Result<DynamicImage> {
+    #[cfg(target_os = "windows")]
+    if let Some(span) = target.span() {
+        return capture_span_screenshot(span).await;
+    }
+
     #[cfg(target_os = "macos")]
     {
         if let Some(image) = try_fast_capture(&target) {
@@ -1726,5 +1782,41 @@ mod screenshot_pixel_tests {
                 median(after)
             );
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod span_screenshot_tests {
+    use super::*;
+    use crate::sources::screen_capture::span::{PixelRect, SpanLayout, SpanPiece};
+
+    #[test]
+    fn display_captures_are_cut_and_placed_into_the_area() {
+        let left = RgbImage::from_pixel(100, 50, image::Rgb([255, 0, 0]));
+        let right = RgbImage::from_pixel(80, 80, image::Rgb([0, 0, 255]));
+        let stitched = stitch_span(&SpanLayout {
+            width: 60,
+            height: 40,
+            pieces: vec![
+                SpanPiece {
+                    display: left,
+                    source: PixelRect::new(70, 20, 30, 30),
+                    dest_x: 0,
+                    dest_y: 0,
+                },
+                SpanPiece {
+                    display: right,
+                    source: PixelRect::new(0, 20, 30, 40),
+                    dest_x: 30,
+                    dest_y: 0,
+                },
+            ],
+        })
+        .unwrap();
+
+        assert_eq!(stitched.dimensions(), (60, 40));
+        assert_eq!(stitched.get_pixel(5, 5).0, [255, 0, 0]);
+        assert_eq!(stitched.get_pixel(5, 35).0, [0, 0, 0]);
+        assert_eq!(stitched.get_pixel(45, 35).0, [0, 0, 255]);
     }
 }

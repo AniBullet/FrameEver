@@ -1,9 +1,10 @@
 use crate::{
     AudioFrame, SetupCtx, output_pipeline,
     screen_capture::{
-        ScreenCaptureConfig, ScreenCaptureFormat,
+        ComposedFrame, ScreenCaptureConfig, ScreenCaptureFormat, SpanCompositor,
         cadence::FrameCadenceGate,
         frame_accounting::{FrameLossCarry, ScreenFrameAccounting},
+        span::{PixelRect, SpanLayout},
     },
 };
 use ::windows::Win32::Graphics::Direct3D11::{
@@ -100,6 +101,7 @@ impl ScreenCaptureFormat for Direct3DCapture {
 pub enum ScreenFrame {
     Captured(scap_direct3d::Frame),
     Scaled(ScaledScreenFrame),
+    Composed(ComposedFrame),
 }
 
 pub struct ScaledScreenFrame {
@@ -117,6 +119,7 @@ impl ScreenFrame {
         match self {
             ScreenFrame::Captured(frame) => frame.texture(),
             ScreenFrame::Scaled(scaled) => &scaled.texture,
+            ScreenFrame::Composed(composed) => composed.texture(),
         }
     }
 
@@ -124,6 +127,7 @@ impl ScreenFrame {
         match self {
             ScreenFrame::Captured(frame) => frame.width(),
             ScreenFrame::Scaled(scaled) => scaled.width,
+            ScreenFrame::Composed(composed) => composed.width(),
         }
     }
 
@@ -131,6 +135,7 @@ impl ScreenFrame {
         match self {
             ScreenFrame::Captured(frame) => frame.height(),
             ScreenFrame::Scaled(scaled) => scaled.height,
+            ScreenFrame::Composed(composed) => composed.height(),
         }
     }
 
@@ -140,6 +145,7 @@ impl ScreenFrame {
                 use scap_ffmpeg::AsFFmpeg;
                 frame.as_ffmpeg()
             }
+            ScreenFrame::Composed(composed) => composed.as_ffmpeg(),
             ScreenFrame::Scaled(scaled) => {
                 let ffmpeg_pixel = match scaled.pixel_format {
                     scap_direct3d::PixelFormat::R8G8B8A8Unorm => ffmpeg::format::Pixel::RGBA,
@@ -210,10 +216,36 @@ impl WindowsFrameScaler {
         self.state = None;
     }
 
-    fn scale_frame(&mut self, frame: &scap_direct3d::Frame) -> Option<ScreenFrame> {
-        let src_width = frame.width();
-        let src_height = frame.height();
+    fn scale_frame(&mut self, frame: &ScreenFrame) -> Option<ScreenFrame> {
+        match frame {
+            ScreenFrame::Captured(frame) => {
+                let buffer = frame.as_buffer().ok()?;
+                self.scale_pixels(
+                    buffer.width(),
+                    buffer.height(),
+                    buffer.data(),
+                    buffer.stride() as usize,
+                )
+            }
+            ScreenFrame::Composed(composed) => composed.with_pixels(|data, stride| {
+                self.scale_pixels(composed.width(), composed.height(), data, stride)
+            })?,
+            ScreenFrame::Scaled(scaled) => self.scale_pixels(
+                scaled.width,
+                scaled.height,
+                &scaled.pixel_data,
+                scaled.width as usize * 4,
+            ),
+        }
+    }
 
+    fn scale_pixels(
+        &mut self,
+        src_width: u32,
+        src_height: u32,
+        src_data: &[u8],
+        src_stride: usize,
+    ) -> Option<ScreenFrame> {
         let needs_reinit = self
             .state
             .as_ref()
@@ -243,9 +275,6 @@ impl WindowsFrameScaler {
             });
         }
 
-        let buffer = frame.as_buffer().ok()?;
-        let src_data = buffer.data();
-        let src_stride = buffer.stride() as usize;
         let row_length = (src_width * 4) as usize;
 
         let src_pixel = match self.pixel_format {
@@ -271,8 +300,6 @@ impl WindowsFrameScaler {
                     .copy_from_slice(&src_data[s_start..s_start + copy_len]);
             }
         }
-
-        drop(buffer);
 
         let state = self.state.as_mut()?;
         let mut dst_frame =
@@ -451,6 +478,11 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 video_info: self.video_info,
                 display_id: self.config.display.clone(),
                 window_id: self.config.window.clone(),
+                span: self
+                    .config
+                    .span
+                    .clone()
+                    .filter(|_| self.config.window.is_none()),
                 settings,
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
@@ -470,6 +502,7 @@ pub struct VideoSourceConfig {
     video_info: VideoInfo,
     display_id: DisplayId,
     window_id: Option<WindowId>,
+    span: Option<SpanLayout<DisplayId>>,
     settings: scap_direct3d::Settings,
     pub d3d_device: ID3D11Device,
     frame_accounting: Arc<ScreenFrameAccounting>,
@@ -551,16 +584,13 @@ struct CaptureClosureEvent {
 struct CreateCapturerParams<'a> {
     display_id: &'a DisplayId,
     window_id: Option<&'a WindowId>,
+    span: Option<&'a SpanLayout<DisplayId>>,
     settings: &'a scap_direct3d::Settings,
     d3d_device: &'a ID3D11Device,
     video_tx: &'a mpsc::Sender<VideoFrame>,
     video_frame_counter: &'a Arc<AtomicU32>,
     video_drop_counter: &'a Arc<AtomicU32>,
-    /// Decimated by the cadence gate: expected on high-refresh monitors,
-    /// tracked separately from drops so it never trips drop-rate health.
     video_decimated_counter: &'a Arc<AtomicU32>,
-    /// Nominal frame interval in QPC hundred-nanosecond units; `None`
-    /// disables rate capping.
     cadence_interval_hns: Option<i64>,
     expected_width: u32,
     expected_height: u32,
@@ -572,159 +602,381 @@ struct CreateCapturerParams<'a> {
     frame_accounting: Arc<ScreenFrameAccounting>,
 }
 
+struct FrameDelivery {
+    video_frame_counter: Arc<AtomicU32>,
+    video_drop_counter: Arc<AtomicU32>,
+    video_decimated_counter: Arc<AtomicU32>,
+    cadence_gate: Option<FrameCadenceGate>,
+    tx: mpsc::Sender<VideoFrame>,
+    expected_width: u32,
+    expected_height: u32,
+    frame_scaler: Arc<Mutex<WindowsFrameScaler>>,
+    scaling_logged: Arc<AtomicBool>,
+    scaled_frame_count: Arc<AtomicU32>,
+    stall_health_tx: output_pipeline::HealthSender,
+    first_frame: FirstScreenFrame,
+    frame_accounting: Arc<ScreenFrameAccounting>,
+}
+
+impl FrameDelivery {
+    fn new(params: &CreateCapturerParams) -> Self {
+        Self {
+            video_frame_counter: params.video_frame_counter.clone(),
+            video_drop_counter: params.video_drop_counter.clone(),
+            video_decimated_counter: params.video_decimated_counter.clone(),
+            cadence_gate: params.cadence_interval_hns.map(FrameCadenceGate::new),
+            tx: params.video_tx.clone(),
+            expected_width: params.expected_width,
+            expected_height: params.expected_height,
+            frame_scaler: params.frame_scaler.clone(),
+            scaling_logged: params.scaling_logged.clone(),
+            scaled_frame_count: params.scaled_frame_count.clone(),
+            stall_health_tx: params.stall_health_tx.clone(),
+            first_frame: params.first_frame.clone(),
+            frame_accounting: params.frame_accounting.clone(),
+        }
+    }
+
+    fn admit(&mut self, capture_time: i64) -> bool {
+        if let Some(gate) = self.cadence_gate.as_mut()
+            && !gate.admit(capture_time)
+        {
+            self.video_decimated_counter
+                .fetch_add(1, atomic::Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
+    fn drop_frame(&self) {
+        self.video_drop_counter
+            .fetch_add(1, atomic::Ordering::Relaxed);
+        self.frame_accounting
+            .record_callback_dropped(FrameLossCarry::default());
+    }
+
+    fn deliver(&mut self, capture_time: i64, frame: ScreenFrame) {
+        let timestamp =
+            Timestamp::PerformanceCounter(PerformanceCounterTimestamp::from_100ns(capture_time));
+        let frame_width = frame.width();
+        let frame_height = frame.height();
+        let expected_width = self.expected_width;
+        let expected_height = self.expected_height;
+
+        let screen_frame = if frame_width != expected_width || frame_height != expected_height {
+            let Ok(mut scaler_guard) = self.frame_scaler.lock() else {
+                self.drop_frame();
+                return;
+            };
+
+            if !self.scaling_logged.load(atomic::Ordering::Relaxed) {
+                info!(
+                    expected_width,
+                    expected_height,
+                    frame_width,
+                    frame_height,
+                    "Display resolution changed, scaling frames to match original dimensions"
+                );
+                self.scaling_logged.store(true, atomic::Ordering::Relaxed);
+            }
+
+            let scaled = scaler_guard.scale_frame(&frame);
+            drop(scaler_guard);
+            match scaled {
+                Some(scaled) => {
+                    let count = self
+                        .scaled_frame_count
+                        .fetch_add(1, atomic::Ordering::Relaxed)
+                        + 1;
+                    if count.is_multiple_of(300) {
+                        debug!(scaled_frames = count, "Scaling frames");
+                    }
+                    scaled
+                }
+                None => {
+                    self.drop_frame();
+                    return;
+                }
+            }
+        } else {
+            if self.scaling_logged.swap(false, atomic::Ordering::Relaxed) {
+                let count = self.scaled_frame_count.swap(0, atomic::Ordering::Relaxed);
+                info!(
+                    scaled_frames = count,
+                    "Display dimensions restored, resuming direct capture"
+                );
+                if let Ok(mut guard) = self.frame_scaler.lock() {
+                    guard.state = None;
+                }
+            }
+            frame
+        };
+
+        match output_pipeline::send_with_stall_budget_futures(
+            &mut self.tx,
+            VideoFrame {
+                frame: screen_frame,
+                timestamp,
+            },
+            "screen-video",
+            &self.stall_health_tx,
+        ) {
+            output_pipeline::StallSendOutcome::Sent => {
+                self.video_frame_counter
+                    .fetch_add(1, atomic::Ordering::Relaxed);
+                self.first_frame.complete(Ok(()));
+            }
+            output_pipeline::StallSendOutcome::StalledAndDropped { .. } => self.drop_frame(),
+            output_pipeline::StallSendOutcome::Disconnected => {
+                self.video_drop_counter
+                    .fetch_add(1, atomic::Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+struct SpanDelivery {
+    compositor: SpanCompositor,
+    delivery: FrameDelivery,
+    last_capture_time: Option<i64>,
+    waiting: SpanStartGate,
+}
+
+const SPAN_START_WAIT_HNS: i64 = 2_500_000;
+
+struct SpanStartGate {
+    unseen: Vec<bool>,
+    first_arrival: Option<i64>,
+}
+
+impl SpanStartGate {
+    fn new(pieces: usize) -> Self {
+        Self {
+            unseen: vec![true; pieces],
+            first_arrival: None,
+        }
+    }
+
+    fn ready(&mut self, piece: usize, capture_time: i64) -> bool {
+        if let Some(unseen) = self.unseen.get_mut(piece) {
+            *unseen = false;
+        }
+        let first = *self.first_arrival.get_or_insert(capture_time);
+        !self.unseen.contains(&true) || capture_time - first >= SPAN_START_WAIT_HNS
+    }
+}
+
+impl SpanDelivery {
+    fn arrive(
+        &mut self,
+        piece: usize,
+        frame: scap_direct3d::Frame,
+        dest_x: u32,
+        dest_y: u32,
+    ) -> windows::core::Result<()> {
+        let capture_time = frame.inner().SystemRelativeTime()?.Duration;
+        self.compositor.place(
+            frame.texture(),
+            frame.width(),
+            frame.height(),
+            dest_x,
+            dest_y,
+        );
+        drop(frame);
+        let capture_time = match self.last_capture_time {
+            Some(last) if capture_time <= last => last + 1,
+            _ => capture_time,
+        };
+        self.last_capture_time = Some(capture_time);
+        if !self.waiting.ready(piece, capture_time) || !self.delivery.admit(capture_time) {
+            return Ok(());
+        }
+        match self.compositor.compose() {
+            Ok(composed) => self
+                .delivery
+                .deliver(capture_time, ScreenFrame::Composed(composed)),
+            Err(error) => {
+                warn!(%error, "Failed to compose cross-display frame");
+                self.delivery.drop_frame();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn piece_crop(source: PixelRect) -> D3D11_BOX {
+    let left = source.x.max(0) as u32;
+    let top = source.y.max(0) as u32;
+    D3D11_BOX {
+        left,
+        top,
+        right: left + source.width,
+        bottom: top + source.height,
+        front: 0,
+        back: 1,
+    }
+}
+
+fn display_capture_item(
+    display_id: &DisplayId,
+) -> anyhow::Result<::windows::Graphics::Capture::GraphicsCaptureItem> {
+    Display::from_id(display_id)
+        .ok_or_else(|| anyhow!("Display not found for ID: {display_id:?}"))?
+        .raw_handle()
+        .try_as_capture_item()
+        .map_err(|e| anyhow!("Failed to create GraphicsCaptureItem: {e}"))
+}
+
+fn closed_callback(
+    params: &CreateCapturerParams,
+    error_tx: &mpsc::Sender<CaptureClosureEvent>,
+) -> impl FnMut() -> windows::core::Result<()> + Send + 'static {
+    let first_frame = params.first_frame.clone();
+    let mut err_tx = error_tx.clone();
+    let device_for_callback = params.d3d_device.clone();
+    move || {
+        let kind = classify_capture_closure(&device_for_callback);
+        let message = match kind {
+            CaptureClosureKind::DeviceRemoved { hresult } => {
+                format!("d3d11 device removed (hresult=0x{hresult:08x})")
+            }
+            CaptureClosureKind::TargetLost => "capture target lost".to_string(),
+            CaptureClosureKind::Transient => "capture closed".to_string(),
+        };
+        first_frame.complete(Err(message.clone()));
+        drop(err_tx.try_send(CaptureClosureEvent { kind, message }));
+        Ok(())
+    }
+}
+
+fn create_d3d_capturers(
+    params: &CreateCapturerParams,
+    error_tx: &mpsc::Sender<CaptureClosureEvent>,
+) -> anyhow::Result<Vec<scap_direct3d::Capturer>> {
+    match params.span {
+        Some(span) => create_span_capturers(params, span, error_tx),
+        None => create_d3d_capturer(params, error_tx).map(|capturer| vec![capturer]),
+    }
+}
+
+fn create_span_capturers(
+    params: &CreateCapturerParams,
+    span: &SpanLayout<DisplayId>,
+    error_tx: &mpsc::Sender<CaptureClosureEvent>,
+) -> anyhow::Result<Vec<scap_direct3d::Capturer>> {
+    let compositor = SpanCompositor::new(
+        params.d3d_device,
+        span.width,
+        span.height,
+        params.settings.pixel_format,
+    )
+    .map_err(|e| anyhow!("Failed to create cross-display canvas: {e}"))?;
+    info!(
+        width = span.width,
+        height = span.height,
+        displays = span.pieces.len(),
+        "Capturing an area across displays"
+    );
+    let shared = Arc::new(Mutex::new(SpanDelivery {
+        compositor,
+        delivery: FrameDelivery::new(params),
+        last_capture_time: None,
+        waiting: SpanStartGate::new(span.pieces.len()),
+    }));
+    span.pieces
+        .iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            let settings = scap_direct3d::Settings {
+                crop: Some(piece_crop(piece.source)),
+                ..params.settings.clone()
+            };
+            let shared = shared.clone();
+            let first_frame = params.first_frame.clone();
+            let (dest_x, dest_y) = (piece.dest_x, piece.dest_y);
+            scap_direct3d::Capturer::new(
+                display_capture_item(&piece.display)?,
+                settings,
+                move |frame| {
+                    let result = shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .arrive(index, frame, dest_x, dest_y);
+                    if let Err(error) = &result {
+                        first_frame
+                            .complete(Err(format!("Windows first screen frame failed: {error}")));
+                    }
+                    result
+                },
+                closed_callback(params, error_tx),
+                Some(params.d3d_device.clone()),
+            )
+            .map_err(|e| anyhow!("{e}"))
+        })
+        .collect()
+}
+
 fn create_d3d_capturer(
     params: &CreateCapturerParams,
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
 ) -> anyhow::Result<scap_direct3d::Capturer> {
-    let capture_item = if let Some(window_id) = params.window_id {
-        Window::from_id(window_id)
+    let capture_item = match params.window_id {
+        Some(window_id) => Window::from_id(window_id)
             .ok_or_else(|| anyhow!("Window not found for ID: {window_id:?}"))?
             .raw_handle()
             .try_as_capture_item()
-    } else {
-        Display::from_id(params.display_id)
-            .ok_or_else(|| anyhow!("Display not found for ID: {:?}", params.display_id))?
-            .raw_handle()
-            .try_as_capture_item()
-    }
-    .map_err(|e| anyhow!("Failed to create GraphicsCaptureItem: {e}"))?;
+            .map_err(|e| anyhow!("Failed to create GraphicsCaptureItem: {e}"))?,
+        None => display_capture_item(params.display_id)?,
+    };
 
+    let mut delivery = FrameDelivery::new(params);
+    let first_frame = params.first_frame.clone();
     scap_direct3d::Capturer::new(
         capture_item,
         params.settings.clone(),
-        {
-            let video_frame_counter = params.video_frame_counter.clone();
-            let video_drop_counter = params.video_drop_counter.clone();
-            let video_decimated_counter = params.video_decimated_counter.clone();
-            let mut cadence_gate = params.cadence_interval_hns.map(FrameCadenceGate::new);
-            let mut tx = params.video_tx.clone();
-            let expected_width = params.expected_width;
-            let expected_height = params.expected_height;
-            let frame_scaler = params.frame_scaler.clone();
-            let scaling_logged = params.scaling_logged.clone();
-            let scaled_frame_count = params.scaled_frame_count.clone();
-            let stall_health_tx = params.stall_health_tx.clone();
-            let first_frame = params.first_frame.clone();
-            let frame_accounting = params.frame_accounting.clone();
-            move |frame| {
-                let result = (|| {
+        move |frame| {
+            let result = (|| {
                 let capture_time = frame.inner().SystemRelativeTime()?;
                 if frame.width() == 0 || frame.height() == 0 {
-                    return Err(windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, "Empty screen frame"));
+                    return Err(windows::core::Error::new(
+                        windows::Win32::Foundation::E_INVALIDARG,
+                        "Empty screen frame",
+                    ));
                 }
-
-                if let Some(gate) = cadence_gate.as_mut()
-                    && !gate.admit(capture_time.Duration)
-                {
-                    video_decimated_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                    return Ok(());
-                }
-
-                let timestamp = Timestamp::PerformanceCounter(
-                    PerformanceCounterTimestamp::from_100ns(capture_time.Duration),
-                );
-
-                let frame_width = frame.width();
-                let frame_height = frame.height();
-
-                let screen_frame =
-                    if frame_width != expected_width || frame_height != expected_height {
-                        let Ok(mut scaler_guard) = frame_scaler.lock() else {
-                            video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                            frame_accounting.record_callback_dropped(FrameLossCarry::default());
-                            return Ok(());
-                        };
-
-                        if !scaling_logged.load(atomic::Ordering::Relaxed) {
-                            info!(
-                                expected_width,
-                                expected_height,
-                                frame_width,
-                                frame_height,
-                                "Display resolution changed, scaling frames to match original dimensions"
-                            );
-                            scaling_logged.store(true, atomic::Ordering::Relaxed);
-                        }
-
-                        match scaler_guard.scale_frame(&frame) {
-                            Some(scaled) => {
-                                let count =
-                                    scaled_frame_count.fetch_add(1, atomic::Ordering::Relaxed) + 1;
-                                if count.is_multiple_of(300) {
-                                    debug!(scaled_frames = count, "Scaling frames");
-                                }
-                                scaled
-                            }
-                            None => {
-                                video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                                frame_accounting.record_callback_dropped(FrameLossCarry::default());
-                                return Ok(());
-                            }
-                        }
-                    } else {
-                        if scaling_logged.swap(false, atomic::Ordering::Relaxed) {
-                            let count = scaled_frame_count.swap(0, atomic::Ordering::Relaxed);
-                            info!(
-                                scaled_frames = count,
-                                "Display dimensions restored, resuming direct capture"
-                            );
-                            if let Ok(mut guard) = frame_scaler.lock() {
-                                guard.state = None;
-                            }
-                        }
-                        ScreenFrame::Captured(frame)
-                    };
-
-                match output_pipeline::send_with_stall_budget_futures(
-                    &mut tx,
-                    VideoFrame {
-                        frame: screen_frame,
-                        timestamp,
-                    },
-                    "screen-video",
-                    &stall_health_tx,
-                ) {
-                    output_pipeline::StallSendOutcome::Sent => {
-                        video_frame_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                        first_frame.complete(Ok(()));
-                    }
-                    output_pipeline::StallSendOutcome::StalledAndDropped { .. } => {
-                        video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                        frame_accounting.record_callback_dropped(FrameLossCarry::default());
-                    }
-                    output_pipeline::StallSendOutcome::Disconnected => {
-                        video_drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                    }
+                if delivery.admit(capture_time.Duration) {
+                    delivery.deliver(capture_time.Duration, ScreenFrame::Captured(frame));
                 }
                 Ok(())
-                })();
-                if let Err(error) = &result {
-                    first_frame.complete(Err(format!("Windows first screen frame failed: {error}")));
-                }
-                result
+            })();
+            if let Err(error) = &result {
+                first_frame.complete(Err(format!("Windows first screen frame failed: {error}")));
             }
+            result
         },
-        {
-            let first_frame = params.first_frame.clone();
-            let mut err_tx = error_tx.clone();
-            let device_for_callback = params.d3d_device.clone();
-            move || {
-                let kind = classify_capture_closure(&device_for_callback);
-                let message = match kind {
-                    CaptureClosureKind::DeviceRemoved { hresult } => {
-                        format!("d3d11 device removed (hresult=0x{hresult:08x})")
-                    }
-                    CaptureClosureKind::TargetLost => "capture target lost".to_string(),
-                    CaptureClosureKind::Transient => "capture closed".to_string(),
-                };
-                first_frame.complete(Err(message.clone()));
-                drop(err_tx.try_send(CaptureClosureEvent { kind, message }));
-                Ok(())
-            }
-        },
+        closed_callback(params, error_tx),
         Some(params.d3d_device.clone()),
     )
     .map_err(|e| anyhow!("{e}"))
+}
+
+fn start_capturers(capturers: &mut [scap_direct3d::Capturer]) -> anyhow::Result<()> {
+    if capturers.is_empty() {
+        return Err(anyhow!("No capturer available"));
+    }
+    for capturer in capturers.iter_mut() {
+        capturer.start()?;
+    }
+    Ok(())
+}
+
+fn stop_capturers(capturers: &mut Vec<scap_direct3d::Capturer>) -> anyhow::Result<()> {
+    let mut result = Ok(());
+    for mut capturer in capturers.drain(..) {
+        if let Err(error) = capturer.stop() {
+            result = Err(error.into());
+        }
+    }
+    result
 }
 
 impl output_pipeline::VideoSource for VideoSource {
@@ -736,6 +988,7 @@ impl output_pipeline::VideoSource for VideoSource {
             video_info,
             display_id,
             window_id,
+            span,
             settings,
             d3d_device,
             frame_accounting,
@@ -796,6 +1049,7 @@ impl output_pipeline::VideoSource for VideoSource {
                         CreateCapturerParams {
                             display_id: &display_id,
                             window_id: window_id.as_ref(),
+                            span: span.as_ref(),
                             settings: &settings,
                             d3d_device: $device,
                             video_tx: &video_tx,
@@ -815,10 +1069,10 @@ impl output_pipeline::VideoSource for VideoSource {
                     };
                 }
 
-                let mut capturer = match create_d3d_capturer(&build_params!(&d3d_device), &error_tx) {
+                let mut capturers = match create_d3d_capturers(&build_params!(&d3d_device), &error_tx) {
                     Ok(c) => {
                         trace!("D3D capturer created successfully");
-                        Some(c)
+                        c
                     }
                     Err(e) => {
                         error!("Failed to create D3D capturer: {}", e);
@@ -892,10 +1146,7 @@ impl output_pipeline::VideoSource for VideoSource {
                 let drop_guard = cancel_token.drop_guard();
 
                 trace!("Starting D3D capturer");
-                let start_result = capturer
-                    .as_mut()
-                    .map(|c| c.start().map_err(Into::into))
-                    .unwrap_or(Err(anyhow!("No capturer available")));
+                let start_result = start_capturers(&mut capturers);
                 if let Err(ref e) = start_result {
                     error!("Failed to start D3D capturer: {}", e);
                 }
@@ -907,19 +1158,12 @@ impl output_pipeline::VideoSource for VideoSource {
                 loop {
                     match ctrl_rx.recv() {
                         Ok(VideoControl::Stop(reply)) => {
-                            if let Some(mut cap) = capturer.take() {
-                                let _ = reply.send(cap.stop().map_err(Into::into));
-                            } else {
-                                let _ = reply.send(Ok(()));
-                            }
+                            let _ = reply.send(stop_capturers(&mut capturers));
                             break;
                         }
                         Ok(VideoControl::RecreateDevice) => {
                             warn!("Recreating D3D device after device-lost");
-                            if let Some(mut old) = capturer.take() {
-                                let _ = old.stop();
-                                drop(old);
-                            }
+                            drop(stop_capturers(&mut capturers));
                             match crate::capture_pipeline::create_d3d_device() {
                                 Ok(new_device) => {
                                     info!("Recreated D3D device after device-lost");
@@ -938,8 +1182,8 @@ impl output_pipeline::VideoSource for VideoSource {
                                     continue;
                                 }
                             }
-                            match create_d3d_capturer(&build_params!(&d3d_device), &error_tx) {
-                                Ok(mut new_cap) => match new_cap.start() {
+                            match create_d3d_capturers(&build_params!(&d3d_device), &error_tx) {
+                                Ok(mut new_caps) => match start_capturers(&mut new_caps) {
                                     Ok(()) => {
                                         info!(
                                             "Windows screen capture resumed after device recreation"
@@ -948,7 +1192,7 @@ impl output_pipeline::VideoSource for VideoSource {
                                             &stats_health_tx,
                                             output_pipeline::PipelineHealthEvent::SourceRestarted,
                                         );
-                                        capturer = Some(new_cap);
+                                        capturers = new_caps;
                                     }
                                     Err(e) => {
                                         warn!(error = %e, "Failed to start capturer after device recreation");
@@ -973,13 +1217,10 @@ impl output_pipeline::VideoSource for VideoSource {
                                 &stats_health_tx,
                                 output_pipeline::PipelineHealthEvent::SourceRestarting,
                             );
-                            if let Some(mut old) = capturer.take() {
-                                let _ = old.stop();
-                                drop(old);
-                            }
+                            drop(stop_capturers(&mut capturers));
 
-                            match create_d3d_capturer(&build_params!(&d3d_device), &error_tx) {
-                                Ok(mut new_cap) => match new_cap.start() {
+                            match create_d3d_capturers(&build_params!(&d3d_device), &error_tx) {
+                                Ok(mut new_caps) => match start_capturers(&mut new_caps) {
                                     Ok(()) => {
                                         let count = restart_counter
                                             .fetch_add(1, atomic::Ordering::Relaxed)
@@ -992,7 +1233,7 @@ impl output_pipeline::VideoSource for VideoSource {
                                             &stats_health_tx,
                                             output_pipeline::PipelineHealthEvent::SourceRestarted,
                                         );
-                                        capturer = Some(new_cap);
+                                        capturers = new_caps;
                                     }
                                     Err(e) => {
                                         warn!(error = %e, "Failed to start restarted capturer");
@@ -1621,6 +1862,24 @@ impl output_pipeline::AudioSource for SystemAudioSource {
             warn!("system audio capturer pause failed: {err}");
         }
         async { Ok(()) }
+    }
+}
+
+#[cfg(test)]
+mod span_start_tests {
+    use super::*;
+
+    #[test]
+    fn composed_frames_wait_for_every_display_or_a_quarter_second() {
+        let mut gate = SpanStartGate::new(2);
+        assert!(!gate.ready(0, 1_000));
+        assert!(!gate.ready(0, 2_000));
+        assert!(gate.ready(1, 3_000));
+
+        let mut silent = SpanStartGate::new(2);
+        assert!(!silent.ready(0, 0));
+        assert!(!silent.ready(0, SPAN_START_WAIT_HNS - 1));
+        assert!(silent.ready(0, SPAN_START_WAIT_HNS));
     }
 }
 

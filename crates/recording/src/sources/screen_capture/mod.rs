@@ -10,7 +10,12 @@ use tracing::*;
 
 pub mod cadence;
 pub mod frame_accounting;
+pub mod span;
 
+#[cfg(target_os = "windows")]
+mod span_compositor;
+#[cfg(target_os = "windows")]
+pub use span_compositor::{ComposedFrame, SpanCompositor};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -72,6 +77,21 @@ pub enum ScreenCaptureTarget {
 impl ScreenCaptureTarget {
     pub fn is_audio_only(&self) -> bool {
         matches!(self, Self::AudioOnly)
+    }
+
+    #[cfg(windows)]
+    pub fn span(&self) -> Option<span::SpanLayout<Display>> {
+        let Self::Area { bounds, .. } = self else {
+            return None;
+        };
+        let display = self.display()?;
+        let crop = windows_area_crop(&display, *bounds)?;
+        display_span(&display, crop)
+    }
+
+    #[cfg(not(windows))]
+    pub fn span(&self) -> Option<span::SpanLayout<Display>> {
+        None
     }
 
     pub fn display(&self) -> Option<Display> {
@@ -165,13 +185,9 @@ impl ScreenCaptureTarget {
                 #[allow(clippy::needless_return)]
                 {
                     let display = self.display()?;
-                    let bounds = logical_area_to_physical_bounds(
-                        *bounds,
-                        display.logical_size()?,
-                        display.physical_size()?,
-                    )?;
-
-                    return Some(CursorCropBounds::new_windows(bounds));
+                    return Some(CursorCropBounds::new_windows(windows_area_crop(
+                        &display, *bounds,
+                    )?));
                 }
             }
             Self::CameraOnly | Self::AudioOnly => None,
@@ -198,14 +214,7 @@ impl ScreenCaptureTarget {
 
                 #[cfg(windows)]
                 {
-                    Some(
-                        logical_area_to_physical_bounds(
-                            *bounds,
-                            display.logical_size()?,
-                            display.physical_size()?,
-                        )?
-                        .size(),
-                    )
+                    Some(windows_area_crop(&display, *bounds)?.size())
                 }
             }
             Self::CameraOnly | Self::AudioOnly => None,
@@ -335,6 +344,8 @@ pub struct Config {
     crop_bounds: Option<CropBounds>,
     fps: u32,
     show_cursor: bool,
+    #[cfg(windows)]
+    span: Option<span::SpanLayout<DisplayId>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -393,6 +404,71 @@ pub(crate) fn window_crop_on_display(
     Some(PhysicalBounds::new(
         PhysicalPosition::new(x, y),
         PhysicalSize::new(width, height),
+    ))
+}
+
+#[cfg(windows)]
+pub fn pixel_rect(bounds: PhysicalBounds) -> span::PixelRect {
+    span::PixelRect::new(
+        bounds.position().x().round() as i32,
+        bounds.position().y().round() as i32,
+        bounds.size().width().round().max(0.0) as u32,
+        bounds.size().height().round().max(0.0) as u32,
+    )
+}
+
+#[cfg(windows)]
+pub fn display_span(display: &Display, crop: PhysicalBounds) -> Option<span::SpanLayout<Display>> {
+    let origin = display.raw_handle().physical_bounds()?.position();
+    let desktop = PhysicalBounds::new(
+        PhysicalPosition::new(
+            origin.x() + crop.position().x(),
+            origin.y() + crop.position().y(),
+        ),
+        crop.size(),
+    );
+    span::span_layout(
+        pixel_rect(desktop),
+        Display::list().into_iter().filter_map(|display| {
+            let bounds = display.raw_handle().physical_bounds()?;
+            Some((display, pixel_rect(bounds)))
+        }),
+    )
+}
+
+#[cfg(windows)]
+pub fn windows_area_crop(display: &Display, bounds: LogicalBounds) -> Option<PhysicalBounds> {
+    let logical = display.logical_size()?;
+    let physical = display.physical_size()?;
+    let unclamped = scaled_area(bounds, logical, physical)?;
+    if display_span(display, unclamped).is_some() {
+        return Some(unclamped);
+    }
+    logical_area_to_physical_bounds(bounds, logical, physical)
+}
+
+#[cfg(any(windows, test))]
+fn scaled_area(
+    bounds: LogicalBounds,
+    logical: LogicalSize,
+    physical: PhysicalSize,
+) -> Option<PhysicalBounds> {
+    let finite = [
+        bounds.position().x(),
+        bounds.position().y(),
+        bounds.size().width(),
+        bounds.size().height(),
+    ]
+    .iter()
+    .all(|v| v.is_finite());
+    if !finite || logical.width() <= 0.0 || logical.height() <= 0.0 {
+        return None;
+    }
+    let sx = physical.width() / logical.width();
+    let sy = physical.height() / logical.height();
+    Some(PhysicalBounds::new(
+        PhysicalPosition::new(bounds.position().x() * sx, bounds.position().y() * sy),
+        PhysicalSize::new(bounds.size().width() * sx, bounds.size().height() * sy),
     ))
 }
 
@@ -483,7 +559,23 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
     ) -> Result<Self, ScreenCaptureInitError> {
         frameever_fail::fail!("ScreenCaptureSource::init");
 
-        let fps = capture_fps(max_fps, display.refresh_rate());
+        #[cfg(windows)]
+        let span = crop_bounds
+            .filter(|_| window.is_none())
+            .and_then(|crop| display_span(&display, crop));
+        #[cfg(windows)]
+        let refresh_rate = span
+            .as_ref()
+            .map(|span| {
+                span.pieces
+                    .iter()
+                    .map(|piece| piece.display.refresh_rate())
+                    .fold(display.refresh_rate(), f64::max)
+            })
+            .unwrap_or_else(|| display.refresh_rate());
+        #[cfg(not(windows))]
+        let refresh_rate = display.refresh_rate();
+        let fps = capture_fps(max_fps, refresh_rate);
         #[cfg(target_os = "macos")]
         let crop_bounds = crop_bounds
             .map(|bounds| even_pixel_crop(bounds, display.raw_handle().scale().unwrap_or(1.0)));
@@ -502,7 +594,10 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
 
             #[cfg(target_os = "windows")]
             {
-                crop_bounds.map(|b| b.size().map(|v| (v / 2.0).floor() * 2.0))
+                match &span {
+                    Some(span) => Some(PhysicalSize::new(span.width as f64, span.height as f64)),
+                    None => crop_bounds.map(|b| b.size().map(|v| (v / 2.0).floor() * 2.0)),
+                }
             }
         }
         .or_else(|| display.physical_size())
@@ -535,6 +630,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
                 crop_bounds,
                 fps,
                 show_cursor,
+                #[cfg(windows)]
+                span: span.map(|span| span.map_displays(|display| display.id())),
             },
             video_info: VideoInfo::from_raw_ffmpeg(
                 TCaptureFormat::pixel_format(),
