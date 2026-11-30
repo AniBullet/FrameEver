@@ -61,6 +61,7 @@ const JOB_BAR: f32 = 4.;
 const SAVING_BAR_SHARE: f32 = 0.3;
 const SAVING_BAR_LOOP: Duration = Duration::from_millis(1400);
 const LIST_ROW: f32 = 34.;
+const TILE_CAPTION: f32 = TILE_PADDING * 2. + 2. + 6. + 40. + TILE_GAP;
 const VISUALS_BATCH: usize = 4;
 const LIST_GAP: f32 = 8.;
 const LIST_COLUMNS: [(Option<SortKey>, f32); 4] = [
@@ -790,6 +791,7 @@ pub(super) struct LibraryPage {
     surface_still: bool,
     layout_stale: bool,
     list: ListState,
+    scrollbar: ui::ScrollbarState,
     menu: Option<LibraryMenu>,
     menu_closed: Option<(LibraryMenu, Instant)>,
     slider: ui::SliderTrack,
@@ -843,6 +845,7 @@ impl LibraryPage {
             surface_still: false,
             layout_stale: false,
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            scrollbar: ui::ScrollbarState::default(),
             menu: None,
             menu_closed: None,
             slider: Default::default(),
@@ -980,6 +983,17 @@ pub(crate) fn job_percent(job: JobState) -> u64 {
     match job {
         JobState::Waiting => 0,
         JobState::Running { percent, .. } => percent,
+    }
+}
+
+fn tile_thumb_height(tile_width: f32) -> f32 {
+    ((tile_width - TILE_PADDING * 2. - 2.) * 9. / 16.).max(1.)
+}
+
+fn row_height_hint(state: &ViewState) -> Pixels {
+    match state.view {
+        ViewMode::List => px(LIST_ROW),
+        ViewMode::Grid => px(tile_thumb_height(state.tile_size) + TILE_CAPTION),
     }
 }
 
@@ -1233,7 +1247,8 @@ impl LibraryWindow {
         }
         if rows != page.rows {
             let top = page.list.logical_scroll_top();
-            page.list.reset(rows.len());
+            page.list
+                .reset_with_uniform_height(rows.len(), row_height_hint(&page.state));
             page.list.scroll_to(ListOffset {
                 item_ix: top.item_ix.min(rows.len().saturating_sub(1)),
                 offset_in_item: top.offset_in_item,
@@ -2733,6 +2748,11 @@ impl LibraryWindow {
                     .flex_1()
                     .size_full(),
                 )
+                .child(ui::Scrollbar::new(
+                    self.library.list.clone(),
+                    self.library.scrollbar.clone(),
+                    &self.theme,
+                ))
                 .children(sticky.filter(|_| !in_list).map(|group| {
                     div()
                         .absolute()
@@ -3068,7 +3088,7 @@ impl LibraryWindow {
         let theme = self.theme;
         let fresh = view::is_fresh(&self.library.fresh, &entry.path);
         let image = self.library_thumbnail(entry, window, cx);
-        let thumb_height = ((tile_width - TILE_PADDING * 2. - 2.) * 9. / 16.).max(1.);
+        let thumb_height = tile_thumb_height(tile_width);
         let mut meta = format!(
             "{} · {}",
             kind_label(entry.kind),
