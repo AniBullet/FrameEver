@@ -56,6 +56,35 @@ pub enum ExportDestination {
     Clipboard,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveTo {
+    Exports,
+    Picked,
+}
+
+fn export_path(
+    save_to: SaveTo,
+    name: &str,
+    suggested: &str,
+    extensions: &[&str],
+) -> Result<Option<PathBuf>, String> {
+    if let Some(path) = std::env::var_os("FRAMEEVER_GPUI_AUTO_EXPORT") {
+        return Ok(Some(PathBuf::from(path)));
+    }
+    if let (SaveTo::Exports, [extension]) = (save_to, extensions) {
+        return library::new_export_file(name, extension).map(Some);
+    }
+    let folder = library::export_dialog_folder();
+    #[cfg(target_os = "macos")]
+    {
+        platform::try_save_file_panel(Some(&folder), suggested, extensions)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(platform::save_file_panel_in(&folder, suggested, extensions))
+    }
+}
+
 impl ExportDestination {
     const ALL: &'static [Self] = &[Self::File, Self::Clipboard];
 
@@ -1194,6 +1223,10 @@ impl EditorWindow {
     }
 
     pub(crate) fn start_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_export_to(SaveTo::Exports, window, cx);
+    }
+
+    fn start_export_to(&mut self, save_to: SaveTo, window: &mut Window, cx: &mut Context<Self>) {
         let pretty_name = self
             .summary()
             .map(|summary| summary.pretty_name.clone())
@@ -1207,7 +1240,7 @@ impl EditorWindow {
             return;
         }
         if !ui.renders_video() {
-            self.start_file_export(pretty_name, window, cx);
+            self.start_file_export(pretty_name, save_to, window, cx);
             return;
         }
         let estimate = ui
@@ -1228,7 +1261,7 @@ impl EditorWindow {
         let project = self.project.clone();
         ui.cancel = Arc::new(AtomicBool::new(false));
         let cancel = ui.cancel.clone();
-        ui.phase = if destination == ExportDestination::File {
+        ui.phase = if destination == ExportDestination::File && save_to == SaveTo::Picked {
             ExportPhase::ChoosingFile
         } else {
             ExportPhase::Starting
@@ -1246,20 +1279,7 @@ impl EditorWindow {
         ui.export_task = Some(cx.spawn_in(window, async move |this, cx| {
             let save_path = if destination == ExportDestination::File {
                 let default = format!("{pretty_name}.{ext}");
-                let chosen: Result<Option<PathBuf>, String> = match std::env::var_os("FRAMEEVER_GPUI_AUTO_EXPORT") {
-                    Some(path) => Ok(Some(PathBuf::from(path))),
-                    None => {
-                        let folder = library::export_dialog_folder();
-                        #[cfg(target_os = "macos")]
-                        {
-                            platform::try_save_file_panel(Some(&folder), &default, &[ext])
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            Ok(platform::save_file_panel_in(&folder, &default, &[ext]))
-                        }
-                    }
-                };
+                let chosen = export_path(save_to, &pretty_name, &default, &[ext]);
                 if matches!(chosen, Ok(None)) {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(ui) = this.export.as_mut()
@@ -1320,6 +1340,7 @@ impl EditorWindow {
             }
 
             let notify_file_save = save_path.is_some();
+            let remember_folder = notify_file_save && save_to == SaveTo::Picked;
             let (progress_tx, progress_rx) = flume::unbounded::<(u32, u32)>();
             let export_cancel = cancel.clone();
             let export = gpui_tokio::Tokio::spawn(cx, async move {
@@ -1372,7 +1393,7 @@ impl EditorWindow {
                         library::record_export(
                             &record_project,
                             &library::export_record(path.clone(), ext, recorded_codec),
-                            notify_file_save,
+                            remember_folder,
                         );
                         if notify_file_save {
                             crate::app_sounds::play_notification();
@@ -1421,6 +1442,7 @@ impl EditorWindow {
     fn start_file_export(
         &mut self,
         pretty_name: String,
+        save_to: SaveTo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1463,7 +1485,15 @@ impl EditorWindow {
         let record_project = project_path.clone();
         ui.cancel = Arc::new(AtomicBool::new(false));
         let cancel = ui.cancel.clone();
-        ui.phase = ExportPhase::ChoosingFile;
+        let save_to = if extensions.len() == 1 {
+            save_to
+        } else {
+            SaveTo::Picked
+        };
+        ui.phase = match save_to {
+            SaveTo::Picked => ExportPhase::ChoosingFile,
+            SaveTo::Exports => ExportPhase::Starting,
+        };
         ui.error = None;
         ui.rendered = 0;
         ui.total_frames = 0;
@@ -1471,27 +1501,9 @@ impl EditorWindow {
         cx.notify();
 
         ui.export_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let chosen: Result<Option<PathBuf>, String> =
-                match std::env::var_os("FRAMEEVER_GPUI_AUTO_EXPORT") {
-                    Some(path) => Ok(Some(PathBuf::from(path))),
-                    None => {
-                        let parent = library::export_dialog_folder();
-                        #[cfg(target_os = "macos")]
-                        {
-                            platform::try_save_file_panel(Some(&parent), &suggested, &extensions)
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            Ok(platform::save_file_panel_in(
-                                &parent,
-                                &suggested,
-                                &extensions,
-                            ))
-                        }
-                    }
-                };
+            let chosen = export_path(save_to, &pretty_name, &suggested, &extensions);
             let (folder, remember_folder) = match chosen {
-                Ok(Some(path)) => (path, true),
+                Ok(Some(path)) => (path, save_to == SaveTo::Picked),
                 Ok(None) => {
                     let _ = this.update_in(cx, |this, window, cx| {
                         if let Some(ui) = this.export.as_mut()
@@ -2119,8 +2131,52 @@ impl EditorWindow {
                                 .child(t!("Choose at least one track.")),
                         )
                     })
-                    .child(self.export_cta(ui, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().child(self.export_cta(ui, cx)))
+                            .children(self.export_save_as(ui, cx)),
+                    ),
             )
+    }
+
+    fn export_save_as(&self, ui: &ExportUi, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let offered = ui.saves_to_file() && !ui.is_tracks();
+        offered.then(|| {
+            let theme = self.theme;
+            let editor = theme.editor;
+            let busy = !ui.can_start();
+            let label = t!("Save as…");
+            div()
+                .id("export-save-as")
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .flex_shrink_0()
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .bg(Hsla::from(editor.ctl))
+                .tooltip(move |_, cx| ui::Tooltip::new(&theme, label).view(cx))
+                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                .when(busy, |this| this.opacity(0.5))
+                .when(!busy, |this| {
+                    this.tab_index(0)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(Hsla::from(editor.ctl_hover)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_export_to(SaveTo::Picked, window, cx)
+                        }))
+                })
+                .child(
+                    svg()
+                        .path("icons/folder-open.svg")
+                        .size(px(16.))
+                        .text_color(Hsla::from(editor.text_1)),
+                )
+        })
     }
 
     fn export_cta(&self, ui: &ExportUi, cx: &mut Context<Self>) -> impl IntoElement {

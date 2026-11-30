@@ -132,6 +132,12 @@ pub fn export_record(path: PathBuf, format: &str, codec: Option<String>) -> Expo
     }
 }
 
+pub fn new_export_file(name: &str, extension: &str) -> Result<PathBuf, String> {
+    let exports = storage().exports_dir();
+    std::fs::create_dir_all(&exports).map_err(|error| error.to_string())?;
+    unique_export_path(&exports, name, extension)
+}
+
 pub fn unique_export_path(exports: &Path, name: &str, extension: &str) -> Result<PathBuf, String> {
     let name = sanitize_filename::sanitize(name);
     let name = name.trim();
