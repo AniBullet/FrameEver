@@ -2034,6 +2034,17 @@ impl OverlayWindow {
                                 );
                             },
                         ))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                                this.area_mouse_up(
+                                    event.position,
+                                    snap_off(&event.modifiers),
+                                    event.modifiers.shift,
+                                    cx,
+                                );
+                            }),
+                        )
                     })
                     .when(interacting, |this| this.child(self.drag_tracker(cx)))
             });

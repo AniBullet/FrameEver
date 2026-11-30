@@ -76,7 +76,7 @@ fn chapter_mark_badge(count: usize) -> Option<String> {
 }
 
 const OPTIONS_WIDTH: f32 = 300.;
-const CONFIRMATION_ROOM: f32 = 96.;
+const CONFIRMATION_ROOM: f32 = 104.;
 
 fn tabular_numerals() -> gpui::FontFeatures {
     gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
