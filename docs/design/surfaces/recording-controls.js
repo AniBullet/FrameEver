@@ -119,7 +119,7 @@ const askCard = (s) => {
 					),
 					L("Delete", "删除"),
 				];
-	return `<div class="pop ask-card" role="alertdialog"><b>${title}</b><p>${body}</p><div class="ask-actions"><button class="btn" data-a="ask-no">${L("Cancel", "取消")}</button><button class="btn danger" data-a="ask-yes">${verb}</button></div></div>`;
+	return `<div class="pop ask-card" role="alertdialog"><div class="ask-text"><b>${title}</b><p>${body}</p></div><div class="ask-actions"><button class="btn" data-a="ask-no">${L("Cancel", "取消")}</button><button class="btn danger" data-a="ask-yes">${verb}</button></div></div>`;
 };
 
 const busy = (s) =>

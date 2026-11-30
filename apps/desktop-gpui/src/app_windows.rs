@@ -6565,13 +6565,14 @@ fn resized_controls_bounds(
     height: f32,
     available: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
-    fit_window_bounds(
-        Bounds {
-            origin: point(current.origin.x, current.bottom() - px(height)),
-            size: size(current.size.width, px(height)),
-        },
-        inset_work_area(available),
-    )
+    let height = px(height).min(available.size.height);
+    Bounds {
+        origin: point(
+            current.origin.x,
+            (current.bottom() - height).max(available.origin.y),
+        ),
+        size: size(current.size.width, height),
+    }
 }
 
 pub(crate) fn fit_controls_height(
@@ -7334,6 +7335,38 @@ mod tests {
         let expanded = resized_controls_bounds(restored, 212., available);
         assert_eq!(expanded.bottom(), restored.bottom());
         assert_eq!(expanded.size.height, px(212.));
+    }
+
+    #[test]
+    fn a_card_opening_above_the_bar_never_moves_the_bar() {
+        let available = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1920.), px(1040.)),
+        };
+        for bar in [
+            Bounds {
+                origin: point(px(768.), px(980.)),
+                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
+            },
+            Bounds {
+                origin: point(px(0.), px(600.)),
+                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
+            },
+            Bounds {
+                origin: point(px(1920. - CONTROLS_WIDTH), px(4.)),
+                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
+            },
+        ] {
+            let grown = resized_controls_bounds(bar, 196., available);
+            assert_eq!(grown.size.height, px(196.));
+            assert_eq!(grown.origin.x, bar.origin.x);
+            if bar.bottom() - px(196.) >= available.origin.y {
+                assert_eq!(grown.bottom(), bar.bottom());
+            }
+            let shrunk = resized_controls_bounds(grown, CONTROLS_BAR_HEIGHT, available);
+            assert_eq!(shrunk.origin.x, bar.origin.x);
+            assert_eq!(shrunk.bottom(), grown.bottom());
+        }
     }
 
     #[test]

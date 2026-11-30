@@ -215,7 +215,6 @@
 	align-items: center;
 	gap: 6px;
 	padding: 0 6px;
-	min-width: 68px;
 	font-weight: 500;
 	white-space: nowrap;
 }
@@ -275,7 +274,15 @@
 }
 
 .ask-card {
-	padding: 12px;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+}
+
+.ask-text {
+	flex: 1;
+	min-width: 0;
 }
 
 .ask-card b {
@@ -283,14 +290,15 @@
 }
 
 .ask-card p {
-	margin: 4px 0 12px;
+	margin: 2px 0 0;
+	font-size: 12px;
 	color: var(--muted-foreground);
 	line-height: var(--line-small);
 }
 
 .ask-actions {
 	display: flex;
-	justify-content: flex-end;
+	flex-shrink: 0;
 	gap: 8px;
 }
 

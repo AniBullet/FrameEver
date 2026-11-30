@@ -76,7 +76,11 @@ fn chapter_mark_badge(count: usize) -> Option<String> {
 }
 
 const OPTIONS_WIDTH: f32 = 300.;
-const TIME_MIN_WIDTH: f32 = 68.;
+const CONFIRMATION_ROOM: f32 = 96.;
+
+fn tabular_numerals() -> gpui::FontFeatures {
+    gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
+}
 
 fn source_label(target: &ScreenCaptureTarget) -> Option<&'static str> {
     match target {
@@ -296,7 +300,7 @@ impl ControlsWindow {
         let height = crate::app_windows::controls_window_height(false, self.options_open)
             + issue_room
             + if self.confirmation.is_some() {
-                152.
+                CONFIRMATION_ROOM
             } else {
                 0.
             }
@@ -836,8 +840,9 @@ impl ControlsWindow {
             session.auto_stop_countdown(),
         );
         div()
-            .min_w(px(TIME_MIN_WIDTH))
-            .truncate()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .font_features(tabular_numerals())
             .px(px(6.))
             .flex()
             .items_center()
@@ -1277,26 +1282,40 @@ impl ControlsWindow {
         };
         div()
             .id("recording-confirmation")
-            .max_h(px(144.))
+            .max_h(px(CONFIRMATION_ROOM - 8.))
             .flex_shrink_0()
             .w_full()
-            .p(px(12.))
+            .px(px(12.))
+            .py(px(10.))
             .mb(px(8.))
             .rounded(px(12.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
             .flex()
-            .flex_col()
-            .gap(px(8.))
+            .items_center()
+            .gap(px(12.))
             .text_size(px(13.))
             .text_color(theme.foreground)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().text_color(theme.muted_foreground).child(message))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .justify_end()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(message),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
                     .gap(px(8.))
                     .child(
                         self.ringed_button(
