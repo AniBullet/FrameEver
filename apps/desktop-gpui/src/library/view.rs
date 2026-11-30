@@ -59,7 +59,9 @@ impl StatusFilter {
             Self::Exported => entry.exported(),
             Self::NotExported => entry.kind != MediaKind::Screenshot && !entry.exported(),
             Self::CompressedCopy => entry.compression != Compression::None,
-            Self::CompressedOnly => entry.compression == Compression::CompressedOnly,
+            Self::CompressedOnly => {
+                matches!(entry.compression, Compression::CompressedOnly { .. })
+            }
         }
     }
 }
@@ -190,8 +192,30 @@ impl ViewState {
 pub enum Compression {
     #[default]
     None,
-    CompressedCopy,
-    CompressedOnly,
+    CompressedCopy {
+        playing: bool,
+        saving_percent: Option<u64>,
+    },
+    CompressedOnly {
+        saving_percent: Option<u64>,
+    },
+}
+
+impl Compression {
+    pub fn plays_compressed(self) -> bool {
+        matches!(
+            self,
+            Self::CompressedCopy { playing: true, .. } | Self::CompressedOnly { .. }
+        )
+    }
+
+    pub fn saving_percent(self) -> Option<u64> {
+        match self {
+            Self::None => None,
+            Self::CompressedCopy { saving_percent, .. }
+            | Self::CompressedOnly { saving_percent } => saving_percent,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -793,7 +817,10 @@ mod tests {
             Entry {
                 size: 100,
                 duration: Some(300.),
-                compression: Compression::CompressedCopy,
+                compression: Compression::CompressedCopy {
+                    playing: false,
+                    saving_percent: Some(60),
+                },
                 ..entry("Bug", MediaKind::Instant, noon_on(4, 11))
             },
             Entry {
@@ -804,7 +831,9 @@ mod tests {
             Entry {
                 size: 400,
                 duration: Some(200.),
-                compression: Compression::CompressedOnly,
+                compression: Compression::CompressedOnly {
+                    saving_percent: None,
+                },
                 ..entry("Archive", MediaKind::Instant, noon_on(12, 10))
             },
         ]

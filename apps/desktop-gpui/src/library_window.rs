@@ -33,8 +33,9 @@ use crate::{
         self, MediaKind,
         compress_queue::{Change, JobState, compressions},
         view::{
-            self, Clock, DateGroup, DayLabel, Entry, LibraryView, Row, Selection, SortDirection,
-            SortKey, StatusFilter, Step, Surface, TILE_GAP, Tab, ViewMode, ViewState,
+            self, Clock, Compression, DateGroup, DayLabel, Entry, LibraryView, Row, Selection,
+            SortDirection, SortKey, StatusFilter, Step, Surface, TILE_GAP, Tab, ViewMode,
+            ViewState,
         },
         watch::LibraryWatcher,
     },
@@ -3050,14 +3051,24 @@ impl LibraryWindow {
                         "library-row-name",
                         entry.name.clone(),
                     ))
-                    .when(entry.exported(), |this| {
+                    .when_some(compressed_label(entry.compression), |this, label| {
                         this.child(
-                            svg()
-                                .path("icons/check.svg")
-                                .size(px(14.))
+                            div()
                                 .flex_shrink_0()
-                                .text_color(theme.muted_foreground),
+                                .px(px(5.))
+                                .rounded(px(3.))
+                                .bg(theme.muted)
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(label),
                         )
+                    })
+                    .when(entry.exported(), |this| {
+                        this.child(exported_mark(
+                            &theme,
+                            "library-row-exported",
+                            theme.muted_foreground.into(),
+                        ))
                     }),
             )
             .children(
@@ -3166,6 +3177,9 @@ impl LibraryWindow {
                                     .size(px(14.))
                                     .text_color(gpui::white()),
                             )
+                            .when_some(compressed_label(entry.compression), |this, label| {
+                                this.child(div().px(px(2.)).child(label))
+                            })
                             .when(pinned, |this| {
                                 this.child(
                                     svg()
@@ -3199,14 +3213,9 @@ impl LibraryWindow {
                         )
                     })
                     .when(entry.rebuilt.is_none() && entry.exported(), |this| {
-                        this.child(
-                            tile_corner(&theme).top(px(4.)).right(px(4.)).child(
-                                svg()
-                                    .path("icons/check.svg")
-                                    .size(px(14.))
-                                    .text_color(gpui::white()),
-                            ),
-                        )
+                        this.child(tile_corner(&theme).top(px(4.)).right(px(4.)).child(
+                            exported_mark(&theme, "library-tile-exported", gpui::white().into()),
+                        ))
                     })
                     .when_some(entry.duration, |this, duration| {
                         this.child(
@@ -3459,6 +3468,30 @@ fn saving_bar(theme: &Theme, animated: bool) -> gpui::Div {
         .overflow_hidden()
         .bg(theme.muted)
         .child(bar)
+}
+
+fn compressed_label(compression: Compression) -> Option<SharedString> {
+    compression
+        .plays_compressed()
+        .then(|| match compression.saving_percent() {
+            Some(percent) => t!("Compressed −{percent}%", percent = percent).into(),
+            None => t!("Compressed video").into(),
+        })
+}
+
+fn exported_mark(theme: &Theme, id: &'static str, color: Hsla) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .tooltip(move |_, cx| ui::Tooltip::new(&theme, t!("Exported")).view(cx))
+        .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+        .child(
+            svg()
+                .path("icons/check.svg")
+                .size(px(14.))
+                .text_color(color),
+        )
 }
 
 fn tile_corner(theme: &Theme) -> gpui::Div {

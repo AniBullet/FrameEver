@@ -31,7 +31,8 @@ struct Item {
 }
 
 fn has_two_versions(entry: &Entry) -> bool {
-    entry.kind == MediaKind::Instant && entry.compression == Compression::CompressedCopy
+    entry.kind == MediaKind::Instant
+        && matches!(entry.compression, Compression::CompressedCopy { .. })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

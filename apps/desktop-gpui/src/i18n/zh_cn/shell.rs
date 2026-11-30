@@ -121,6 +121,9 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Not exported", "未导出"),
     ("Has a compressed copy", "有压缩副本"),
     ("Compressed copy only", "只剩压缩副本"),
+    ("Compressed −{percent}%", "已压缩 −{percent}%"),
+    ("Compressed video", "已压缩"),
+    ("Compressed, original deleted", "已压缩，原版已删除"),
     ("Clear filters", "清除筛选"),
     ("This week", "本周"),
     (

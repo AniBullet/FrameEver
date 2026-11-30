@@ -756,10 +756,40 @@ impl LibraryWindow {
         )
     }
 
+    fn render_detail_compressed_only(&self, original: Option<u64>, compressed: u64) -> gpui::Div {
+        let theme = self.theme;
+        let sizes = match original {
+            Some(original) => format!(
+                "{} → {} · −{}%",
+                view::format_size(original),
+                view::format_size(compressed),
+                saved_percent(original, compressed)
+            ),
+            None => view::format_size(compressed),
+        };
+        div().child(self.subhead(t!("Version"))).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_size(px(12.))
+                .child(
+                    div()
+                        .text_color(theme.foreground)
+                        .child(t!("Compressed, original deleted")),
+                )
+                .child(div().text_color(theme.muted_foreground).child(sizes)),
+        )
+    }
+
     fn render_detail_versions(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let theme = self.theme;
         let (original, compressed, using_compressed) = match self.library.detail.details.versions? {
             VideoVersions::Single { .. } => return None,
+            VideoVersions::CompressedOnly {
+                original,
+                compressed,
+            } => return Some(self.render_detail_compressed_only(original, compressed)),
             VideoVersions::CompressedCopy {
                 original,
                 compressed,

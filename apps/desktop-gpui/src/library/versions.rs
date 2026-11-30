@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use frameever_export::versions::{COMPRESSED, CompressError, ORIGINAL, ORIGINAL_DELETED, OUTPUT};
-pub use frameever_export::versions::{VideoVersions, compressed_only, video_versions};
+use frameever_export::versions::{
+    COMPRESSED, CompressError, ORIGINAL, ORIGINAL_DELETED, OUTPUT, mark_original_deleted,
+};
+pub use frameever_export::versions::{VideoVersions, video_versions};
 
 pub fn compress(bundle: &Path, progress: impl FnMut(u64, u64) -> bool) -> Result<PathBuf, String> {
     frameever_export::versions::compress(bundle, progress).map_err(|error| match error {
@@ -105,6 +107,13 @@ pub fn delete_version_with(
 ) -> Result<DeletedVersion, String> {
     super::player::release(bundle);
     let was_using_compressed = using_compressed(bundle);
+    let original_size = match video_versions(bundle) {
+        Some(
+            VideoVersions::CompressedCopy { original, .. }
+            | VideoVersions::UsingCompressed { original, .. },
+        ) => Some(original),
+        _ => None,
+    };
     settle_on(bundle, version == Version::Original).map_err(|error| error.to_string())?;
     if let Err(error) = delete(&bundle.join(version_file(version))) {
         if let Err(error) = settle_on(bundle, was_using_compressed) {
@@ -113,7 +122,7 @@ pub fn delete_version_with(
         return Err(error);
     }
     if version == Version::Original {
-        std::fs::write(bundle.join(ORIGINAL_DELETED), b"").map_err(|error| error.to_string())?;
+        mark_original_deleted(bundle, original_size).map_err(|error| error.to_string())?;
     }
     Ok(DeletedVersion {
         bundle: bundle.to_path_buf(),
@@ -185,7 +194,10 @@ mod tests {
         assert_eq!(output(&dir), b"small");
         assert_eq!(
             video_versions(dir.path()),
-            Some(VideoVersions::Single { size: 5 })
+            Some(VideoVersions::CompressedOnly {
+                original: Some(14),
+                compressed: 5
+            })
         );
     }
 
@@ -226,9 +238,14 @@ mod tests {
     fn deleting_the_original_leaves_a_project_known_as_compressed_only() {
         let dir = bundle(b"original-video");
         std::fs::write(dir.path().join(COMPRESSED), b"small").unwrap();
-        assert!(!compressed_only(dir.path()));
         delete_original(dir.path()).unwrap();
-        assert!(compressed_only(dir.path()));
+        assert_eq!(
+            video_versions(dir.path()),
+            Some(VideoVersions::CompressedOnly {
+                original: Some(14),
+                compressed: 5
+            })
+        );
     }
 
     #[test]
@@ -273,18 +290,18 @@ mod tests {
                     Version::Original => b"small",
                 };
                 assert_eq!(output(&dir), kept);
-                assert_eq!(
-                    video_versions(dir.path()),
-                    Some(VideoVersions::Single {
-                        size: kept.len() as u64
-                    })
-                );
-                assert_eq!(compressed_only(dir.path()), version == Version::Original);
+                let left = match version {
+                    Version::Compressed => VideoVersions::Single { size: 14 },
+                    Version::Original => VideoVersions::CompressedOnly {
+                        original: Some(14),
+                        compressed: 5,
+                    },
+                };
+                assert_eq!(video_versions(dir.path()), Some(left));
 
                 undo(&deleted, &aside);
                 assert_eq!(video_versions(dir.path()), before);
                 assert_eq!(output(&dir), shown);
-                assert!(!compressed_only(dir.path()));
             }
         }
     }
@@ -303,7 +320,6 @@ mod tests {
                     delete_version_with(dir.path(), version, |_| Err("in use".to_string()));
                 assert_eq!(result, Err("in use".to_string()));
                 assert_eq!(video_versions(dir.path()), before);
-                assert!(!compressed_only(dir.path()));
             }
         }
     }

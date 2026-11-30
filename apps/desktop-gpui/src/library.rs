@@ -51,8 +51,7 @@ pub mod watch;
 pub use frameever_utils::storage::remove_export;
 pub use recycle::Deleted;
 pub use versions::{
-    Version, VideoVersions, compressed_only, delete_original, restore_original, use_compressed,
-    video_versions,
+    Version, VideoVersions, delete_original, restore_original, use_compressed, video_versions,
 };
 
 /// `RECENT_MEDIA_LIMIT` in `new-main/index.tsx:129`.
@@ -615,18 +614,27 @@ pub fn project_details(entry: &view::Entry) -> ProjectDetails {
     }
 }
 
+fn compression_of(versions: Option<VideoVersions>) -> view::Compression {
+    let saving_percent = versions.and_then(VideoVersions::saving_percent);
+    match versions {
+        Some(VideoVersions::CompressedCopy { .. }) => view::Compression::CompressedCopy {
+            playing: false,
+            saving_percent,
+        },
+        Some(VideoVersions::UsingCompressed { .. }) => view::Compression::CompressedCopy {
+            playing: true,
+            saving_percent,
+        },
+        Some(VideoVersions::CompressedOnly { .. }) => {
+            view::Compression::CompressedOnly { saving_percent }
+        }
+        Some(VideoVersions::Single { .. }) | None => view::Compression::None,
+    }
+}
+
 fn recording_entry(item: RecordingItem, active_recording: Option<&Path>) -> view::Entry {
-    let compression = match item.versions {
-        Some(VideoVersions::CompressedCopy { .. } | VideoVersions::UsingCompressed { .. }) => {
-            view::Compression::CompressedCopy
-        }
-        _ if item.mode == RecordingMode::Instant && compressed_only(&item.path) => {
-            view::Compression::CompressedOnly
-        }
-        _ => view::Compression::None,
-    };
-    let compressible = compression == view::Compression::None
-        && matches!(item.versions, Some(VideoVersions::Single { .. }));
+    let compression = compression_of(item.versions);
+    let compressible = matches!(item.versions, Some(VideoVersions::Single { .. }));
     view::Entry {
         compressible,
         kind: match item.mode {

@@ -10,9 +10,21 @@ static ONE_COMPRESSION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new((
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoVersions {
-    Single { size: u64 },
-    CompressedCopy { original: u64, compressed: u64 },
-    UsingCompressed { original: u64, compressed: u64 },
+    Single {
+        size: u64,
+    },
+    CompressedCopy {
+        original: u64,
+        compressed: u64,
+    },
+    UsingCompressed {
+        original: u64,
+        compressed: u64,
+    },
+    CompressedOnly {
+        original: Option<u64>,
+        compressed: u64,
+    },
 }
 
 impl VideoVersions {
@@ -27,6 +39,10 @@ impl VideoVersions {
                 original,
                 compressed,
             } => Some((original, compressed)),
+            Self::CompressedOnly {
+                original,
+                compressed,
+            } => original.map(|original| (original, compressed)),
         }
     }
 
@@ -57,6 +73,12 @@ pub fn video_versions(bundle: &Path) -> Option<VideoVersions> {
             compressed: output,
         });
     }
+    if let Some(original) = deleted_original(bundle) {
+        return Some(VideoVersions::CompressedOnly {
+            original,
+            compressed: output,
+        });
+    }
     if let Some(compressed) = size_of(&bundle.join(COMPRESSED)) {
         return Some(VideoVersions::CompressedCopy {
             original: output,
@@ -66,8 +88,16 @@ pub fn video_versions(bundle: &Path) -> Option<VideoVersions> {
     Some(VideoVersions::Single { size: output })
 }
 
-pub fn compressed_only(bundle: &Path) -> bool {
-    bundle.join(ORIGINAL_DELETED).is_file()
+fn deleted_original(bundle: &Path) -> Option<Option<u64>> {
+    let marker = std::fs::read_to_string(bundle.join(ORIGINAL_DELETED)).ok()?;
+    Some(marker.trim().parse().ok())
+}
+
+pub fn mark_original_deleted(bundle: &Path, original_size: Option<u64>) -> std::io::Result<()> {
+    let marker = original_size
+        .map(|size| size.to_string())
+        .unwrap_or_default();
+    std::fs::write(bundle.join(ORIGINAL_DELETED), marker)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,9 +113,7 @@ pub fn compress(
     let _turn = ONE_COMPRESSION_AT_A_TIME
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if !matches!(video_versions(bundle), Some(VideoVersions::Single { .. }))
-        || compressed_only(bundle)
-    {
+    if !matches!(video_versions(bundle), Some(VideoVersions::Single { .. })) {
         return Err(CompressError::AlreadyCompressed);
     }
     let staging = bundle.join(COMPRESSING);
@@ -111,8 +139,9 @@ pub fn keep_only_compressed(bundle: &Path) -> std::io::Result<()> {
             return Err(error);
         }
     }
+    let original = size_of(&bundle.join(ORIGINAL));
     std::fs::remove_file(bundle.join(ORIGINAL))?;
-    std::fs::write(bundle.join(ORIGINAL_DELETED), b"")
+    mark_original_deleted(bundle, original)
 }
 
 #[cfg(test)]
@@ -151,6 +180,41 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join(OUTPUT)).unwrap(), b"small");
         assert!(!dir.path().join(ORIGINAL).exists());
         assert!(!dir.path().join(COMPRESSED).exists());
-        assert!(compressed_only(dir.path()));
+        assert!(matches!(
+            video_versions(dir.path()),
+            Some(VideoVersions::CompressedOnly { .. })
+        ));
+    }
+
+    #[test]
+    fn a_recording_left_with_only_its_compressed_copy_still_knows_how_much_it_saved() {
+        let dir = bundle(b"original-video");
+        std::fs::write(dir.path().join(COMPRESSED), b"small").unwrap();
+        keep_only_compressed(dir.path()).unwrap();
+        let only = video_versions(dir.path()).unwrap();
+        assert_eq!(
+            only,
+            VideoVersions::CompressedOnly {
+                original: Some(14),
+                compressed: 5
+            }
+        );
+        assert_eq!(only.saving_percent(), Some(64));
+        assert_eq!(only.saved(), 9);
+    }
+
+    #[test]
+    fn an_original_deleted_before_its_size_was_kept_is_still_compressed_only() {
+        let dir = bundle(b"small");
+        std::fs::write(dir.path().join(ORIGINAL_DELETED), b"").unwrap();
+        let only = video_versions(dir.path()).unwrap();
+        assert_eq!(
+            only,
+            VideoVersions::CompressedOnly {
+                original: None,
+                compressed: 5
+            }
+        );
+        assert_eq!(only.saving_percent(), None);
     }
 }
