@@ -52,6 +52,50 @@ test('a job runs in the repository even after the folder the pane started in mov
   await ui.unmount()
 })
 
+test('a session outside the repository neither opens the pane nor adds the command', async ($, on) => {
+  const opened: string[] = []
+  const registered: string[] = []
+  on('command.register', (_, e) => {
+    registered.push(e.name)
+    return { value: { command: e.name } }
+  })
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: 'H:\\repos\\other' }))
+  on('session.cwd', () => ({ value: 'H:\\repos\\other' }))
+  on('fs.read', () => ({ deny: 'ENOENT' }))
+
+  await $.session.start({ cwd: 'H:\\repos\\other', surface: 'desktop', isInteractive: true })
+  expect(opened).toEqual([])
+  expect(registered).toEqual([])
+})
+
+test('a session inside the repository opens the pane and adds the command', async ($, on) => {
+  const opened: string[] = []
+  const registered: string[] = []
+  on('command.register', (_, e) => {
+    registered.push(e.name)
+    return { value: { command: e.name } }
+  })
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: 'H:\\repos\\frameever' }))
+  on('session.cwd', () => ({ value: 'H:\\repos\\frameever\\apps' }))
+  on('fs.read', (_, e) =>
+    e.path === 'H:\\repos\\frameever\\scripts\\fe.mjs' ? { value: '' } : { deny: 'ENOENT' },
+  )
+
+  await $.session.start({ cwd: 'H:\\repos\\frameever\\apps', surface: 'desktop', isInteractive: true })
+  expect(opened).toEqual(['frameever-dev'])
+  expect(registered).toEqual(['fe-dev'])
+})
+
 test('a job says which folders it searched when no repository is found', async ($, on) => {
   let spawned = false
   on('command.register', () => ({ value: { command: 'fe-dev' } }))

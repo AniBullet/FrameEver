@@ -262,6 +262,10 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     root = e.cwd || '.'
+    const { found } = await resolveRoot($)
+    if (!found) {
+      return started
+    }
     await $.command.register({
       name: 'fe-dev',
       description: 'Open the FrameEver dev pane (pnpm fe: run, check, test, export, deps, package)',
