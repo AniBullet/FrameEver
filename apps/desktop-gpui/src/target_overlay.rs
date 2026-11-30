@@ -698,13 +698,29 @@ pub(crate) struct DesktopFrame {
     scale: f64,
 }
 
+#[cfg(windows)]
+fn physical_display_bounds(display: &scap_targets::Display) -> Option<[f64; 4]> {
+    let bounds = display.raw_handle().physical_bounds()?;
+    Some([
+        bounds.position().x(),
+        bounds.position().y(),
+        bounds.size().width(),
+        bounds.size().height(),
+    ])
+}
+
+#[cfg(not(windows))]
+fn physical_display_bounds(_display: &scap_targets::Display) -> Option<[f64; 4]> {
+    None
+}
+
 impl DesktopFrame {
     pub(crate) fn of(display: &scap_targets::Display) -> Option<Self> {
-        let bounds = display.raw_handle().physical_bounds()?;
+        let [x, y, width, _] = physical_display_bounds(display)?;
         let logical = display.logical_size()?;
         Some(Self {
-            origin: (bounds.position().x(), bounds.position().y()),
-            scale: bounds.size().width() / logical.width().max(1.),
+            origin: (x, y),
+            scale: width / logical.width().max(1.),
         })
     }
 
@@ -741,15 +757,7 @@ fn area_space(frame: Option<DesktopFrame>, display_size: (f32, f32)) -> AreaRect
     }
     let displays: Vec<[f64; 4]> = scap_targets::Display::list()
         .iter()
-        .filter_map(|display| display.raw_handle().physical_bounds())
-        .map(|bounds| {
-            [
-                bounds.position().x(),
-                bounds.position().y(),
-                bounds.size().width(),
-                bounds.size().height(),
-            ]
-        })
+        .filter_map(physical_display_bounds)
         .collect();
     match (frame, desktop_union(&displays)) {
         (Some(frame), Some(union)) if displays.len() > 1 => frame.to_local(union),
