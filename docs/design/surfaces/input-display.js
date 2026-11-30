@@ -89,8 +89,8 @@ const mouse = (x, y, parts = every(MOUSE_PARTS)) => `
 	}
 	${
 		parts.side
-			? `<g class="k" data-code="M3"><rect x="${x - 4}" y="${y + 74}" width="7" height="18" rx="3"/></g>
-	<g class="k" data-code="M4"><rect x="${x - 4}" y="${y + 96}" width="7" height="18" rx="3"/></g>`
+			? `<g class="k" data-code="M4"><rect x="${x - 4}" y="${y + 74}" width="7" height="18" rx="3"/></g>
+	<g class="k" data-code="M3"><rect x="${x - 4}" y="${y + 96}" width="7" height="18" rx="3"/></g>`
 			: ""
 	}`;
 const WASD = [

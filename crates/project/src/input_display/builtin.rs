@@ -653,19 +653,19 @@ fn mouse_parts(origin_x: u32, origin_y: u32, shown: MouseParts, palette: &Palett
             "mouse-side-1",
             4,
             0,
-            74,
+            96,
             7,
             18,
-            r#"rect x="0" y="74" width="7" height="18" rx="3""#,
+            r#"rect x="0" y="96" width="7" height="18" rx="3""#,
         ),
         button(
             "mouse-side-2",
             5,
             0,
-            96,
+            74,
             7,
             18,
-            r#"rect x="0" y="96" width="7" height="18" rx="3""#,
+            r#"rect x="0" y="74" width="7" height="18" rx="3""#,
         ),
     ];
     parts.retain(|part| match part.id.as_str() {
@@ -1411,9 +1411,24 @@ mod tests {
 
         assert_eq!(layout.size(), (342, 152));
         assert_eq!(place("mouse-body"), (244, 0));
-        assert_eq!(place("mouse-side-1"), (240, 74));
+        assert_eq!(place("mouse-side-1"), (240, 96));
         assert_eq!(place("key-0-"), (0, 17));
         assert_eq!(preset.elements.len(), 12 + 6);
+    }
+
+    #[test]
+    fn the_forward_side_button_sits_above_the_back_one() {
+        let preset = read(&BuiltinPresetId::WasdMouse.art(InputDisplayStyle::Keycaps));
+        let top_of = |button: u8| {
+            preset
+                .elements
+                .iter()
+                .find(|element| element.kind == ElementKind::MouseButton { button })
+                .map(|element| element.y)
+                .unwrap()
+        };
+
+        assert!(top_of(5) < top_of(4));
     }
 
     #[test]
