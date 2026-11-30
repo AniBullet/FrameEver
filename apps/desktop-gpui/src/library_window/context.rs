@@ -19,6 +19,7 @@ const ROW_HEIGHT: f32 = 32.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
     Open,
+    EditCopy,
     Preview,
     OpenExternally,
     Export,
@@ -61,6 +62,7 @@ impl Command {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct ItemActions {
     opens: bool,
+    edits_copy: bool,
     compressible: bool,
     saves_gif: bool,
     copyable: bool,
@@ -88,6 +90,7 @@ impl Target {
     fn of(entry: &Entry, in_folder: bool) -> Self {
         Self::One(ItemActions {
             opens: entry.opens_editor || entry.kind == MediaKind::Instant,
+            edits_copy: entry.kind == MediaKind::Instant && entry.screenshot.is_none(),
             compressible: entry.compressible,
             saves_gif: library::gif::can_save_as_gif(entry),
             copyable: library::file_to_share(entry).is_some(),
@@ -105,7 +108,11 @@ impl Target {
         saving
             && matches!(
                 command,
-                Command::Open | Command::Export | Command::Rename | Command::Delete
+                Command::Open
+                    | Command::EditCopy
+                    | Command::Export
+                    | Command::Rename
+                    | Command::Delete
             )
     }
 }
@@ -171,7 +178,11 @@ pub(super) fn commands(target: Target) -> Vec<Option<Command>> {
         Target::One(actions) => {
             let mut rows = Vec::new();
             if actions.opens {
-                rows.extend([Some(Command::Open), Some(Command::Preview)]);
+                rows.push(Some(Command::Open));
+                if actions.edits_copy {
+                    rows.push(Some(Command::EditCopy));
+                }
+                rows.push(Some(Command::Preview));
                 if actions.copyable {
                     rows.push(Some(Command::OpenExternally));
                 }
@@ -438,6 +449,7 @@ impl LibraryWindow {
                     self.open_library_entry(&entry, window, cx);
                 }
             }
+            Command::EditCopy => self.edit_library_instant(cx),
             Command::Preview => self.preview_library_lead(window, cx),
             Command::OpenExternally => self.open_library_file_externally(cx),
             Command::Export => self.export_library_selection(window, cx),
@@ -492,6 +504,7 @@ impl LibraryWindow {
     fn command_label(&self, command: Command) -> SharedString {
         match command {
             Command::Open => t!("Open").into(),
+            Command::EditCopy => t!("Edit in editor").into(),
             Command::Preview => t!("Preview").into(),
             Command::OpenExternally => t!("Open in default app").into(),
             Command::Export => t!("Export…").into(),
@@ -714,6 +727,7 @@ mod tests {
     const fn one(opens: bool, compressible: bool, copyable: bool) -> Target {
         Target::One(ItemActions {
             opens,
+            edits_copy: false,
             compressible,
             saves_gif: false,
             copyable,
@@ -726,6 +740,7 @@ mod tests {
     fn an_instant_recording_offers_save_as_gif_after_compress() {
         let instant = Target::One(ItemActions {
             opens: true,
+            edits_copy: true,
             compressible: true,
             saves_gif: true,
             copyable: true,
@@ -736,6 +751,7 @@ mod tests {
             listed(instant),
             [
                 Command::Open,
+                Command::EditCopy,
                 Command::Preview,
                 Command::OpenExternally,
                 Command::Pin,

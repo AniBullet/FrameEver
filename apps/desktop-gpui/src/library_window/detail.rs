@@ -293,6 +293,21 @@ impl LibraryWindow {
         }
     }
 
+    pub(super) fn edit_library_instant(&self, cx: &mut Context<Self>) {
+        let Some(entry) = self
+            .library
+            .lead_entry()
+            .filter(|entry| entry.kind == MediaKind::Instant)
+        else {
+            return;
+        };
+        crate::import::edit_video_copy(
+            library::instant_output_path(&entry.path),
+            entry.name.clone(),
+            cx,
+        );
+    }
+
     pub(super) fn copy_library_file(&self, cx: &mut Context<Self>) {
         let files = self.library_files_to_share();
         if !files.is_empty() {
@@ -598,14 +613,35 @@ impl LibraryWindow {
             }
             (None, MediaKind::Instant) => {
                 let saves_gif = library::gif::can_save_as_gif(entry);
-                row.child(export(self, true, cx)).child(
-                    self.detail_button("library-detail-gif", t!("Save as GIF"), false, !saves_gif)
+                row.child(export(self, true, cx))
+                    .child(
+                        self.detail_button("library-detail-edit", t!("Edit"), false, saving)
+                            .when(saving, |this| {
+                                until_saved(
+                                    this,
+                                    theme,
+                                    super::context::saving_reason(Command::EditCopy),
+                                )
+                            })
+                            .when(!saving, |this| {
+                                this.on_click(
+                                    cx.listener(|this, _, _, cx| this.edit_library_instant(cx)),
+                                )
+                            }),
+                    )
+                    .child(
+                        self.detail_button(
+                            "library-detail-gif",
+                            t!("Save as GIF"),
+                            false,
+                            !saves_gif,
+                        )
                         .when(saves_gif, |this| {
                             this.on_click(cx.listener(|this, _, window, cx| {
                                 this.save_library_gif(window, cx);
                             }))
                         }),
-                )
+                    )
             }
             _ => row.child(open_button).child(export(self, false, cx)),
         }

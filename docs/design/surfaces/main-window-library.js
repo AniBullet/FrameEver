@@ -770,6 +770,7 @@ class MainWindow {
 			],
 			instant: [
 				["export", "Export", "导出"],
+				["edit", "Edit", "编辑"],
 				["gif", "Save as GIF", "存为 GIF"],
 			],
 		}[item.kind];
@@ -1138,7 +1139,7 @@ class MainWindow {
 		const organize = `<button data-a="pin"><span class="grow">${pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶")}</span></button><button data-a="folder-menu"><span class="grow">${L("Add to folder", "加入文件夹")}</span>${icon("chevron-right", "sm")}</button>${inFolder ? `<button data-a="remove-member" data-v="${inFolder.id}">${L(`Remove from ${inFolder.name[0]}`, `移出“${inFolder.name[1]}”`)}</button>` : ""}<hr>`;
 		if (many)
 			return `<div class="menu context" style="${style}">${organize}<button>${L("Compress", "压缩")}</button><button>${L("Copy files", "复制文件")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" ${this.deleteLock()}>${L("Delete…", "删除…")}</button></div>`;
-		return `<div class="menu context" style="${style}"><button ${this.openLock()}><span class="grow">${L("Open", "打开")}</span>${kbd("Enter")}</button><button data-a="preview"><span class="grow">${L("Preview", "预览")}</span>${kbd("Space")}</button><hr>${organize}<button ${this.openLock()}>${L("Export…", "导出…")}</button><button>${L("Compress", "压缩")}</button>${this.selectedItems()[0]?.kind === "instant" ? `<button data-a="gif">${L("Save as GIF…", "存为 GIF…")}</button>` : ""}<hr><button ${this.openLock()}><span class="grow">${L("Rename", "重命名")}</span>${kbd("F2")}</button><button><span class="grow">${L("Copy file", "复制文件")}</span>${kbd("Ctrl", "C")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" ${this.deleteLock()}><span class="grow">${L("Delete…", "删除…")}</span>${kbd("Del")}</button></div>`;
+		return `<div class="menu context" style="${style}"><button ${this.openLock()}><span class="grow">${L("Open", "打开")}</span>${kbd("Enter")}</button>${this.selectedItems()[0]?.kind === "instant" ? `<button>${L("Edit in editor", "在编辑器中剪辑")}</button>` : ""}<button data-a="preview"><span class="grow">${L("Preview", "预览")}</span>${kbd("Space")}</button><hr>${organize}<button ${this.openLock()}>${L("Export…", "导出…")}</button><button>${L("Compress", "压缩")}</button>${this.selectedItems()[0]?.kind === "instant" ? `<button data-a="gif">${L("Save as GIF…", "存为 GIF…")}</button>` : ""}<hr><button ${this.openLock()}><span class="grow">${L("Rename", "重命名")}</span>${kbd("F2")}</button><button><span class="grow">${L("Copy file", "复制文件")}</span>${kbd("Ctrl", "C")}</button><button>${L("Show in folder", "在文件夹中显示")}</button><hr><button class="danger" ${this.deleteLock()}><span class="grow">${L("Delete…", "删除…")}</span>${kbd("Del")}</button></div>`;
 	}
 
 	render() {

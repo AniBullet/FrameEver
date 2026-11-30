@@ -357,8 +357,15 @@ pub fn pick_and_import_media(cx: &mut App) {
 /// bundle, transcodes on a worker thread, and reports through [`ActiveImports`].
 pub fn import_video_from_path(source_path: PathBuf, cx: &mut App) {
     tracing::info!(source = %source_path.display(), "starting video import");
-    spawn_import(cx, show_import_error, move |tx| {
-        run_video_import(&source_path, &tx)
+    spawn_import(cx, show_import_error, AfterImport::Stay, move |tx| {
+        run_video_import(&source_path, None, &tx)
+    });
+}
+
+pub fn edit_video_copy(source_path: PathBuf, name: String, cx: &mut App) {
+    tracing::info!(source = %source_path.display(), "copying a video into a project to edit");
+    spawn_import(cx, show_import_error, AfterImport::OpenEditor, move |tx| {
+        run_video_import(&source_path, Some(&name), &tx)
     });
 }
 
@@ -366,14 +373,14 @@ pub fn import_video_from_path(source_path: PathBuf, cx: &mut App) {
 /// bundle under `<app data>/screenshots`.
 pub fn import_image_from_path(source_path: PathBuf, cx: &mut App) {
     tracing::info!(source = %source_path.display(), "starting image import");
-    spawn_import(cx, show_import_error, move |tx| {
+    spawn_import(cx, show_import_error, AfterImport::Stay, move |tx| {
         run_image_import(&source_path, &tx)
     });
 }
 
 pub fn import_audio_from_path(source_path: PathBuf, cx: &mut App) {
     tracing::info!(source = %source_path.display(), "starting audio import");
-    spawn_import(cx, show_import_error, move |tx| {
+    spawn_import(cx, show_import_error, AfterImport::Stay, move |tx| {
         run_audio_import(&source_path, &crate::recording::recordings_dir(), &tx)
     });
 }
@@ -381,9 +388,16 @@ pub fn import_audio_from_path(source_path: PathBuf, cx: &mut App) {
 /// One worker thread plus its foreground drain. A dedicated thread rather
 /// than the background executor because a transcode holds it for the whole
 /// conversion -- `tokio::task::spawn_blocking`'s role in the Tauri version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterImport {
+    Stay,
+    OpenEditor,
+}
+
 fn spawn_import(
     cx: &mut App,
     report_failure: fn(ImportKind, &str),
+    after: AfterImport,
     work: impl FnOnce(flume::Sender<ImportProgress>) + Send + 'static,
 ) {
     let (tx, rx) = flume::unbounded::<ImportProgress>();
@@ -407,7 +421,12 @@ fn spawn_import(
             if !matches!(update.stage, ImportStage::Complete | ImportStage::Failed) {
                 unfinished.push(update.clone());
             }
+            let opens = (after == AfterImport::OpenEditor && update.stage == ImportStage::Complete)
+                .then(|| update.project_path.clone());
             drain_progress(update, report_failure, cx);
+            if let Some(project) = opens {
+                cx.update(|cx| crate::app_windows::open_editor(project, cx));
+            }
         }
         for mut update in unfinished {
             update.stage = ImportStage::Failed;
@@ -514,9 +533,12 @@ impl ProgressSink<'_> {
 /// `start_video_import` (`import.rs:1361-1599`), linearised: the Tauri command
 /// does the probe inline and spawns the transcode; here the whole pipeline is
 /// already on a worker thread.
-fn run_video_import(source_path: &Path, tx: &flume::Sender<ImportProgress>) {
+fn run_video_import(source_path: &Path, name: Option<&str>, tx: &flume::Sender<ImportProgress>) {
     let recordings_dir = crate::recording::recordings_dir();
-    let project_name = generate_project_name(source_path, "Imported Video");
+    let project_name = name.map_or_else(
+        || generate_project_name(source_path, "Imported Video"),
+        str::to_string,
+    );
     let sanitized_name = sanitize_filename(&project_name);
     let project_path = match unused_project_path(&recordings_dir, &sanitized_name) {
         Ok(path) => path,
@@ -3073,7 +3095,7 @@ mod tests {
             REPORTED.lock().unwrap().push(message.to_string());
         }
         cx.update(|cx| {
-            spawn_import(cx, record_failure, move |tx| {
+            spawn_import(cx, record_failure, AfterImport::Stay, move |tx| {
                 tx.send(ImportProgress {
                     kind: ImportKind::Video,
                     project_path,
