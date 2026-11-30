@@ -1,9 +1,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, DispatchPhase, Hsla, IntoElement, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, Styled, Window, canvas, div,
-    point, px, size,
+    App, Bounds, DispatchPhase, Hitbox, HitboxBehavior, Hsla, IntoElement, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, Styled,
+    Window, canvas, div, point, px, size,
 };
 
 use crate::theme::Theme;
@@ -108,8 +108,8 @@ impl RenderOnce for Scrollbar {
             .w(px(TRACK_WIDTH))
             .child(
                 canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| self.paint(bounds, window),
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, _| self.paint(bounds, hitbox, window),
                 )
                 .size_full(),
             )
@@ -117,7 +117,7 @@ impl RenderOnce for Scrollbar {
 }
 
 impl Scrollbar {
-    fn paint(self, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn paint(self, bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window) {
         let Self {
             list,
             state,
@@ -153,11 +153,16 @@ impl Scrollbar {
         };
 
         window.on_mouse_event({
-            let (list, state, scroll_to) = (list.clone(), state.clone(), scroll_to.clone());
+            let (list, state, scroll_to, hitbox) = (
+                list.clone(),
+                state.clone(),
+                scroll_to.clone(),
+                hitbox.clone(),
+            );
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble
                     || event.button != MouseButton::Left
-                    || !bounds.contains(&event.position)
+                    || !hitbox.is_hovered(window)
                 {
                     return;
                 }
@@ -182,7 +187,7 @@ impl Scrollbar {
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
-                let hovered = bounds.contains(&event.position);
+                let hovered = hitbox.is_hovered(window);
                 if state.0.hovered.replace(hovered) != hovered {
                     window.refresh();
                 }

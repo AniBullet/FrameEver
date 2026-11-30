@@ -3135,7 +3135,6 @@ impl OverlayWindow {
             }
             .clamped(self.display_size)
         });
-        self.persist_area();
         self.sync_area_camera(cx);
         cx.notify();
         true

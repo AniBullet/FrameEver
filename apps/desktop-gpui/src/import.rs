@@ -385,14 +385,15 @@ pub fn import_audio_from_path(source_path: PathBuf, cx: &mut App) {
     });
 }
 
-/// One worker thread plus its foreground drain. A dedicated thread rather
-/// than the background executor because a transcode holds it for the whole
-/// conversion -- `tokio::task::spawn_blocking`'s role in the Tauri version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AfterImport {
     Stay,
     OpenEditor,
 }
+
+/// One worker thread plus its foreground drain. A dedicated thread rather
+/// than the background executor because a transcode holds it for the whole
+/// conversion -- `tokio::task::spawn_blocking`'s role in the Tauri version.
 
 fn spawn_import(
     cx: &mut App,
