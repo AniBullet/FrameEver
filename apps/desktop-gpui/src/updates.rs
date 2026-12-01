@@ -18,7 +18,7 @@ use offer::{Notice, indicator, notice, offered};
 
 const STABLE_FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const NIGHTLY_FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
-const NIGHTLY_CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
 const BUSY_MESSAGE: &str =
     n!("Finish your recording, export, import, or transcription task before updating.");
@@ -404,8 +404,8 @@ fn first_check_delay(channel: UpdateChannel) -> Duration {
     }
 }
 
-fn next_check_delay(channel: UpdateChannel) -> Option<Duration> {
-    (channel == UpdateChannel::Nightly).then_some(NIGHTLY_CHECK_INTERVAL)
+fn next_check_delay() -> Duration {
+    CHECK_INTERVAL
 }
 
 fn finish_manual_check(cx: &mut App, manual: bool) {
@@ -497,7 +497,7 @@ pub(crate) fn schedule_startup_check(cx: &mut App) {
                 cx.update(|cx| cx.global_mut::<UpdateScheduler>().manual_in_flight = true);
             }
 
-            delay = next_check_delay(channel);
+            delay = Some(next_check_delay());
 
             if cx.update(|cx| !status(cx).accepts_check()) {
                 cx.update(|cx| finish_manual_check(cx, manual));
@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn check_cadence_preserves_each_update_channel_contract() {
+    fn both_channels_keep_checking_while_the_app_stays_open() {
         assert_eq!(
             first_check_delay(UpdateChannel::Stable),
             Duration::from_secs(10)
@@ -966,11 +966,7 @@ mod tests {
             first_check_delay(UpdateChannel::Nightly),
             Duration::from_secs(60)
         );
-        assert_eq!(next_check_delay(UpdateChannel::Stable), None);
-        assert_eq!(
-            next_check_delay(UpdateChannel::Nightly),
-            Some(Duration::from_secs(2 * 60 * 60))
-        );
+        assert_eq!(next_check_delay(), Duration::from_secs(60 * 60));
     }
 
     #[test]
