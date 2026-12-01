@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::rules::{Rule, SmartFolder};
+use super::rules::{Rule, SmartFolder, examples};
 
 pub const VERSION: u32 = 1;
 pub const MAX_FOLDERS: usize = 200;
@@ -39,6 +39,8 @@ pub struct LibraryFile {
     pub smart_folders: Vec<SmartFolder>,
     #[serde(default, deserialize_with = "lenient_count")]
     pub next_id: u64,
+    #[serde(default)]
+    pub examples_added: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -51,6 +53,7 @@ impl Default for LibraryFile {
             pins: Vec::new(),
             smart_folders: Vec::new(),
             next_id: 0,
+            examples_added: false,
             extra: Default::default(),
         }
     }
@@ -313,6 +316,15 @@ impl LibraryFile {
         let id = folder.id.clone();
         self.smart_folders.push(folder);
         id
+    }
+
+    pub fn add_examples(&mut self) {
+        if std::mem::replace(&mut self.examples_added, true) {
+            return;
+        }
+        for example in examples() {
+            self.save_smart(example);
+        }
     }
 
     pub fn holding(&self, item: &str) -> Vec<&str> {

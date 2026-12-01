@@ -111,7 +111,7 @@ A named group the user puts library items in; an item can sit in several, and no
 _Avoid_: Album, collection, tag
 
 **Smart folder**:
-A library folder whose members are whatever matches its rules (kind, date, export state, title), worked out again as the library changes. 智能文件夹 in Chinese.
+A library folder whose members are whatever matches its rules (kind, date, export state, size, title), worked out again as the library changes. The library adds four example smart folders once; deleted ones stay deleted. 智能文件夹 in Chinese.
 _Avoid_: Saved search, filter preset
 
 **Pinned**:

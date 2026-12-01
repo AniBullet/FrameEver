@@ -125,11 +125,18 @@ fn sidebar_shown(narrow: bool, narrow_shown: bool, hidden: bool) -> bool {
 }
 
 pub(super) fn read_library_file() -> LibraryFile {
-    let loaded = folders::load(&library::storage().library_file());
+    let path = library::storage().library_file();
+    let loaded = folders::load(&path);
     if let LoadOutcome::MovedAside(aside) = &loaded.outcome {
         tracing::warn!(path = %aside.display(), "moved an unreadable library file aside");
     }
-    loaded.file
+    if loaded.file.examples_added || loaded.outcome == LoadOutcome::ReadOnly {
+        return loaded.file;
+    }
+    folders::update(&path, LibraryFile::add_examples).unwrap_or_else(|error| {
+        tracing::warn!(?error, "could not add the example smart folders");
+        loaded.file
+    })
 }
 
 type Learned = Vec<(PathBuf, String, Option<PathBuf>)>;

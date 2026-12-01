@@ -4,6 +4,8 @@ use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::i18n::t;
+
 use super::{
     MediaKind,
     view::{Clock, Entry, StatusFilter},
@@ -42,6 +44,13 @@ pub enum DateOp {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum SizeOp {
+    Over,
+    Under,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum TextOp {
     Contains,
     DoesNotContain,
@@ -54,6 +63,7 @@ pub enum Field {
     Kind,
     Date,
     Export,
+    Size,
     Title,
 }
 
@@ -62,6 +72,7 @@ pub enum Rule {
     Kind { op: IsOp, value: KindValue },
     Date { op: DateOp, days: u32 },
     Export { op: IsOp, value: StatusFilter },
+    Size { op: SizeOp, megabytes: u64 },
     Title { op: TextOp, value: String },
     Unknown(Value),
 }
@@ -72,6 +83,7 @@ enum KnownRule {
     Kind { op: IsOp, value: KindValue },
     Date { op: DateOp, days: u32 },
     Export { op: IsOp, value: StatusFilter },
+    Size { op: SizeOp, megabytes: u64 },
     Title { op: TextOp, value: String },
 }
 
@@ -81,6 +93,7 @@ impl Serialize for Rule {
             Rule::Kind { op, value } => KnownRule::Kind { op, value },
             Rule::Date { op, days } => KnownRule::Date { op, days },
             Rule::Export { op, value } => KnownRule::Export { op, value },
+            Rule::Size { op, megabytes } => KnownRule::Size { op, megabytes },
             Rule::Title { op, value } => KnownRule::Title { op, value },
             Rule::Unknown(value) => return value.serialize(serializer),
         };
@@ -95,6 +108,7 @@ impl<'de> Deserialize<'de> for Rule {
             Ok(KnownRule::Kind { op, value }) => Rule::Kind { op, value },
             Ok(KnownRule::Date { op, days }) => Rule::Date { op, days },
             Ok(KnownRule::Export { op, value }) => Rule::Export { op, value },
+            Ok(KnownRule::Size { op, megabytes }) => Rule::Size { op, megabytes },
             Ok(KnownRule::Title { op, value }) => Rule::Title { op, value },
             Err(_) => Rule::Unknown(value),
         })
@@ -102,6 +116,8 @@ impl<'de> Deserialize<'de> for Rule {
 }
 
 pub const DAY_CHOICES: [u32; 4] = [1, 7, 30, 365];
+pub const SIZE_CHOICES: [u64; 4] = [100, 500, 1024, 5120];
+const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
 
 impl Rule {
     pub fn starting(field: Field) -> Self {
@@ -118,6 +134,10 @@ impl Rule {
                 op: IsOp::Is,
                 value: StatusFilter::NotExported,
             },
+            Field::Size => Rule::Size {
+                op: SizeOp::Over,
+                megabytes: 500,
+            },
             Field::Title => Rule::Title {
                 op: TextOp::Contains,
                 value: String::new(),
@@ -130,6 +150,7 @@ impl Rule {
             Rule::Kind { .. } => Some(Field::Kind),
             Rule::Date { .. } => Some(Field::Date),
             Rule::Export { .. } => Some(Field::Export),
+            Rule::Size { .. } => Some(Field::Size),
             Rule::Title { .. } => Some(Field::Title),
             Rule::Unknown(_) => None,
         }
@@ -173,6 +194,10 @@ enum CompiledRule {
     Export {
         op: IsOp,
         value: StatusFilter,
+    },
+    Size {
+        op: SizeOp,
+        bytes: u64,
     },
     Title {
         op: TextOp,
@@ -223,6 +248,10 @@ fn compile_rule(rule: &Rule, today: NaiveDate) -> CompiledRule {
             op: *op,
             value: *value,
         },
+        Rule::Size { op, megabytes } => CompiledRule::Size {
+            op: *op,
+            bytes: megabytes.saturating_mul(BYTES_PER_MEGABYTE),
+        },
         Rule::Title { op, value } => CompiledRule::Title {
             op: *op,
             needle: value.trim().to_lowercase(),
@@ -249,6 +278,7 @@ fn rule_matches(rule: &CompiledRule, candidate: &Candidate<'_>, clock: &Clock) -
             within == *inside
         }
         CompiledRule::Export { op, value } => value.matches(entry) == (*op == IsOp::Is),
+        CompiledRule::Size { op, bytes } => (entry.size > *bytes) == (*op == SizeOp::Over),
         CompiledRule::Title { op, needle } => {
             let title = candidate.title.as_str();
             match op {
@@ -277,6 +307,48 @@ impl Compiled {
             Matching::Any => self.rules.iter().any(test),
         }
     }
+}
+
+pub fn examples() -> Vec<SmartFolder> {
+    let last_week = Rule::Date {
+        op: DateOp::InTheLast,
+        days: 7,
+    };
+    let unexported = Rule::Export {
+        op: IsOp::Is,
+        value: StatusFilter::NotExported,
+    };
+    let example = |name: &str, rules: Vec<Rule>| SmartFolder {
+        id: String::new(),
+        name: name.to_owned(),
+        matching: Matching::All,
+        rules,
+        extra: Default::default(),
+    };
+    vec![
+        example(t!("Last 7 days"), vec![last_week.clone()]),
+        example(
+            t!("To export this week"),
+            vec![last_week, unexported.clone()],
+        ),
+        example(
+            t!("Large files"),
+            vec![Rule::Size {
+                op: SizeOp::Over,
+                megabytes: 500,
+            }],
+        ),
+        example(
+            t!("Untouched for a month"),
+            vec![
+                unexported,
+                Rule::Date {
+                    op: DateOp::OlderThan,
+                    days: 30,
+                },
+            ],
+        ),
+    ]
 }
 
 pub fn evaluate_all(

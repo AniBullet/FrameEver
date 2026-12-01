@@ -319,3 +319,36 @@ fn undoing_a_delete_after_a_new_folder_keeps_both() {
     let mut seen = HashSet::new();
     assert!(again.folders.iter().all(|f| seen.insert(f.id.clone())));
 }
+
+#[test]
+fn examples_are_added_once_and_a_deleted_one_never_comes_back() {
+    let (_dir, path) = scratch();
+    let first = update(&path, LibraryFile::add_examples).unwrap();
+    assert_eq!(first.smart_folders.len(), 4);
+    assert!(first.examples_added);
+    let gone = first.smart_folders[0].id.clone();
+    update(&path, |f| f.delete(&gone)).unwrap();
+    let again = update(&path, LibraryFile::add_examples).unwrap();
+    assert_eq!(again.smart_folders.len(), 3);
+    assert!(again.smart_folders.iter().all(|folder| folder.id != gone));
+}
+
+#[test]
+fn an_upgraded_library_keeps_its_folders_and_gains_the_examples() {
+    let (_dir, path) = scratch();
+    std::fs::write(
+        &path,
+        r#"{"version":1,"smartFolders":[{"id":"s1","name":"Mine","rules":[]}],"nextId":2}"#,
+    )
+    .unwrap();
+    assert!(!load(&path).file.examples_added);
+    let file = update(&path, LibraryFile::add_examples).unwrap();
+    assert_eq!(file.smart_folders.len(), 5);
+    assert_eq!(file.smart_folders[0].name, "Mine");
+    let mut seen = std::collections::HashSet::new();
+    assert!(
+        file.smart_folders
+            .iter()
+            .all(|folder| seen.insert(folder.id.clone()))
+    );
+}

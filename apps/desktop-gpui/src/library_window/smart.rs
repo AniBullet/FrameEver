@@ -15,8 +15,8 @@ use crate::{
     library::{
         MediaKind,
         rules::{
-            Candidate, DAY_CHOICES, DateOp, Field, IsOp, KindValue, Matching, Rule, SmartFolder,
-            TextOp,
+            Candidate, DAY_CHOICES, DateOp, Field, IsOp, KindValue, Matching, Rule, SIZE_CHOICES,
+            SizeOp, SmartFolder, TextOp,
         },
     },
     main_window::focus_ring,
@@ -56,6 +56,7 @@ fn field_label(field: Field) -> &'static str {
         Field::Kind => t!("Type"),
         Field::Date => t!("Date"),
         Field::Export => t!("Export state"),
+        Field::Size => t!("Size"),
         Field::Title => t!("Title"),
     }
 }
@@ -77,6 +78,14 @@ fn days_label(days: u32) -> SharedString {
     }
 }
 
+fn size_label(megabytes: u64) -> SharedString {
+    if megabytes >= 1024 && megabytes % 1024 == 0 {
+        format!("{} GB", megabytes / 1024).into()
+    } else {
+        format!("{megabytes} MB").into()
+    }
+}
+
 pub(super) fn label(rule: &Rule, part: Part) -> SharedString {
     match (rule, part) {
         (rule, Part::Field) => rule.field().map_or("", field_label).into(),
@@ -88,6 +97,10 @@ pub(super) fn label(rule: &Rule, part: Part) -> SharedString {
             DateOp::InTheLast => t!("in the last").into(),
             DateOp::OlderThan => t!("older than").into(),
         },
+        (Rule::Size { op, .. }, Part::Op) => match op {
+            SizeOp::Over => t!("is larger than").into(),
+            SizeOp::Under => t!("is smaller than").into(),
+        },
         (Rule::Title { op, .. }, Part::Op) => match op {
             TextOp::Contains => t!("contains").into(),
             TextOp::DoesNotContain => t!("does not contain").into(),
@@ -97,6 +110,7 @@ pub(super) fn label(rule: &Rule, part: Part) -> SharedString {
         (Rule::Kind { value, .. }, Part::Value) => kind_value_label(*value).into(),
         (Rule::Date { days, .. }, Part::Value) => days_label(*days),
         (Rule::Export { value, .. }, Part::Value) => status_label(*value).into(),
+        (Rule::Size { megabytes, .. }, Part::Value) => size_label(*megabytes),
         (Rule::Title { value, .. }, Part::Value) => value.clone().into(),
         (Rule::Unknown(_), _) => SharedString::default(),
     }
@@ -104,13 +118,19 @@ pub(super) fn label(rule: &Rule, part: Part) -> SharedString {
 
 pub(super) fn options(rule: &Rule, part: Part) -> Vec<Rule> {
     match (rule, part) {
-        (_, Part::Field) => [Field::Kind, Field::Date, Field::Export, Field::Title]
-            .into_iter()
-            .map(|field| match (rule.field() == Some(field), field) {
-                (true, _) => rule.clone(),
-                (false, field) => Rule::starting(field),
-            })
-            .collect(),
+        (_, Part::Field) => [
+            Field::Kind,
+            Field::Date,
+            Field::Export,
+            Field::Size,
+            Field::Title,
+        ]
+        .into_iter()
+        .map(|field| match (rule.field() == Some(field), field) {
+            (true, _) => rule.clone(),
+            (false, field) => Rule::starting(field),
+        })
+        .collect(),
         (Rule::Kind { value, .. }, Part::Op) => [IsOp::Is, IsOp::IsNot]
             .map(|op| Rule::Kind { op, value: *value })
             .to_vec(),
@@ -119,6 +139,12 @@ pub(super) fn options(rule: &Rule, part: Part) -> Vec<Rule> {
             .to_vec(),
         (Rule::Date { days, .. }, Part::Op) => [DateOp::InTheLast, DateOp::OlderThan]
             .map(|op| Rule::Date { op, days: *days })
+            .to_vec(),
+        (Rule::Size { megabytes, .. }, Part::Op) => [SizeOp::Over, SizeOp::Under]
+            .map(|op| Rule::Size {
+                op,
+                megabytes: *megabytes,
+            })
             .to_vec(),
         (Rule::Title { value, .. }, Part::Op) => [
             TextOp::Contains,
@@ -141,6 +167,9 @@ pub(super) fn options(rule: &Rule, part: Part) -> Vec<Rule> {
         .to_vec(),
         (Rule::Date { op, .. }, Part::Value) => DAY_CHOICES
             .map(|days| Rule::Date { op: *op, days })
+            .to_vec(),
+        (Rule::Size { op, .. }, Part::Value) => SIZE_CHOICES
+            .map(|megabytes| Rule::Size { op: *op, megabytes })
             .to_vec(),
         (Rule::Export { op, .. }, Part::Value) => StatusFilter::ALL
             .map(|value| Rule::Export { op: *op, value })
@@ -698,7 +727,7 @@ mod tests {
                 .all(|choice| matches!(choice, Rule::Date { days: 30, .. }))
         );
         let fields = options(&rule, Part::Field);
-        assert_eq!(fields.len(), 4);
+        assert_eq!(fields.len(), 5);
         assert!(fields.contains(&rule));
         assert!(options(&Rule::starting(Field::Title), Part::Value).is_empty());
     }
@@ -708,5 +737,14 @@ mod tests {
         let values = options(&Rule::starting(Field::Export), Part::Value);
         assert_eq!(values.len(), StatusFilter::ALL.len());
         assert_eq!(options(&Rule::starting(Field::Kind), Part::Value).len(), 4);
+    }
+
+    #[test]
+    fn the_size_values_read_like_the_design() {
+        let labels: Vec<SharedString> = options(&Rule::starting(Field::Size), Part::Value)
+            .iter()
+            .map(|rule| label(rule, Part::Value))
+            .collect();
+        assert_eq!(labels, ["100 MB", "500 MB", "1 GB", "5 GB"]);
     }
 }

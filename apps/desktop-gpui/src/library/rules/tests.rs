@@ -353,3 +353,69 @@ fn ten_thousand_items_and_twenty_folders_evaluate_in_a_few_milliseconds() {
         "{best:?}"
     );
 }
+
+#[test]
+fn size_rules_compare_against_the_project_size() {
+    let sized = |megabytes: u64| Entry {
+        size: megabytes * 1024 * 1024,
+        ..entry("Demo", MediaKind::Studio, 20)
+    };
+    let over = folder(
+        Matching::All,
+        vec![Rule::Size {
+            op: SizeOp::Over,
+            megabytes: 500,
+        }],
+    );
+    let under = folder(
+        Matching::All,
+        vec![Rule::Size {
+            op: SizeOp::Under,
+            megabytes: 500,
+        }],
+    );
+    assert!(holds(&over, &sized(612)));
+    assert!(!holds(&over, &sized(182)));
+    assert!(holds(&under, &sized(182)));
+    assert!(!holds(&under, &sized(612)));
+}
+
+#[test]
+fn a_size_rule_round_trips_through_the_library_file() {
+    let rule = Rule::Size {
+        op: SizeOp::Over,
+        megabytes: 1024,
+    };
+    let json = serde_json::to_value(&rule).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "field": "size", "op": "over", "megabytes": 1024 })
+    );
+    assert_eq!(serde_json::from_value::<Rule>(json).unwrap(), rule);
+}
+
+#[test]
+fn the_examples_are_the_four_the_design_lists() {
+    let examples = examples();
+    assert_eq!(examples.len(), 4);
+    let old_unexported = Entry {
+        size: 0,
+        ..entry("Old", MediaKind::Studio, 1)
+    };
+    let big_today = Entry {
+        size: 600 * 1024 * 1024,
+        ..entry("Big", MediaKind::Studio, 20)
+    };
+    let members =
+        |item: &Entry| -> Vec<bool> { examples.iter().map(|folder| holds(folder, item)).collect() };
+    assert_eq!(members(&big_today), vec![true, true, true, false]);
+    assert_eq!(members(&old_unexported), vec![false, false, false, false]);
+    let month_old = Entry {
+        created_millis: Utc
+            .with_ymd_and_hms(2026, 10, 1, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis() as f64,
+        ..entry("Stale", MediaKind::Studio, 1)
+    };
+    assert_eq!(members(&month_old), vec![false, false, false, true]);
+}
