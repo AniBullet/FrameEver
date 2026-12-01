@@ -3052,16 +3052,13 @@ impl LibraryWindow {
                         entry.name.clone(),
                     ))
                     .when_some(compressed_label(entry.compression), |this, label| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(px(5.))
-                                .rounded(px(3.))
-                                .bg(theme.muted)
-                                .text_size(px(11.))
-                                .text_color(theme.muted_foreground)
-                                .child(label),
-                        )
+                        this.child(status_mark(
+                            &theme,
+                            "library-row-compressed",
+                            "icons/minimize.svg",
+                            label,
+                            theme.muted_foreground.into(),
+                        ))
                     })
                     .when(entry.exported(), |this| {
                         this.child(exported_mark(
@@ -3178,7 +3175,13 @@ impl LibraryWindow {
                                     .text_color(gpui::white()),
                             )
                             .when_some(compressed_label(entry.compression), |this, label| {
-                                this.child(div().px(px(2.)).child(label))
+                                this.child(status_mark(
+                                    &theme,
+                                    "library-tile-compressed",
+                                    "icons/minimize.svg",
+                                    label,
+                                    gpui::white().into(),
+                                ))
                             })
                             .when(pinned, |this| {
                                 this.child(
@@ -3480,18 +3483,23 @@ fn compressed_label(compression: Compression) -> Option<SharedString> {
 }
 
 fn exported_mark(theme: &Theme, id: &'static str, color: Hsla) -> impl IntoElement {
+    status_mark(theme, id, "icons/check.svg", t!("Exported").into(), color)
+}
+
+fn status_mark(
+    theme: &Theme,
+    id: &'static str,
+    icon: &'static str,
+    label: SharedString,
+    color: Hsla,
+) -> impl IntoElement {
     let theme = *theme;
     div()
         .id(id)
         .flex_shrink_0()
-        .tooltip(move |_, cx| ui::Tooltip::new(&theme, t!("Exported")).view(cx))
+        .tooltip(move |_, cx| ui::Tooltip::new(&theme, label.clone()).view(cx))
         .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
-        .child(
-            svg()
-                .path("icons/check.svg")
-                .size(px(14.))
-                .text_color(color),
-        )
+        .child(svg().path(icon).size(px(14.)).text_color(color))
 }
 
 fn tile_corner(theme: &Theme) -> gpui::Div {

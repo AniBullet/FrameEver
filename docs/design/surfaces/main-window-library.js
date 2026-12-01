@@ -675,17 +675,26 @@ class MainWindow {
 		const saving = this.s.saving.includes(item.id);
 		const pinned = this.s.pins.includes(item.id);
 		return `<div class="tile ${on ? "on" : ""} ${item.fresh ? "fresh" : ""}" data-a="item" data-id="${item.id}" draggable="true">
-			<span class="thumb">${this.cover(item)}<span class="corner tl">${icon(item.audioOnly ? "volume-2" : k.icon, "sm")}${pinned ? icon("flag", "sm") : ""}</span>${item.rebuilt ? `<span class="corner tr warn" title="${pick("Rebuilt from a damaged project file", "项目文件损坏，已重建")}">${icon("triangle-alert", "sm")}</span>` : item.exports.length ? `<span class="corner tr" title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}${item.dur ? `<span class="corner br tnum">${item.dur}</span>` : ""}${item.kind === "screenshot" ? "" : '<span class="scrub"></span>'}${item.fresh ? `<span class="tick-mark">${this.doodle("TICK", 20, `tick-${item.id}`)}</span>` : ""}${saving ? '<span class="job-bar busy"><b></b></span>' : job === undefined ? "" : `<span class="job-bar"><b style="width:${job}%"></b></span>`}</span>
+			<span class="thumb">${this.cover(item)}<span class="corner tl">${icon(item.audioOnly ? "volume-2" : k.icon, "sm")}${this.compressedMark(item)}${pinned ? icon("flag", "sm") : ""}</span>${item.rebuilt ? `<span class="corner tr warn" title="${pick("Rebuilt from a damaged project file", "项目文件损坏，已重建")}">${icon("triangle-alert", "sm")}</span>` : item.exports.length ? `<span class="corner tr" title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}${item.dur ? `<span class="corner br tnum">${item.dur}</span>` : ""}${item.kind === "screenshot" ? "" : '<span class="scrub"></span>'}${item.fresh ? `<span class="tick-mark">${this.doodle("TICK", 20, `tick-${item.id}`)}</span>` : ""}${saving ? '<span class="job-bar busy"><b></b></span>' : job === undefined ? "" : `<span class="job-bar"><b style="width:${job}%"></b></span>`}</span>
 			<span class="name">${item.name}</span>
 			<span class="meta tnum">${saving ? L(`${k.name[0]} · Saving…`, `${k.name[1]} · 正在保存…`) : job === undefined ? L(`${item.audioOnly ? "Audio" : k.name[0]} · ${item.size}`, `${item.audioOnly ? "音频" : k.name[1]} · ${item.size}`) : job === 0 ? L("Waiting", "等待中") : L(`Compressing… ${job}%`, `正在压缩… ${job}%`)}</span>
 		</div>`;
+	}
+
+	compressedMark(item) {
+		if (!item.compressed) return "";
+		const label = pick(
+			`Compressed −${item.compressed.saved}`,
+			`已压缩 −${item.compressed.saved}`,
+		);
+		return `<span title="${label}" aria-label="${label}">${icon("minimize", "sm")}</span>`;
 	}
 
 	row(item) {
 		const k = KIND[item.kind];
 		const job = this.s.jobs?.[item.id];
 		const saving = this.s.saving.includes(item.id);
-		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${item.exports.length ? icon("check", "sm") : ""}</span><span class="dim">${saving ? L("Saving…", "正在保存…") : job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
+		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${this.compressedMark(item)}${item.exports.length ? `<span title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}</span><span class="dim">${saving ? L("Saving…", "正在保存…") : job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
 	}
 
 	items() {
@@ -2398,8 +2407,8 @@ const folderRows = [
 	[
 		"Window size",
 		"窗口大小",
-		"The library first opens at 1440 × 860, shrunk to fit a smaller screen, and then remembers its size. It can go down to 900 × 600. Below about 1100 wide the sidebar folds away by itself; the sidebar button at the left of the toolbar (Ctrl+\) shows or hides it, and that choice is remembered.",
-		"资源库第一次打开是 1440 × 860，屏幕小就缩到放得下，之后记住你调的大小。最小可以到 900 × 600。窗口窄于约 1100 时侧栏自动收起；工具条最左边的侧栏按钮（Ctrl+\）显示或隐藏它，并记住你的选择。",
+		"The library first opens at 1440 × 860, shrunk to fit a smaller screen, and then remembers its size. It can go down to 900 × 600. Below about 1100 wide the sidebar folds away by itself; the sidebar button at the left of the toolbar (Ctrl+\\) shows or hides it, and that choice is remembered.",
+		"资源库第一次打开是 1440 × 860，屏幕小就缩到放得下，之后记住你调的大小。最小可以到 900 × 600。窗口窄于约 1100 时侧栏自动收起；工具条最左边的侧栏按钮（Ctrl+\\）显示或隐藏它，并记住你的选择。",
 	],
 	[
 		"Not taken from upstream",
