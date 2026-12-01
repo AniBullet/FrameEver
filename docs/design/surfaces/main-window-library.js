@@ -45,8 +45,8 @@ const ITEMS = [
 		name: "Product demo",
 		kind: "studio",
 		dur: "3:42",
-		size: "182 MB",
-		mb: 182,
+		size: "612 MB",
+		mb: 612,
 		res: "2560 × 1440",
 		fps: 60,
 		group: "today",
@@ -278,6 +278,12 @@ const FOLDERS = [
 ];
 const SMART = [
 	{
+		id: "recent",
+		name: ["Last 7 days", "最近 7 天"],
+		match: "all",
+		rules: [{ field: "date", op: "last", value: "7" }],
+	},
+	{
 		id: "to-export",
 		name: ["To export this week", "本周待导出"],
 		match: "all",
@@ -287,10 +293,19 @@ const SMART = [
 		],
 	},
 	{
-		id: "shots",
-		name: ["Screenshots", "截图"],
+		id: "large",
+		name: ["Large files", "大文件"],
 		match: "all",
-		rules: [{ field: "kind", op: "is", value: "screenshot" }],
+		rules: [{ field: "size", op: "over", value: "500" }],
+	},
+	{
+		id: "stale",
+		name: ["Untouched for a month", "一个月没动"],
+		match: "all",
+		rules: [
+			{ field: "export", op: "is", value: "unexported" },
+			{ field: "date", op: "before", value: "30" },
+		],
 	},
 ];
 const RULE_FIELDS = {
@@ -328,6 +343,19 @@ const RULE_FIELDS = {
 		],
 		values: statusFilters.map(([id, en, zh]) => [id, en, zh]),
 	},
+	size: {
+		name: ["Size", "大小"],
+		ops: [
+			["over", "is larger than", "大于"],
+			["under", "is smaller than", "小于"],
+		],
+		values: [
+			["100", "100 MB", "100 MB"],
+			["500", "500 MB", "500 MB"],
+			["1024", "1 GB", "1 GB"],
+			["5120", "5 GB", "5 GB"],
+		],
+	},
 	title: {
 		name: ["Title", "标题"],
 		ops: [
@@ -352,6 +380,10 @@ const ruleMatches = (rule, item) => {
 		case "export": {
 			const test = statusFilters.find(([id]) => id === rule.value)?.[3];
 			return Boolean(test?.(item)) === (rule.op === "is");
+		}
+		case "size": {
+			const over = item.mb > Number(rule.value);
+			return rule.op === "over" ? over : !over;
 		}
 		case "title": {
 			const name = item.name.toLowerCase();
@@ -2383,8 +2415,14 @@ const folderRows = [
 	[
 		"Smart folder rules",
 		"智能文件夹规则",
-		"Type (Studio, Instant, Screenshot, Audio only), Date (in the last / older than), Export state (the Status filters), Title (contains, does not contain, is, starts with). Match all or any. The dialog counts matches as you edit.",
-		"类型（工作室、即时、截图、仅音频）、日期（最近／早于）、导出状态（即“状态”筛选的几项）、标题（包含、不包含、是、开头是）。符合全部或任一。编辑时对话框实时显示有几项符合。",
+		"Type (Studio, Instant, Screenshot, Audio only), Date (in the last / older than), Export state (the Status filters), Size (larger / smaller than 100 MB, 500 MB, 1 GB, 5 GB), Title (contains, does not contain, is, starts with). Match all or any. The dialog counts matches as you edit.",
+		"类型（工作室、即时、截图、仅音频）、日期（最近／早于）、导出状态（即“状态”筛选的几项）、大小（大于／小于 100 MB、500 MB、1 GB、5 GB）、标题（包含、不包含、是、开头是）。符合全部或任一。编辑时对话框实时显示有几项符合。",
+	],
+	[
+		"Example smart folders",
+		"示例智能文件夹",
+		"The first time the library opens, it adds four smart folders as examples: Last 7 days, To export this week, Large files (over 500 MB) and Untouched for a month (older than 30 days, not exported). They are ordinary smart folders: rename, edit or delete them. A deleted example never comes back. Type and Status stay in the toolbar, so no example repeats them.",
+		"资源库第一次打开时加上四个示例智能文件夹：最近 7 天、本周待导出、大文件（大于 500 MB）、一个月没动（早于 30 天且未导出）。它们就是普通的智能文件夹，可以改名、改规则、删除；删掉的不会再回来。类型和状态在工具条里已经有了，示例不重复它们。",
 	],
 	[
 		"Search, type tabs, Status, sort",
