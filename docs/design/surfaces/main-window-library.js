@@ -687,14 +687,14 @@ class MainWindow {
 			`Compressed −${item.compressed.saved}`,
 			`已压缩 −${item.compressed.saved}`,
 		);
-		return `<span title="${label}" aria-label="${label}">${icon("minimize", "sm")}</span>`;
+		return `<span class="status-mark" title="${label}" aria-label="${label}">${icon("minimize", "sm")}</span>`;
 	}
 
 	row(item) {
 		const k = KIND[item.kind];
 		const job = this.s.jobs?.[item.id];
 		const saving = this.s.saving.includes(item.id);
-		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${this.compressedMark(item)}${item.exports.length ? `<span title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}</span><span class="dim">${saving ? L("Saving…", "正在保存…") : job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
+		return `<div class="table-row ${this.s.selected.includes(item.id) ? "on" : ""}" data-a="item" data-id="${item.id}"><span class="name">${icon(k.icon)}<span class="text">${item.name}</span>${this.compressedMark(item)}${item.exports.length ? `<span class="status-mark" title="${pick("Exported", "已导出")}">${icon("check", "sm")}</span>` : ""}</span><span class="dim">${saving ? L("Saving…", "正在保存…") : job === undefined ? L(...k.name) : job === 0 ? L("Waiting", "等待中") : L("Compressing…", "正在压缩…")}</span><span class="dim tnum">${item.dur ?? "—"}</span><span class="dim tnum">${job ? `${job}%` : item.size}</span><span class="dim tnum">${L(...DAY[item.group])}</span></div>`;
 	}
 
 	items() {

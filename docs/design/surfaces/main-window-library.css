@@ -1687,3 +1687,9 @@ main > section .seg {
 	flex: 1;
 	min-width: 0;
 }
+
+.status-mark {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+}

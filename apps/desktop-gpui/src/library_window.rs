@@ -3496,6 +3496,8 @@ fn status_mark(
     let theme = *theme;
     div()
         .id(id)
+        .flex()
+        .items_center()
         .flex_shrink_0()
         .tooltip(move |_, cx| ui::Tooltip::new(&theme, label.clone()).view(cx))
         .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
