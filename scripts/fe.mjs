@@ -317,6 +317,11 @@ function setup({ flags }) {
 		step("Git hooks (privacy check before every push)");
 		run("git", ["config", "core.hooksPath", HOOKS_DIR]);
 	}
+	const remotes = capture("git", ["remote"]) ?? "";
+	if (remotes.split(/\r?\n/).includes("upstream")) {
+		run("git", ["remote", "set-url", "--push", "upstream", UPSTREAM_PUSH_URL]);
+		run("git", ["config", "remote.upstream.tagOpt", "--no-tags"]);
+	}
 
 	console.log("\n\u001b[32m✓ Ready. Next: pnpm fe dev\u001b[0m");
 }
@@ -927,6 +932,7 @@ function test({ flags, positional }) {
 			"scripts/onnx-runtime.test.mjs",
 			"scripts/prepare-gpui-dependency.test.mjs",
 			"scripts/privacy.test.mjs",
+			"scripts/repo-invariants.test.mjs",
 		]);
 	}
 	console.log("\n\u001b[32m✓ Tests passed\u001b[0m");
@@ -952,6 +958,8 @@ function fmt() {
 
 function lint() {
 	pruneIncremental();
+	step("Repo invariants");
+	run(process.execPath, ["--test", "scripts/repo-invariants.test.mjs"]);
 	step("Format");
 	run("cargo", ["fmt", "--check"], { cwd: gpuiDir });
 	run("cargo", ["fmt", "-p", CONVERTER_APP, "--check"], { cwd: gpuiDir });
@@ -1742,6 +1750,16 @@ function doctor() {
 		"",
 		"pnpm fe dev, then record something",
 	);
+	const upstreamProblems = upstreamGuardProblems(
+		capture("git", ["remote", "-v"]) ?? "",
+		capture("git", ["config", "--get", "remote.upstream.tagOpt"]),
+	);
+	add(
+		"Upstream CapSoftware/Cap is read-only",
+		upstreamProblems.length === 0,
+		upstreamProblems.join("; "),
+		"pnpm fe setup",
+	);
 
 	for (const check of checks) {
 		const mark = check.ok ? "\u001b[32m✓\u001b[0m" : "\u001b[31m✗\u001b[0m";
@@ -1758,6 +1776,41 @@ function doctor() {
 
 export const HOOKS_DIR = ".githooks";
 
+export const UPSTREAM_PUSH_URL = "DISABLED-upstream-is-read-only";
+
+export function upstreamGuardProblems(remoteVerbose, tagOpt) {
+	const upstream = [];
+	for (const line of remoteVerbose.split(/\r?\n/)) {
+		const match = line.trim().match(/^upstream\s+(\S+)\s+\((fetch|push)\)$/);
+		if (match) upstream.push({ url: match[1], kind: match[2] });
+	}
+	if (upstream.length === 0) return [];
+	const problems = [];
+	const push = upstream.find((row) => row.kind === "push");
+	if (!push || push.url !== UPSTREAM_PUSH_URL) {
+		problems.push(
+			`upstream push URL must be ${UPSTREAM_PUSH_URL} so a push cannot reach CapSoftware/Cap (run pnpm fe setup)`,
+		);
+	}
+	if (tagOpt !== "--no-tags") {
+		problems.push(
+			"remote.upstream.tagOpt must be --no-tags so an upstream v* tag is not fetched and later pushed to origin, which starts a release",
+		);
+	}
+	return problems;
+}
+
+export function pushRemoteProblem(remoteName, remoteUrl) {
+	const name =
+		remoteName === true || remoteName == null ? "" : String(remoteName);
+	const url = remoteUrl == null ? "" : String(remoteUrl);
+	if (name === "" && url === "") return null;
+	if (name === "upstream" || /CapSoftware\/Cap/i.test(url)) {
+		return `refusing to push to ${name || url}: CapSoftware/Cap is read-only`;
+	}
+	return null;
+}
+
 function readStdin() {
 	try {
 		return readFileSync(0, "utf8");
@@ -1766,7 +1819,11 @@ function readStdin() {
 	}
 }
 
-function privacy({ flags }) {
+function privacy({ flags, positional }) {
+	if (flags.hook) {
+		const problem = pushRemoteProblem(flags.hook, positional?.[0]);
+		if (problem) fail(problem);
+	}
 	const mode = flags.hook
 		? "hook"
 		: flags.staged

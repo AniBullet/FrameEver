@@ -11,20 +11,7 @@ Everything goes through one entry point, `pnpm fe <command>` (`scripts/fe.mjs`).
 
 ## Commands
 
-| Command | Use it to |
-|---|---|
-| `pnpm fe doctor` | Check the environment first when anything fails to build or start; each ✗ line says the fix |
-| `pnpm fe setup` | Fix a ✗ from doctor (fetches FFmpeg, ONNX Runtime, DXC, writes `.cargo/config.toml`, prepares `../gpui-pre-patched`) |
-| `pnpm fe dev [--lang zh-CN] [--watch]` | Build and run the app on the test profile |
-| `pnpm fe logs [--grep <text>] [--lines N]` | Read the app log after a run (`--real` reads the installed app's log) |
-| `pnpm fe check` | Compile the GPUI app, FrameEver Converter and the CLI with tests |
-| `pnpm fe test [filter]` / `--crate <package>` / `--all` | GPUI tests; `--crate` runs one root-workspace crate's library tests instead (`--ignored` adds ignored tests with their output, `--optimized` builds that crate at opt-level 3); `--all` adds converter, encoder, export, CLI and script tests |
-| `pnpm fe lint` | Format check, clippy, translation tests: once per change landing on `main` |
-| `pnpm fe fmt` | Format what FrameEver changed |
-| `pnpm fe export h264\|hevc\|av1` | Export the newest test recording to `target/testdata/exports/` |
-| `pnpm fe converter [--lang zh-CN]` | Run FrameEver Converter against a fresh fake Cap-aniBullet 2.x install in `target/testdata/converter/` |
-| `pnpm fe manifest --version <x.y.z> --repo <owner/name>` | Write `dist/latest.json` from the signed packages in `dist/`; refuses a package the app's update key did not sign |
-| `pnpm fe package` | Build the installer and `FrameEver-Converter_<version>_x64.exe` into `dist/` exactly as CI does; on macOS, `FrameEver_<version>_aarch64.dmg` and, with the updater key, the `.app.tar.gz` updater archive |
+`pnpm fe` lists every command (`scripts/fe.mjs`).
 
 Test cadence: while iterating run `pnpm fe test <filter>` (an app-only edit rebuilds in about 20 s); run `pnpm fe check` only when you want errors without running anything, since `test` compiles the same code. Run `pnpm fe fmt` after each edit. Run `pnpm fe test --all` and `pnpm fe lint` once per change landing on `main`, after code review and its fixes; for tickets built in parallel, once on the integration branch. An edit in a shared crate (`frameever-project`, `-rendering`, `-recording`, `-editor`, `-export`) rebuilds everything above it, 30–45 s; renaming or upgrading crates rebuilds everything. `dev`, `check`, `test` and `lint` keep the four newest incremental caches per crate and delete older ones.
 

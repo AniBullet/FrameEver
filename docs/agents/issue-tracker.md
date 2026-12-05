@@ -12,19 +12,11 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-The repo is always `AniBullet/FrameEver`. The clone also has an `upstream` remote (`CapSoftware/Cap`), which is read-only: never create issues, PRs or comments there. A fresh clone needs this once:
-
-```bash
-gh repo set-default AniBullet/FrameEver
-git remote set-url --push upstream DISABLED-upstream-is-read-only
-git config remote.upstream.tagOpt --no-tags
-```
-
-Without the default, `gh` may resolve to upstream; upstream tags fetched by accident and pushed to `origin` could start a release (`release.yml` runs on `v*` tags).
+The repo is always `AniBullet/FrameEver`. The clone also has an `upstream` remote (`CapSoftware/Cap`), which is read-only: never create issues, PRs or comments there. Run `gh repo set-default AniBullet/FrameEver` once per clone. Without that default, `gh` may resolve to upstream.
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
+**PRs as a request surface: no.**
 
 When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
 

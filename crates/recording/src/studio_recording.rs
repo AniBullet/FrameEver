@@ -3575,12 +3575,6 @@ async fn audio_only_system_audio(
         Ok(screen_capture::SystemAudioSourceConfig)
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        let _ = (base_inputs, start_time);
-        screen_capture::create_system_audio_source_config().await
-    }
-
     #[cfg(target_os = "macos")]
     {
         const TOKEN_CAPTURE_SIZE: (u32, u32) = (64, 64);
