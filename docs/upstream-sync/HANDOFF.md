@@ -27,6 +27,6 @@ Agents never screenshot the owner's screen, so nothing visible is confirmed unti
 - A single ticket never gets its own worktree: each one compiles the GPUI app from scratch (10 to 20 minutes). A worktree that is needed anyway wants the git-ignored setup copied from the main checkout first: `.cargo/config.toml`, `target/native-deps`, `target/ffmpeg` and `apps/desktop-gpui/assets/fonts/harmonyos-sans`.
 - After the checkout moves or is renamed, a stale `ffmpeg-sys-next` build cache points at the old folder and linking fails with `avcodec.lib` missing: `cargo clean -p ffmpeg-sys-next` in both workspaces.
 - Package from the main checkout. MSVC's linker and NSIS fail past 260 characters even with Windows long paths on.
-- In a new clone, set the `upstream` remote and `gh repo set-default AniBullet/FrameEver` as `docs/agents/issue-tracker.md` says.
+- In a new clone, `gh repo set-default AniBullet/FrameEver` as `docs/agents/issue-tracker.md` says, then `pnpm fe setup` so an `upstream` remote cannot be pushed.
 - gpui: a native modal dialog is opened from a spawned task's async body, never inside a listener, `update` or `render` (it panics with "RefCell already borrowed"); `window.request_animation_frame()` is called only while drawing.
 - Upstream ports: read upstream's own commits (`git log --no-merges <merge>^1..<merge>`), not the merge diff. Try `git apply --3way` with the crate names rewritten first; when it conflicts in more than a few places, port by hand from the diff. Bring upstream's test over and watch it fail before the fix.
