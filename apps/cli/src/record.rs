@@ -201,6 +201,13 @@ const CAPTURE_FAILED_CODE: &str = "captureFailed";
 const STORAGE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 static EARLY_STOP: AtomicU8 = AtomicU8::new(0);
+static STUDIO_CAPTURE_UNCONFIRMED: AtomicBool = AtomicBool::new(false);
+
+fn note_studio_stop(outcome: &studio_recording::StudioStopOutcome) {
+    if outcome.result.is_err() && !outcome.capture_stopped {
+        STUDIO_CAPTURE_UNCONFIRMED.store(true, Ordering::SeqCst);
+    }
+}
 
 fn note_early_stop(reason: StopReason) {
     EARLY_STOP.store(
@@ -1016,7 +1023,7 @@ async fn salvage_after_capture_failure(
     path: PathBuf,
     error: String,
 ) -> Result<PathBuf, String> {
-    if mode != RecordMode::Studio {
+    if mode != RecordMode::Studio || STUDIO_CAPTURE_UNCONFIRMED.load(Ordering::SeqCst) {
         return Err(error);
     }
     let project = path.clone();
@@ -1279,15 +1286,15 @@ impl ActorHandle {
                     }
                     None => outcome,
                 };
+                note_studio_stop(&outcome);
                 outcome.result.map(Box::new).map(CompletedRecording::Studio)
             }
             #[cfg(not(windows))]
-            Self::Studio(actor) => actor
-                .stop()
-                .await
-                .map(Box::new)
-                .map(CompletedRecording::Studio)
-                .map_err(|e| format!("{e:#}")),
+            Self::Studio(actor) => {
+                let outcome = actor.stop_with_outcome().await;
+                note_studio_stop(&outcome);
+                outcome.result.map(Box::new).map(CompletedRecording::Studio)
+            }
             Self::Instant { actor, .. } => actor
                 .stop()
                 .await
@@ -3210,6 +3217,27 @@ mod tests {
                     .exists()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_capture_stop_is_left_for_recovery() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = studio_fixture(directory.path(), failed());
+        STUDIO_CAPTURE_UNCONFIRMED.store(true, Ordering::SeqCst);
+        let result =
+            salvage_after_capture_failure(RecordMode::Studio, project.clone(), "boom".into()).await;
+        STUDIO_CAPTURE_UNCONFIRMED.store(false, Ordering::SeqCst);
+
+        assert_eq!(result, Err("boom".to_string()));
+        assert!(matches!(
+            studio_status(&project),
+            StudioRecordingStatus::Failed { .. }
+        ));
+        assert_eq!(
+            salvage_after_capture_failure(RecordMode::Instant, project.clone(), "boom".into())
+                .await,
+            Err("boom".to_string())
+        );
     }
 
     #[test]
