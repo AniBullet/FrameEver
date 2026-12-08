@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    Foundation::{Metadata::ApiInformation, TypedEventHandler},
+    Foundation::{Metadata::ApiInformation, TimeSpan, TypedEventHandler},
     Graphics::{
         Capture::{
             Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
@@ -172,7 +172,11 @@ impl<T> Default for RecyclePool<T> {
 
 impl<T> RecyclePool<T> {
     fn take<E>(&self, create: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let free = self
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
         match free {
             Some(item) => Ok(item),
             None => create(),
@@ -450,6 +454,24 @@ impl Capturer {
         closed_callback: impl FnMut() -> windows::core::Result<()> + Send + 'static,
         d3d_device: Option<ID3D11Device>,
     ) -> Result<Capturer, NewCapturerError> {
+        Self::new_with_admission(
+            item,
+            settings,
+            |_| true,
+            callback,
+            closed_callback,
+            d3d_device,
+        )
+    }
+
+    pub fn new_with_admission(
+        item: GraphicsCaptureItem,
+        settings: Settings,
+        admit: impl FnMut(TimeSpan) -> bool + Send + 'static,
+        callback: impl FnMut(Frame) -> windows::core::Result<()> + Send + 'static,
+        closed_callback: impl FnMut() -> windows::core::Result<()> + Send + 'static,
+        d3d_device: Option<ID3D11Device>,
+    ) -> Result<Capturer, NewCapturerError> {
         if let Some(version) = WindowsVersion::detect() {
             tracing::debug!(
                 version = %version.display_name(),
@@ -523,6 +545,7 @@ impl Capturer {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let callback_activity = Arc::new(CallbackActivity::new());
         let callback = Mutex::new(callback);
+        let admit = Mutex::new(admit);
         let closed_callback = Mutex::new(closed_callback);
 
         let direct3d_device = (|| {
@@ -621,6 +644,12 @@ impl Capturer {
 
                         let frame = frame_pool.TryGetNextFrame()?;
 
+                        if let Ok(time) = frame.SystemRelativeTime()
+                            && !(admit.lock().unwrap_or_else(PoisonError::into_inner))(time)
+                        {
+                            return Ok(());
+                        }
+
                         let size = frame.ContentSize()?;
 
                         let surface = frame.Surface()?;
@@ -628,8 +657,7 @@ impl Capturer {
                         let texture = unsafe { dxgi_interface.GetInterface::<ID3D11Texture2D>() }?;
 
                         let frame = if let Some(crop) = crop_data {
-                            let cropped_texture =
-                                crop_pool.take(|| create_crop_texture(crop))?;
+                            let cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
                             unsafe {
                                 d3d_context.CopySubresourceRegion(
                                     &cropped_texture,

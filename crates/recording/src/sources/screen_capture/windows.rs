@@ -466,7 +466,13 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         }
 
         if let Ok(true) = scap_direct3d::Settings::can_min_update_interval() {
-            settings.min_update_interval = Some(EVERY_COMPOSITOR_UPDATE);
+            let single_display = self.config.window.is_none() && self.config.span.is_none();
+            settings.min_update_interval = Some(match Display::from_id(&self.config.display) {
+                Some(display) if single_display => {
+                    wgc_min_update_interval(self.config.fps, display.refresh_rate())
+                }
+                _ => EVERY_COMPOSITOR_UPDATE,
+            });
         }
 
         settings.fps = Some(self.config.fps);
@@ -554,6 +560,19 @@ enum VideoControl {
 }
 
 const EVERY_COMPOSITOR_UPDATE: Duration = Duration::from_millis(1);
+
+fn wgc_min_update_interval(fps: u32, refresh_hz: f64) -> Duration {
+    let fps = f64::from(fps.max(1));
+    if !refresh_hz.is_finite() || refresh_hz < fps * 0.98 {
+        return EVERY_COMPOSITOR_UPDATE;
+    }
+    let ratio = refresh_hz / fps;
+    let whole = ratio.round();
+    if (ratio - whole).abs() > 0.02 * whole || whole < 2.0 {
+        return EVERY_COMPOSITOR_UPDATE;
+    }
+    Duration::from_secs_f64((whole - 0.5) / refresh_hz)
+}
 const MAX_CAPTURE_RESTARTS: u32 = 3;
 const RESTART_DELAY: Duration = Duration::from_secs(1);
 
@@ -605,8 +624,6 @@ struct CreateCapturerParams<'a> {
 struct FrameDelivery {
     video_frame_counter: Arc<AtomicU32>,
     video_drop_counter: Arc<AtomicU32>,
-    video_decimated_counter: Arc<AtomicU32>,
-    cadence_gate: Option<FrameCadenceGate>,
     tx: mpsc::Sender<VideoFrame>,
     expected_width: u32,
     expected_height: u32,
@@ -618,13 +635,36 @@ struct FrameDelivery {
     frame_accounting: Arc<ScreenFrameAccounting>,
 }
 
+struct CadenceAdmission {
+    gate: Option<FrameCadenceGate>,
+    decimated: Arc<AtomicU32>,
+}
+
+impl CadenceAdmission {
+    fn new(params: &CreateCapturerParams) -> Self {
+        Self {
+            gate: params.cadence_interval_hns.map(FrameCadenceGate::new),
+            decimated: params.video_decimated_counter.clone(),
+        }
+    }
+
+    fn admit(&mut self, capture_time: i64) -> bool {
+        let admitted = self
+            .gate
+            .as_mut()
+            .is_none_or(|gate| gate.admit(capture_time));
+        if !admitted {
+            self.decimated.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+        admitted
+    }
+}
+
 impl FrameDelivery {
     fn new(params: &CreateCapturerParams) -> Self {
         Self {
             video_frame_counter: params.video_frame_counter.clone(),
             video_drop_counter: params.video_drop_counter.clone(),
-            video_decimated_counter: params.video_decimated_counter.clone(),
-            cadence_gate: params.cadence_interval_hns.map(FrameCadenceGate::new),
             tx: params.video_tx.clone(),
             expected_width: params.expected_width,
             expected_height: params.expected_height,
@@ -635,17 +675,6 @@ impl FrameDelivery {
             first_frame: params.first_frame.clone(),
             frame_accounting: params.frame_accounting.clone(),
         }
-    }
-
-    fn admit(&mut self, capture_time: i64) -> bool {
-        if let Some(gate) = self.cadence_gate.as_mut()
-            && !gate.admit(capture_time)
-        {
-            self.video_decimated_counter
-                .fetch_add(1, atomic::Ordering::Relaxed);
-            return false;
-        }
-        true
     }
 
     fn drop_frame(&self) {
@@ -737,6 +766,7 @@ impl FrameDelivery {
 
 struct SpanDelivery {
     compositor: SpanCompositor,
+    admission: CadenceAdmission,
     delivery: FrameDelivery,
     last_capture_time: Option<i64>,
     waiting: SpanStartGate,
@@ -788,7 +818,7 @@ impl SpanDelivery {
             _ => capture_time,
         };
         self.last_capture_time = Some(capture_time);
-        if !self.waiting.ready(piece, capture_time) || !self.delivery.admit(capture_time) {
+        if !self.waiting.ready(piece, capture_time) || !self.admission.admit(capture_time) {
             return Ok(());
         }
         match self.compositor.compose() {
@@ -879,6 +909,7 @@ fn create_span_capturers(
     );
     let shared = Arc::new(Mutex::new(SpanDelivery {
         compositor,
+        admission: CadenceAdmission::new(params),
         delivery: FrameDelivery::new(params),
         last_capture_time: None,
         waiting: SpanStartGate::new(span.pieces.len()),
@@ -929,11 +960,13 @@ fn create_d3d_capturer(
         None => display_capture_item(params.display_id)?,
     };
 
+    let mut admission = CadenceAdmission::new(params);
     let mut delivery = FrameDelivery::new(params);
     let first_frame = params.first_frame.clone();
-    scap_direct3d::Capturer::new(
+    scap_direct3d::Capturer::new_with_admission(
         capture_item,
         params.settings.clone(),
+        move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
         move |frame| {
             let result = (|| {
                 let capture_time = frame.inner().SystemRelativeTime()?;
@@ -943,9 +976,7 @@ fn create_d3d_capturer(
                         "Empty screen frame",
                     ));
                 }
-                if delivery.admit(capture_time.Duration) {
-                    delivery.deliver(capture_time.Duration, ScreenFrame::Captured(frame));
-                }
+                delivery.deliver(capture_time.Duration, ScreenFrame::Captured(frame));
                 Ok(())
             })();
             if let Err(error) = &result {
@@ -1862,6 +1893,81 @@ impl output_pipeline::AudioSource for SystemAudioSource {
             warn!("system audio capturer pause failed: {err}");
         }
         async { Ok(()) }
+    }
+}
+
+#[cfg(test)]
+mod update_interval_tests {
+    use super::*;
+
+    const EARLY_OR_LATE: f64 = 0.000_2;
+
+    fn refreshes_taken(interval: f64, refresh: f64, jitter: f64) -> f64 {
+        ((interval - jitter) / refresh).floor() + 1.0
+    }
+
+    #[test]
+    fn windows_keeps_whole_multiples_itself_and_offers_every_refresh_otherwise() {
+        for (reported, actual) in [
+            (50.0, 50.0),
+            (59.0, 59.94),
+            (60.0, 59.94),
+            (60.0, 60.0),
+            (75.0, 75.0),
+            (120.0, 120.0),
+            (144.0, 144.0),
+            (165.0, 165.0),
+            (240.0, 240.0),
+        ] {
+            let refresh = 1.0 / actual;
+            for fps in [15u32, 24, 25, 30, 48, 50, 60, 90, 100, 120, 144, 165, 240] {
+                if f64::from(fps) > reported {
+                    continue;
+                }
+                let interval = wgc_min_update_interval(fps, reported).as_secs_f64();
+                let ratio = actual / f64::from(fps);
+                let expected = if (ratio - ratio.round()).abs() <= 0.03 * ratio.round() {
+                    ratio.round()
+                } else {
+                    1.0
+                };
+                for jitter in [EARLY_OR_LATE, -EARLY_OR_LATE] {
+                    let taken = refreshes_taken(interval, refresh, jitter);
+                    assert_eq!(
+                        taken, expected,
+                        "{fps} fps on {actual} Hz (reported {reported}): takes every {taken} refreshes"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn never_longer_than_a_frame_whatever_the_display_reports() {
+        for reported in [
+            0.0,
+            1.0,
+            24.0,
+            30.0,
+            59.0,
+            59.94,
+            60.0,
+            64.0,
+            120.0,
+            144.0,
+            240.0,
+            1000.0,
+            f64::NAN,
+            f64::INFINITY,
+        ] {
+            for fps in [0u32, 1, 15, 24, 25, 30, 48, 50, 60, 90, 120, 144, 240] {
+                let interval = wgc_min_update_interval(fps, reported).as_secs_f64();
+                assert!(
+                    interval < 1.0 / f64::from(fps.max(1)),
+                    "{fps} fps with a reported {reported} Hz: {interval} s is not shorter than a frame"
+                );
+            }
+        }
     }
 }
 
