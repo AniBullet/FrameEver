@@ -132,8 +132,12 @@ fn no_shader_takes_a_screen_derivative_inside_a_loop() {
             continue;
         }
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
-        let module = wgsl::parse_str(&std::fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let source = if file == "composite-video-frame-plain.wgsl" {
+            crate::composite_frame::plain_composite_shader()
+        } else {
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{file}: {error}"));
         let derivative_functions = derivative_functions(&module);
         let mut in_file = Vec::new();
         for function in module

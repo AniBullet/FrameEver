@@ -448,6 +448,7 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     );
 }
 
+// layer filters: begin sample_texture
 fn sample_texture(uv: vec2<f32>, crop_bounds_uv: vec4<f32>) -> vec4<f32> {
     let plain = sample_frame(uv, crop_bounds_uv);
     let mix_amount = uniforms.enhance_params.x;
@@ -472,6 +473,7 @@ fn sample_texture(uv: vec2<f32>, crop_bounds_uv: vec4<f32>) -> vec4<f32> {
     );
     return vec4<f32>(mix(plain.rgb, enhanced.rgb, mix_amount), plain.a);
 }
+// layer filters: end sample_texture
 
 fn sample_frame(uv: vec2<f32>, crop_bounds_uv: vec4<f32>) -> vec4<f32> {
     if uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 {
@@ -591,6 +593,7 @@ fn sample_frame(uv: vec2<f32>, crop_bounds_uv: vec4<f32>) -> vec4<f32> {
     return vec4(0.0);
 }
 
+// layer filters: begin shrink_ring_and_detail
 struct ShrinkRing {
     enabled: bool,
     near: vec2<f32>,
@@ -700,6 +703,7 @@ fn settle_into_detail(smeared: vec4<f32>, detail: vec3<f32>, smear_uv: vec2<f32>
     let settled = smeared.rgb + detail * (1.0 - smoothstep(0.5, 2.0, smear_px));
     return vec4(clamp(settled, vec3<f32>(0.0), vec3<f32>(1.0)), smeared.a);
 }
+// layer filters: end shrink_ring_and_detail
 
 fn sample_clamped(uv: vec2<f32>, safe_min: vec2<f32>, safe_max: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(frame_texture, frame_sampler, clamp(uv, safe_min, safe_max), 0.0).rgb;

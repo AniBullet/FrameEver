@@ -39,6 +39,8 @@ pub mod audio_visualizer;
 pub mod camera3d;
 pub mod camera_picture;
 pub mod composite_frame;
+#[cfg(test)]
+mod composite_measurements;
 mod coord;
 pub mod cpu_yuv;
 mod cursor_interpolation;
@@ -1006,6 +1008,84 @@ fn validate_timeline(
     Ok(())
 }
 
+pub(crate) fn export_may_need_layer_filters(
+    options: &RenderOptions,
+    project: &ProjectConfiguration,
+    resolution_base: XY<u32>,
+    screen_sizes: &[XY<u32>],
+    has_camera: bool,
+    software_adapter: bool,
+) -> bool {
+    let enhances = !software_adapter && !options.preserve_screen_alpha && project.enhance_quality;
+    let framed = project
+        .background
+        .frame
+        .as_ref()
+        .is_some_and(frameever_project::FrameConfiguration::is_active);
+    let camera_shown = has_camera && !project.camera.hide;
+    let animated = project.timeline.as_ref().is_some_and(|timeline| {
+        let frameever_project::TimelineConfiguration {
+            zoom_segments,
+            scene_segments,
+            transitions,
+            text_segments,
+            style_segments,
+            camera3d_segments,
+            segments: _,
+            mask_segments: _,
+            caption_segments: _,
+            keyboard_segments: _,
+            audio_segments: _,
+            image_segments: _,
+            shape_segments: _,
+        } = timeline;
+        !zoom_segments.is_empty()
+            || !scene_segments.is_empty()
+            || !transitions.is_empty()
+            || !text_segments.is_empty()
+            || !style_segments.is_empty()
+            || !camera3d_segments.is_empty()
+    });
+    if enhances || framed || camera_shown || animated {
+        return true;
+    }
+    let crop = ProjectUniforms::get_crop(options, project)
+        .size
+        .map(f64::from);
+    let screen_size = options.screen_size.map(f64::from);
+    let layout = ProjectUniforms::display_layout(options, project, resolution_base);
+    screen_sizes.iter().any(|&source_size| {
+        let shrink = crop * source_size.map(f64::from) / screen_size / layout.content_size;
+        !(shrink.x <= 2.0 && shrink.y <= 2.0)
+    })
+}
+
+fn export_segments_may_need_layer_filters(
+    constants: &RenderVideoConstants,
+    project: &ProjectConfiguration,
+    resolution_base: XY<u32>,
+    render_segments: &[RenderSegment],
+) -> bool {
+    let screen_sizes: Vec<XY<u32>> = render_segments
+        .iter()
+        .map(|segment| {
+            let (width, height) = segment.decoders.screen_video_dimensions();
+            XY::new(width, height)
+        })
+        .collect();
+    let has_camera = render_segments
+        .iter()
+        .any(|segment| segment.decoders.camera_video_dimensions().is_some());
+    export_may_need_layer_filters(
+        &constants.options,
+        project,
+        resolution_base,
+        &screen_sizes,
+        has_camera,
+        constants.is_software_adapter,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn render_video_to_channel(
     constants: &RenderVideoConstants,
@@ -1082,10 +1162,17 @@ pub async fn render_video_to_channel(
     let mut frame_renderer = FrameRenderer::new(constants);
     frame_renderer.use_export_deadlines();
 
-    let mut layers = RendererLayers::new_with_options(
+    let mut layers = RendererLayers::new_for_export(
         &constants.device,
         &constants.queue,
         constants.is_software_adapter,
+        &constants._adapter.get_info(),
+        export_segments_may_need_layer_filters(
+            constants,
+            project,
+            resolution_base,
+            &render_segments,
+        ),
     );
 
     if let Some(first_segment) = render_segments.first() {
@@ -1658,10 +1745,17 @@ pub async fn render_video_to_channel_nv12(
             layers
         })
         .unwrap_or_else(|| {
-            RendererLayers::new_with_options(
+            RendererLayers::new_for_export(
                 &constants.device,
                 &constants.queue,
                 constants.is_software_adapter,
+                &constants._adapter.get_info(),
+                export_segments_may_need_layer_filters(
+                    constants,
+                    project,
+                    resolution_base,
+                    &render_segments,
+                ),
             )
         });
 
@@ -8771,6 +8865,13 @@ pub struct RendererLayers {
     split_layer_passes: bool,
 }
 
+#[derive(Clone, Copy)]
+enum CompositePipelines<'a> {
+    Full,
+    Editor(&'a wgpu::AdapterInfo),
+    Export(&'a wgpu::AdapterInfo, bool),
+}
+
 fn join_layer<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
     handle
         .join()
@@ -8816,7 +8917,44 @@ impl RendererLayers {
         queue: &wgpu::Queue,
         prefer_cpu_conversion: bool,
     ) -> Self {
-        Self::new_with_overlay_layers(device, queue, prefer_cpu_conversion, true)
+        Self::new_with_overlay_layers(
+            device,
+            queue,
+            prefer_cpu_conversion,
+            true,
+            CompositePipelines::Full,
+        )
+    }
+
+    pub fn new_for_editor(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prefer_cpu_conversion: bool,
+        adapter: &wgpu::AdapterInfo,
+    ) -> Self {
+        Self::new_with_overlay_layers(
+            device,
+            queue,
+            prefer_cpu_conversion,
+            true,
+            CompositePipelines::Editor(adapter),
+        )
+    }
+
+    pub fn new_for_export(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prefer_cpu_conversion: bool,
+        adapter: &wgpu::AdapterInfo,
+        may_need_layer_filters: bool,
+    ) -> Self {
+        Self::new_with_overlay_layers(
+            device,
+            queue,
+            prefer_cpu_conversion,
+            true,
+            CompositePipelines::Export(adapter, may_need_layer_filters),
+        )
     }
 
     pub fn new_for_preparing_preview(
@@ -8831,6 +8969,7 @@ impl RendererLayers {
             queue,
             prefer_cpu_conversion,
             false,
+            CompositePipelines::Full,
         ))
     }
 
@@ -8839,6 +8978,7 @@ impl RendererLayers {
         queue: &wgpu::Queue,
         prefer_cpu_conversion: bool,
         include_overlays: bool,
+        composite_pipelines: CompositePipelines,
     ) -> Self {
         let layers_phase = readiness::Phase::start("layers.new");
         // Each layer compiles its own shaders and pipelines, and none reads
@@ -8870,7 +9010,23 @@ impl RendererLayers {
                 })
             });
             let shared_composite_pipeline = readiness::measure("layers.shared_composite", || {
-                Arc::new(composite_frame::CompositeVideoFramePipeline::new(device))
+                Arc::new(match composite_pipelines {
+                    CompositePipelines::Export(adapter, may_need_layer_filters) => {
+                        composite_frame::CompositeVideoFramePipeline::new_for_export(
+                            device,
+                            adapter,
+                            may_need_layer_filters,
+                        )
+                    }
+                    CompositePipelines::Editor(adapter) => {
+                        composite_frame::CompositeVideoFramePipeline::new_for_editor(
+                            device, adapter,
+                        )
+                    }
+                    CompositePipelines::Full => {
+                        composite_frame::CompositeVideoFramePipeline::new(device)
+                    }
+                })
             });
             let shared_yuv_pipelines = join_layer(shared_yuv_pipelines);
 
@@ -10504,6 +10660,81 @@ mod notch_bounds_tests {
 mod project_uniforms_tests {
     use super::*;
     use frameever_project::{BackgroundSource, CursorMoveEvent};
+
+    #[test]
+    fn export_layer_filter_check_counts_every_feature_that_can_need_one() {
+        let options = RenderOptions {
+            camera_size: None,
+            screen_size: XY::new(1920, 1080),
+            preserve_screen_alpha: false,
+        };
+        let screens = [options.screen_size];
+        let check_at = |project: &ProjectConfiguration,
+                        resolution_base: XY<u32>,
+                        has_camera: bool,
+                        software_adapter: bool| {
+            export_may_need_layer_filters(
+                &options,
+                project,
+                resolution_base,
+                &screens,
+                has_camera,
+                software_adapter,
+            )
+        };
+        let check = |project: &ProjectConfiguration, has_camera: bool, software_adapter: bool| {
+            check_at(project, XY::new(1920, 1080), has_camera, software_adapter)
+        };
+        let plain = ProjectConfiguration::default();
+        assert!(!check(&plain, false, false));
+
+        let mut enhanced = plain.clone();
+        enhanced.enhance_quality = true;
+        assert!(check(&enhanced, false, false));
+        assert!(!check(&enhanced, false, true));
+
+        assert!(check(&plain, true, false));
+        let mut hidden_camera = plain.clone();
+        hidden_camera.camera.hide = true;
+        assert!(!check(&hidden_camera, true, false));
+
+        let mut framed = plain.clone();
+        framed.background.frame = Some(frameever_project::FrameConfiguration {
+            style: frameever_project::FrameStyle::Browser,
+            ..Default::default()
+        });
+        assert!(check(&framed, false, false));
+
+        assert!(check_at(&plain, XY::new(640, 360), false, false));
+
+        let with_timeline = |timeline: serde_json::Value| {
+            let mut project = plain.clone();
+            project.timeline = Some(serde_json::from_value(timeline).expect("timeline"));
+            project
+        };
+        let empty = with_timeline(serde_json::json!({ "segments": [], "zoomSegments": [] }));
+        assert!(!check(&empty, false, false));
+        assert!(check(
+            &with_timeline(serde_json::json!({
+                "segments": [], "zoomSegments": [],
+                "sceneSegments": [{
+                    "start": 2.0, "end": 5.0, "mode": "cameraOnly",
+                    "transitionIn": 0.3, "transitionOut": 0.3
+                }]
+            })),
+            false,
+            false
+        ));
+        let mut styled = empty.clone();
+        let timeline = styled.timeline.as_mut().expect("timeline");
+        timeline.style_segments.push(Default::default());
+        assert!(check(&styled, false, false));
+        let mut overlaid = empty.clone();
+        let timeline = overlaid.timeline.as_mut().expect("timeline");
+        timeline.image_segments.push(Default::default());
+        timeline.shape_segments.push(Default::default());
+        assert!(!check(&overlaid, false, false));
+    }
 
     async fn cursor_test_constants() -> RenderVideoConstants {
         let recording_meta: RecordingMeta = serde_json::from_value(serde_json::json!({

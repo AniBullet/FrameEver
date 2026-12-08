@@ -4,9 +4,16 @@ use wgpu::{include_wgsl, util::DeviceExt};
 
 pub struct CompositeVideoFramePipeline {
     pub bind_group_layout: wgpu::BindGroupLayout,
-    pub render_pipeline: wgpu::RenderPipeline,
+    plain_pipeline: Option<wgpu::RenderPipeline>,
+    full_pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
+    full_pipeline_build: std::sync::Mutex<Option<FullPipelineBuild>>,
     sampler: wgpu::Sampler,
     no_enhancement: wgpu::TextureView,
+}
+
+enum FullPipelineBuild {
+    Background(std::thread::JoinHandle<wgpu::RenderPipeline>),
+    OnFirstUse(Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>),
 }
 
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -220,8 +227,72 @@ impl CompositeVideoFrameUniforms {
         )
     }
 
+    pub fn uses_layer_filters(&self) -> bool {
+        let plain_sample = self.enhance_params[0] <= 0.0 && self.enhance_params[1] < 0.5;
+        let no_zoom_blur = self.motion_blur_params[0] < 1.5 || self.motion_blur_params[1] < 0.001;
+        if !plain_sample || !no_zoom_blur {
+            return true;
+        }
+        if self.preserve_source_alpha > 0.5 {
+            return false;
+        }
+        let ratio = |axis: usize| {
+            let crop_uv = self.crop_bounds[axis + 2] / self.frame_size[axis]
+                - self.crop_bounds[axis] / self.frame_size[axis];
+            self.frame_size[axis] * crop_uv / self.target_size[axis]
+        };
+        let below_ring = ratio(0) <= 2.19 && ratio(1) <= 2.19;
+        !below_ring
+    }
+
     pub fn write_to_buffer(&self, queue: &wgpu::Queue, buffer: &wgpu::Buffer) {
         queue.write_buffer(buffer, 0, bytemuck::bytes_of(self));
+    }
+}
+
+pub fn plain_pipeline_enabled(adapter: &wgpu::AdapterInfo) -> bool {
+    match (adapter.backend, adapter.device_type) {
+        (wgpu::Backend::Dx12 | wgpu::Backend::Metal, _) => true,
+        (wgpu::Backend::Vulkan, wgpu::DeviceType::Cpu) => adapter.name.contains("llvmpipe"),
+        _ => false,
+    }
+}
+
+pub fn editor_plain_pipeline_enabled(adapter: &wgpu::AdapterInfo) -> bool {
+    adapter.device_type == wgpu::DeviceType::Cpu && plain_pipeline_enabled(adapter)
+}
+
+pub struct CompositeUniformsBuffer {
+    buffer: wgpu::Buffer,
+    layer_filters: bool,
+}
+
+impl CompositeUniformsBuffer {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let uniforms = CompositeVideoFrameUniforms::default();
+        Self {
+            buffer: uniforms.to_buffer(device),
+            layer_filters: uniforms.uses_layer_filters(),
+        }
+    }
+
+    pub fn write(&mut self, queue: &wgpu::Queue, uniforms: &CompositeVideoFrameUniforms) {
+        uniforms.write_to_buffer(queue, &self.buffer);
+        self.layer_filters = uniforms.uses_layer_filters();
+    }
+
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
+    pub fn pipeline<'a>(
+        &self,
+        pipeline: &'a CompositeVideoFramePipeline,
+    ) -> &'a wgpu::RenderPipeline {
+        match &pipeline.plain_pipeline {
+            Some(plain) if !self.layer_filters => plain,
+            _ => pipeline.render_pipeline(),
+        }
     }
 }
 
@@ -232,11 +303,122 @@ impl CompositeVideoFrameUniforms {
 //     pub sampler: wgpu::Sampler,
 // }
 
+pub(crate) fn plain_composite_shader() -> String {
+    let mut shader = include_str!("shaders/composite-video-frame.wgsl").to_string();
+    let stand_ins = include_str!("shaders/composite-video-frame-plain.wgsl");
+    for section in stand_ins.split("// stand-in: ").skip(1) {
+        let (name, stand_in) = section.split_once('\n').expect("stand-in name line");
+        let name = name.trim();
+        let begin = format!("// layer filters: begin {name}");
+        let end = format!("// layer filters: end {name}");
+        let start = shader.find(&begin).expect("layer filter region begins");
+        let stop = start
+            + shader[start..]
+                .find(&end)
+                .expect("layer filter region ends")
+            + end.len();
+        shader.replace_range(start..stop, stand_in.trim());
+    }
+    shader
+}
+
+fn create_composite_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &'static str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[],
+                zero_initialize_workgroup_memory: false,
+            },
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[],
+                zero_initialize_workgroup_memory: false,
+            },
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            polygon_mode: wgpu::PolygonMode::Fill,
+            unclipped_depth: false,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: 1,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 impl CompositeVideoFramePipeline {
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::build(device, false, true)
+    }
+
+    pub fn new_for_export(
+        device: &wgpu::Device,
+        adapter: &wgpu::AdapterInfo,
+        may_need_layer_filters: bool,
+    ) -> Self {
+        let plain = plain_pipeline_enabled(adapter);
+        tracing::info!(
+            adapter = %adapter.name,
+            backend = ?adapter.backend,
+            device_type = ?adapter.device_type,
+            plain,
+            may_need_layer_filters,
+            "export composite pipelines: {}",
+            match (plain, may_need_layer_filters) {
+                (false, _) => "full only",
+                (true, true) => "plain, full compiling in the background",
+                (true, false) => "plain, full compiled on first use",
+            }
+        );
+        Self::build(device, plain, may_need_layer_filters)
+    }
+
+    pub fn new_for_editor(device: &wgpu::Device, adapter: &wgpu::AdapterInfo) -> Self {
+        let plain = editor_plain_pipeline_enabled(adapter);
+        tracing::info!(
+            adapter = %adapter.name,
+            backend = ?adapter.backend,
+            device_type = ?adapter.device_type,
+            plain,
+            "editor composite pipelines: {}",
+            if plain {
+                "plain, full compiling in the background"
+            } else {
+                "full only"
+            }
+        );
+        Self::build(device, plain, true)
+    }
+
+    fn build(device: &wgpu::Device, plain: bool, full_in_background: bool) -> Self {
         let bind_group_layout = Self::bind_group_layout(device);
-        let shader_desc = include_wgsl!("shaders/composite-video-frame.wgsl");
-        let shader = device.create_shader_module(shader_desc);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Composite Render Pipeline Layout"),
@@ -244,49 +426,46 @@ impl CompositeVideoFramePipeline {
             immediate_size: 0,
         });
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Composite Render Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[],
-                    zero_initialize_workgroup_memory: false,
-                },
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[],
-                    zero_initialize_workgroup_memory: false,
-                },
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
+        let plain_pipeline = plain.then(|| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("composite-video-frame.wgsl (plain stand-ins)"),
+                source: wgpu::ShaderSource::Wgsl(plain_composite_shader().into()),
+            });
+            create_composite_pipeline(
+                device,
+                &pipeline_layout,
+                &shader,
+                "Composite Render Pipeline (plain sample)",
+            )
         });
+        let build_full = {
+            let device = device.clone();
+            let layout = pipeline_layout.clone();
+            move || {
+                let shader = device
+                    .create_shader_module(include_wgsl!("shaders/composite-video-frame.wgsl"));
+                create_composite_pipeline(&device, &layout, &shader, "Composite Render Pipeline")
+            }
+        };
+        let full_pipeline = std::sync::OnceLock::new();
+        let full_pipeline_build = if plain_pipeline.is_some() && !full_in_background {
+            Some(FullPipelineBuild::OnFirstUse(Box::new(build_full)))
+        } else if plain_pipeline.is_some() {
+            match std::thread::Builder::new()
+                .name("composite-pipeline".into())
+                .spawn(build_full.clone())
+            {
+                Ok(build) => Some(FullPipelineBuild::Background(build)),
+                Err(error) => {
+                    tracing::warn!(%error, "compiling the composite pipeline on this thread");
+                    let _ = full_pipeline.set(build_full());
+                    None
+                }
+            }
+        } else {
+            let _ = full_pipeline.set(build_full());
+            None
+        };
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -317,9 +496,38 @@ impl CompositeVideoFramePipeline {
 
         Self {
             bind_group_layout,
-            render_pipeline,
+            plain_pipeline,
+            full_pipeline,
+            full_pipeline_build: std::sync::Mutex::new(full_pipeline_build),
             sampler,
             no_enhancement,
+        }
+    }
+
+    pub fn render_pipeline(&self) -> &wgpu::RenderPipeline {
+        self.full_pipeline.get_or_init(|| {
+            let build = self
+                .full_pipeline_build
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .expect("composite pipeline build runs once");
+            match build {
+                FullPipelineBuild::Background(build) => build
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                FullPipelineBuild::OnFirstUse(build) => {
+                    tracing::info!("compiling the full composite pipeline for its first draw");
+                    build()
+                }
+            }
+        })
+    }
+
+    pub fn pipeline_for(&self, uniforms: &CompositeVideoFrameUniforms) -> &wgpu::RenderPipeline {
+        match &self.plain_pipeline {
+            Some(plain) if !uniforms.uses_layer_filters() => plain,
+            _ => self.render_pipeline(),
         }
     }
 
@@ -437,5 +645,198 @@ impl CompositeVideoFramePipeline {
     }
 }
 
+impl Drop for CompositeVideoFramePipeline {
+    fn drop(&mut self) {
+        let build = self
+            .full_pipeline_build
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(FullPipelineBuild::Background(build)) = build {
+            let _ = build.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod downscale_filter_tests;
+
+#[cfg(test)]
+mod plain_pipeline_gate_tests {
+    use super::{
+        CompositeVideoFrameUniforms, editor_plain_pipeline_enabled, plain_pipeline_enabled,
+    };
+
+    #[test]
+    fn the_plain_shader_leaves_the_layer_filters_out() {
+        let plain = super::plain_composite_shader();
+        let full = include_str!("shaders/composite-video-frame.wgsl");
+        for filter_code in [
+            "textureDimensions(enhanced_texture)",
+            "smoothstep(2.2, 2.8, ratio)",
+            "let sharpen = clamp(",
+        ] {
+            assert!(
+                full.contains(filter_code),
+                "full shader lacks {filter_code}"
+            );
+            assert!(
+                !plain.contains(filter_code),
+                "plain shader keeps {filter_code}"
+            );
+        }
+        assert!(!plain.contains("// layer filters:"));
+        for function in [
+            "fn sample_texture(",
+            "fn shrink_ring(",
+            "fn sample_layer(",
+            "fn detail_amount(",
+            "fn sample_detail(",
+            "fn settle_into_detail(",
+            "fn fs_main(",
+        ] {
+            assert_eq!(plain.matches(function).count(), 1, "{function}");
+        }
+    }
+
+    #[test]
+    fn every_uniform_has_a_layer_filter_decision() {
+        let CompositeVideoFrameUniforms {
+            crop_bounds: _,
+            frame_size: _,
+            target_size: _,
+            motion_blur_params: _,
+            preserve_source_alpha: _,
+            enhance_params: _,
+            target_bounds: _,
+            output_size: _,
+            motion_blur_vector: _,
+            motion_blur_zoom_center: _,
+            rounding_px: _,
+            rounding_type: _,
+            mirror_x: _,
+            shadow: _,
+            shadow_size: _,
+            shadow_opacity: _,
+            shadow_blur: _,
+            opacity: _,
+            border_enabled: _,
+            border_width: _,
+            _padding1: _,
+            border_color: _,
+            corner_radii: _,
+            color_adjust_a: _,
+            color_adjust_b: _,
+            grain_params: _,
+            enhance_region: _,
+        } = CompositeVideoFrameUniforms::default();
+    }
+
+    fn adapter(
+        backend: wgpu::Backend,
+        device_type: wgpu::DeviceType,
+        vendor: u32,
+        name: &str,
+    ) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.to_string(),
+            vendor,
+            ..wgpu::AdapterInfo::new(device_type, backend)
+        }
+    }
+
+    #[test]
+    fn only_software_adapters_get_the_plain_pipeline_in_the_editor() {
+        use wgpu::{Backend::*, DeviceType::*};
+        let cases = [
+            (Dx12, Cpu, 0x1414, "Microsoft Basic Render Driver", true),
+            (
+                Vulkan,
+                Cpu,
+                0x10005,
+                "llvmpipe (LLVM 20.1.2, 256 bits)",
+                true,
+            ),
+            (Vulkan, Cpu, 0x1ae0, "SwiftShader Device", false),
+            (Gl, Cpu, 0x10005, "llvmpipe (LLVM 20.1.2, 256 bits)", false),
+            (
+                Dx12,
+                DiscreteGpu,
+                0x10de,
+                "NVIDIA GeForce RTX 4060 Ti",
+                false,
+            ),
+            (
+                Dx12,
+                IntegratedGpu,
+                0x8086,
+                "Intel(R) UHD Graphics 770",
+                false,
+            ),
+            (Dx12, VirtualGpu, 0x1414, "Microsoft Hyper-V Video", false),
+            (Metal, IntegratedGpu, 0, "Apple M4", false),
+            (
+                Vulkan,
+                DiscreteGpu,
+                0x10de,
+                "NVIDIA GeForce RTX 4090",
+                false,
+            ),
+        ];
+        for (backend, device_type, vendor, name, expected) in cases {
+            assert_eq!(
+                editor_plain_pipeline_enabled(&adapter(backend, device_type, vendor, name)),
+                expected,
+                "{name} on {backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct3d_metal_and_lavapipe_get_the_plain_pipeline_for_exports() {
+        use wgpu::{Backend::*, DeviceType::*};
+        let cases = [
+            (Dx12, Cpu, 0x1414, "Microsoft Basic Render Driver", true),
+            (
+                Vulkan,
+                Cpu,
+                0x10005,
+                "llvmpipe (LLVM 20.1.2, 256 bits)",
+                true,
+            ),
+            (
+                Dx12,
+                DiscreteGpu,
+                0x10de,
+                "NVIDIA GeForce RTX 4060 Ti",
+                true,
+            ),
+            (Metal, IntegratedGpu, 0, "Apple M4", true),
+            (Vulkan, Cpu, 0x1ae0, "SwiftShader Device", false),
+            (
+                Dx12,
+                IntegratedGpu,
+                0x8086,
+                "Intel(R) UHD Graphics 770",
+                true,
+            ),
+            (Dx12, VirtualGpu, 0x1414, "Microsoft Hyper-V Video", true),
+            (
+                Vulkan,
+                DiscreteGpu,
+                0x10de,
+                "NVIDIA GeForce RTX 4090",
+                false,
+            ),
+            (Gl, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 4090", false),
+            (Dx12, Other, 0x5143, "Qualcomm Adreno X1-85", true),
+        ];
+        for (backend, device_type, vendor, name, expected) in cases {
+            assert_eq!(
+                plain_pipeline_enabled(&adapter(backend, device_type, vendor, name)),
+                expected,
+                "{name} on {backend:?}"
+            );
+        }
+    }
+}
