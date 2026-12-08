@@ -698,7 +698,7 @@ mod mac {
     }
 
     pub fn target_overlay_level() -> isize {
-        unsafe { CGWindowLevelForKey(9) as isize + 1 }
+        unsafe { CGWindowLevelForKey(13) as isize }
     }
 
     pub fn recording_area_level() -> isize {
@@ -2349,10 +2349,10 @@ mod tests {
     fn target_picker_sits_above_the_menu_bar_and_recording_stacking_is_unchanged() {
         const MAIN_MENU_LEVEL: isize = 24;
         const STATUS_LEVEL: isize = 25;
-        const POP_UP_MENU_LEVEL: isize = 101;
+        const FULL_SCREEN_APP_LEVEL: isize = 999;
         let picker = super::target_overlay_level();
         assert!(picker > STATUS_LEVEL && picker > MAIN_MENU_LEVEL);
-        assert!(picker < POP_UP_MENU_LEVEL);
+        assert!(picker > FULL_SCREEN_APP_LEVEL);
         assert_eq!(super::recording_controls_level(), 8);
         assert_eq!(super::recording_area_level(), 7);
     }
