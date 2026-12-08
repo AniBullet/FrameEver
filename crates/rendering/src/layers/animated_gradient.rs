@@ -15,6 +15,13 @@ struct AnimatedGradientUniforms {
     texture: [f32; 4],
     motion: [f32; 4],
     output: [f32; 4],
+    dither: [f32; 4],
+}
+
+fn dither_cell(size: f32, output: (u32, u32)) -> f32 {
+    (size * output.1.min(output.0) as f32 / 1080.0)
+        .round()
+        .max(1.0)
 }
 
 impl AnimatedGradientUniforms {
@@ -59,6 +66,14 @@ impl AnimatedGradientUniforms {
                 output.1 as f32,
                 config.color_stops.len() as f32,
                 config.detail,
+            ],
+            dither: [
+                f32::from(u8::from(
+                    config.style == frameever_project::AnimatedGradientStyle::Dither,
+                )),
+                dither_cell(config.dither_size, output),
+                0.0,
+                0.0,
             ],
         }
     }
@@ -285,6 +300,8 @@ impl AnimatedGradientLayer {
         uniforms.motion[0] = (seconds * self.motion_speed) as f32;
         uniforms.output[0] = project.output_size.0 as f32;
         uniforms.output[1] = project.output_size.1 as f32;
+        uniforms.dither[1] =
+            dither_cell(self.config.dither_size.clamp(1.0, 8.0), project.output_size);
         if uniforms != self.uniforms {
             queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniforms));
             self.uniforms = uniforms;
@@ -370,7 +387,7 @@ mod tests {
         assert_ne!(at(&config, 2.0), at(&config, 3.0));
         config.motion_speed = 0.0;
         assert_eq!(at(&config, 0.0), at(&config, 7200.0));
-        assert_eq!(std::mem::size_of::<AnimatedGradientUniforms>(), 160);
+        assert_eq!(std::mem::size_of::<AnimatedGradientUniforms>(), 176);
     }
 
     async fn test_constants() -> RenderVideoConstants {
@@ -619,6 +636,57 @@ mod tests {
             assert_eq!(
                 original,
                 background_pixels(&mut layer, &constants, legacy, 900, 30, (320, 180)).await
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a graphics adapter"]
+    async fn gpu_dither_draws_only_its_palette_and_smooth_keeps_its_wash() {
+        let constants = test_constants().await;
+        let mut layer = BackgroundLayer::new(&constants.device);
+        assert_eq!(
+            AnimatedGradientConfig::default().style,
+            frameever_project::AnimatedGradientStyle::Dither
+        );
+        let ungraded = AnimatedGradientConfig {
+            contrast: 100.0,
+            vibrance: 100.0,
+            ..AnimatedGradientConfig::default()
+        };
+        let config = ungraded.clone();
+        let palette: Vec<[u8; 3]> = config
+            .color_stops
+            .iter()
+            .map(|stop| stop.color.map(|channel| channel as u8))
+            .collect();
+        let dither = pixels(&mut layer, &constants, &config, 60).await;
+        let off_palette = dither
+            .chunks_exact(4)
+            .filter(|pixel| !palette.contains(&[pixel[0], pixel[1], pixel[2]]))
+            .count();
+        assert_eq!(off_palette, 0, "dithered pixels outside the palette");
+        let wash = AnimatedGradientConfig {
+            style: frameever_project::AnimatedGradientStyle::Smooth,
+            ..ungraded
+        };
+        let wash = pixels(&mut layer, &constants, &wash, 60).await;
+        assert!(
+            wash.chunks_exact(4)
+                .any(|pixel| !palette.contains(&[pixel[0], pixel[1], pixel[2]]))
+        );
+        if let Some(path) = std::env::var_os("FRAMEEVER_GRADIENT_SMOOTH_REFERENCE") {
+            let smooth = AnimatedGradientConfig {
+                style: frameever_project::AnimatedGradientStyle::Smooth,
+                ..AnimatedGradientConfig::default()
+            };
+            let mut all = Vec::new();
+            for frame in [0, 60, 900] {
+                all.extend(pixels(&mut layer, &constants, &smooth, frame).await);
+            }
+            assert!(
+                all == std::fs::read(path).unwrap(),
+                "smooth differs from the reference"
             );
         }
     }

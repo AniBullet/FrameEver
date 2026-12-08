@@ -647,6 +647,8 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Contrast", "对比度"),
     ("Vibrance", "自然饱和度"),
     ("Motion Speed", "运动速度"),
+    ("Dither Size", "抖动大小"),
+    ("Dither", "抖动"),
     ("Flow", "流动"),
     ("Lighting", "光照"),
     ("Texture", "纹理"),
