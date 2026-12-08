@@ -4631,6 +4631,15 @@ impl EditorWindow {
         );
     }
 
+    fn wheel_pans_time(&self, event: &gpui::ScrollEvent, window: &Window) -> bool {
+        let pixels = event.delta.pixel_delta(window.line_height());
+        let (x, y) = (f32::from(pixels.x).abs(), f32::from(pixels.y).abs());
+        x > y * 0.5
+            || event.modifiers.shift
+            || (matches!(event.delta, gpui::ScrollDelta::Lines(_))
+                && f32::from(self.timeline_scroll.max_offset().y) <= 0.)
+    }
+
     /// The wheel (`TL/index.tsx:1189-1207`), rAF-coalescing aside.
     ///
     /// gpui's scroll delta is the amount the *content* moves, which is the
@@ -4649,7 +4658,7 @@ impl EditorWindow {
         let delta_y = -f32::from(pixels.y) as f64;
         let total = self.total_duration();
 
-        let horizontal = delta_x.abs() > delta_y.abs() * 0.5 || event.modifiers.shift;
+        let horizontal = self.wheel_pans_time(event, window);
         if event.modifiers.control || horizontal {
             let offset = self.timeline_scroll.offset();
             let editor = cx.entity().downgrade();
@@ -4674,10 +4683,14 @@ impl EditorWindow {
                 delta_y
             };
             let viewport_width: f32 = window.viewport_size().width.into();
-            let secs_per_pixel = self
-                .view
-                .transform
-                .secs_per_pixel(timeline::content_width(viewport_width));
+            let content_width = timeline::content_width(viewport_width);
+            let delta = if let gpui::ScrollDelta::Lines(_) = event.delta {
+                let line = f64::from(f32::from(window.line_height())).max(1.);
+                delta / line * (f64::from(content_width) / 25.).max(line)
+            } else {
+                delta
+            };
+            let secs_per_pixel = self.view.transform.secs_per_pixel(content_width);
             let position = self.view.transform.position + secs_per_pixel * delta;
             self.view.transform.set_position(position, total);
         } else {
@@ -13241,14 +13254,8 @@ impl EditorWindow {
                     .overflow_y_scroll()
                     .track_scroll(&self.timeline_scroll)
                     .pr(px(SCROLL_BODY_PADDING_RIGHT))
-                    .on_scroll(cx.listener(|_this, event: &gpui::ScrollEvent, window, cx| {
-                        let pixels = event.delta.pixel_delta(window.line_height());
-                        let delta_x = f32::from(pixels.x).abs();
-                        let delta_y = f32::from(pixels.y).abs();
-                        if !event.modifiers.control
-                            && !event.modifiers.shift
-                            && delta_x <= delta_y * 0.5
-                        {
+                    .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| {
+                        if !event.modifiers.control && !this.wheel_pans_time(event, window) {
                             cx.stop_propagation();
                         }
                     }))
@@ -16755,6 +16762,49 @@ mod tests {
                         .collect()
                 })
                 .unwrap_or_default()
+        }
+
+        #[gpui::test]
+        fn a_mouse_wheel_pans_through_time_when_the_tracks_fit(cx: &mut gpui::TestAppContext) {
+            let (editor, cx, _project) = fixture(cx);
+            editor.update(cx, |editor, _| {
+                two_zooms(editor);
+                editor.total = 10.;
+                editor.view.transform = Transform::initial(10.);
+                editor.view.transform.zoom = 2.;
+                editor.view.transform.position = 0.;
+            });
+            let wheel = |delta| gpui::ScrollEvent {
+                position: point(px(200.), px(100.)),
+                delta,
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            };
+            let position = |cx: &mut gpui::VisualTestContext| {
+                editor.read_with(cx, |editor, _| editor.view.transform.position)
+            };
+
+            let swipe = wheel(gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))));
+            editor.update_in(cx, |editor, window, cx| {
+                assert!(!editor.wheel_pans_time(&swipe, window));
+                editor.timeline_wheel(&swipe, window, cx);
+            });
+            assert_eq!(position(cx), 0.);
+
+            let notch = wheel(gpui::ScrollDelta::Lines(point(0., -3.)));
+            editor.update_in(cx, |editor, window, cx| {
+                assert!(editor.wheel_pans_time(&notch, window));
+                editor.timeline_wheel(&notch, window, cx);
+            });
+            let later = position(cx);
+            assert!(later > 0., "{later}");
+
+            let back = wheel(gpui::ScrollDelta::Lines(point(0., 3.)));
+            editor.update_in(cx, |editor, window, cx| {
+                editor.timeline_wheel(&back, window, cx)
+            });
+            assert!(position(cx) < later);
         }
 
         fn two_zooms(editor: &mut EditorWindow) {
