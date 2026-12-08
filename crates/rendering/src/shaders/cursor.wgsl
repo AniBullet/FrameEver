@@ -9,12 +9,8 @@ struct Uniforms {
     screen_bounds: vec4<f32>,
     motion_vector_strength: vec4<f32>,
     rotation_params: vec4<f32>,
-    // Screen grade, identity when the cursor opts out.
-    // (exposure stops, contrast, saturation, temperature).
     color_adjust_a: vec4<f32>,
-    // (tint, fade, split_tone, vignette).
     color_adjust_b: vec4<f32>,
-    // (grain amount, grain seed, grade-active flag, unused).
     grain_params: vec4<f32>,
     screen_blur: vec4<f32>,
     screen_card: vec4<f32>,
@@ -31,11 +27,6 @@ var t_cursor: texture_2d<f32>;
 var s_cursor: sampler;
 
 const MAX_ROTATION_RADIANS: f32 = 0.34906584;
-// Smear length ceiling in sprite-UV (1.0 = one cursor-sprite width). A fast
-// flick travels several sprite widths per frame, and the smear length must
-// track it (length-based semantics); this only bounds pathological
-// teleports. The vertex quad expands by the same vector, so the geometry
-// always contains the full streak.
 const MAX_CURSOR_BLUR_UV: f32 = 4.0;
 
 fn cursor_velocity_uv() -> vec2<f32> {
@@ -128,16 +119,11 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 }
 
 fn sample_cursor(uv: vec2<f32>) -> vec4<f32> {
-    // Keep implicit mip derivatives uniform across the sprite boundary.
     let color = textureSample(t_cursor, s_cursor, uv);
     let inside = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
     return select(vec4<f32>(0.0), color, inside);
 }
 
-// Confine the sprite to the display card (screen_bounds is the card's
-// content rect in output px): a cursor whose source position is outside the
-// visible crop slides off the card edge instead of floating over the
-// background. Feathered ~1px to match the card's antialiased edge.
 fn screen_bounds_mask(frag_pos: vec2<f32>) -> f32 {
     let b = uniforms.screen_bounds;
     let inside = min(
@@ -153,11 +139,6 @@ fn grain_hash(p: vec2<f32>) -> f32 {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-// Must stay in sync with composite-video-frame.wgsl and color-grade.wgsl.
-// This pipeline blends premultiplied (One, OneMinusSrcAlpha), so the color
-// is lifted to straight alpha before grading and re-premultiplied after —
-// otherwise the grade's additive terms (fade, split tone, grain) bleed into
-// the transparent parts of the motion smear.
 fn apply_color_grade(color: vec4<f32>, frag_pos: vec2<f32>) -> vec4<f32> {
     if uniforms.grain_params.z < 0.5 || color.a < 0.001 {
         return color;
@@ -173,24 +154,19 @@ fn apply_color_grade(color: vec4<f32>, frag_pos: vec2<f32>) -> vec4<f32> {
     let vignette = uniforms.color_adjust_b.w;
     let grain = uniforms.grain_params.x;
 
-    // Exposure in stops.
     var rgb = (color.rgb / color.a) * exp2(exposure);
 
-    // White balance, multiplicative so black stays black.
     rgb = rgb * vec3<f32>(
         1.0 + 0.10 * temperature + 0.04 * tint,
         1.0 - 0.07 * tint,
         1.0 - 0.10 * temperature + 0.04 * tint,
     );
 
-    // Contrast around mid gray.
     rgb = (rgb - vec3<f32>(0.5)) * (1.0 + contrast) + vec3<f32>(0.5);
 
-    // Saturation via luma mix (-1 = grayscale).
     let luma = dot(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
     rgb = mix(vec3<f32>(luma), rgb, 1.0 + saturation);
 
-    // Split tone: teal shadows / orange highlights, luma-banded.
     let shadow_w = 1.0 - smoothstep(0.2, 0.65, luma);
     let highlight_w = smoothstep(0.35, 0.8, luma);
     rgb += split_tone * (
@@ -198,16 +174,13 @@ fn apply_color_grade(color: vec4<f32>, frag_pos: vec2<f32>) -> vec4<f32> {
         highlight_w * vec3<f32>(0.08, 0.02, -0.06)
     );
 
-    // Film fade: raised blacks, gently dulled highlights.
     rgb = rgb * (1.0 - 0.18 * fade) + vec3<f32>(0.09 * fade);
 
-    // Always the frame-wide vignette field, matching the layers underneath.
     if vignette > 0.0 {
         let r = length((frag_pos / uniforms.output_size.xy - vec2<f32>(0.5)) * 2.0);
         rgb = rgb * (1.0 - vignette * 0.65 * smoothstep(0.5, 1.5, r));
     }
 
-    // Midtone-peaked monochrome grain.
     if grain > 0.0 {
         let seed = uniforms.grain_params.y;
         let noise = grain_hash(frag_pos + vec2<f32>(seed * 17.0, seed * 29.0));

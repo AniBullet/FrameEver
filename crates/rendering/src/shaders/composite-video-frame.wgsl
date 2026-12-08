@@ -22,15 +22,9 @@ struct Uniforms {
     _padding1b: f32,
     _padding1c: f32,
     border_color: vec4<f32>,
-    // Per-corner multipliers on rounding_px: (tl, tr, bl, br). All 1s keeps
-    // the uniform rounding; the display squares its top corners against
-    // decorative frame chrome with (0, 0, 1, 1).
     corner_radii: vec4<f32>,
-    // (exposure stops, contrast, saturation, temperature).
     color_adjust_a: vec4<f32>,
-    // (tint, fade, split_tone, vignette).
     color_adjust_b: vec4<f32>,
-    // (grain amount, grain seed, grade-active flag, full-frame vignette flag).
     grain_params: vec4<f32>,
     enhance_region: vec4<f32>,
     enhance_params: vec4<f32>,
@@ -60,13 +54,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-// Safety ceiling on the radial zoom-blur ray length in card-UV. Real zoom
-// springs produce rays around 0.03-0.05 at the far corners; this only guards
-// synthetic or pathological amounts.
 const MAX_ZOOM_RAY_UV: f32 = 0.10;
 
-// Per-pixel random phase used to dither the fixed 13-tap zoom kernel
-// (deterministic in the fragment position, so renders stay reproducible).
 fn interleaved_noise(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
 }
@@ -86,7 +75,6 @@ fn rounded_corner_norm(p: vec2<f32>, rounding_type: f32) -> f32 {
     return superellipse_norm(p, power);
 }
 
-// Radius for the corner of the quadrant `p` (center-relative) falls in.
 fn corner_radius_for(p: vec2<f32>) -> f32 {
     let multiplier = select(
         select(uniforms.corner_radii.w, uniforms.corner_radii.z, p.x < 0.0),
@@ -143,16 +131,12 @@ fn rounded_rect_coverage_for_width(p: vec2<f32>, b: vec2<f32>, r: f32, rounding_
     return coverage * 0.25;
 }
 
-// Sin-free hash so grain stays stable across GPU drivers.
 fn grain_hash(p: vec2<f32>) -> f32 {
     var p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
-// Must stay in sync with color-grade.wgsl and cursor.wgsl. Runs once per
-// output pixel after motion-blur resolve; ungraded layers skip everything in
-// a single coherent uniform branch.
 fn apply_color_grade(color: vec4<f32>, target_uv: vec2<f32>, frag_pos: vec2<f32>) -> vec4<f32> {
     if uniforms.grain_params.z < 0.5 {
         return color;
@@ -168,24 +152,19 @@ fn apply_color_grade(color: vec4<f32>, target_uv: vec2<f32>, frag_pos: vec2<f32>
     let vignette = uniforms.color_adjust_b.w;
     let grain = uniforms.grain_params.x;
 
-    // Exposure in stops.
     var rgb = color.rgb * exp2(exposure);
 
-    // White balance, multiplicative so black stays black.
     rgb = rgb * vec3<f32>(
         1.0 + 0.10 * temperature + 0.04 * tint,
         1.0 - 0.07 * tint,
         1.0 - 0.10 * temperature + 0.04 * tint,
     );
 
-    // Contrast around mid gray.
     rgb = (rgb - vec3<f32>(0.5)) * (1.0 + contrast) + vec3<f32>(0.5);
 
-    // Saturation via luma mix (-1 = grayscale).
     let luma = dot(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
     rgb = mix(vec3<f32>(luma), rgb, 1.0 + saturation);
 
-    // Split tone: teal shadows / orange highlights, luma-banded.
     let shadow_w = 1.0 - smoothstep(0.2, 0.65, luma);
     let highlight_w = smoothstep(0.35, 0.8, luma);
     rgb += split_tone * (
@@ -193,7 +172,6 @@ fn apply_color_grade(color: vec4<f32>, target_uv: vec2<f32>, frag_pos: vec2<f32>
         highlight_w * vec3<f32>(0.08, 0.02, -0.06)
     );
 
-    // Film fade: raised blacks, gently dulled highlights.
     rgb = rgb * (1.0 - 0.18 * fade) + vec3<f32>(0.09 * fade);
 
     if vignette > 0.0 {
@@ -205,7 +183,6 @@ fn apply_color_grade(color: vec4<f32>, target_uv: vec2<f32>, frag_pos: vec2<f32>
         rgb = rgb * (1.0 - vignette * 0.65 * smoothstep(0.5, 1.5, r));
     }
 
-    // Midtone-peaked monochrome grain.
     if grain > 0.0 {
         let seed = uniforms.grain_params.y;
         let noise = grain_hash(frag_pos + vec2<f32>(seed * 17.0, seed * 29.0));
@@ -246,10 +223,8 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let min_frame_size = min(size.x, size.y);
     let shadow_enabled = uniforms.shadow > 0.0;
 
-    // Get shadow parameters, either from advanced settings or fallback to basic shadow
     let shadow_strength = uniforms.shadow / 100.0;
 
-    // Use shadow_strength as a multiplier for all advanced settings
     let shadow_size = select(
         shadow_strength * min_frame_size,
         shadow_strength * (uniforms.shadow_size / 100.0) * min_frame_size,
@@ -270,7 +245,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
 
     let shadow_dist = dist;
 
-    // Apply blur and size to shadow
     let shadow_strength_final = smoothstep(shadow_size + shadow_blur, -shadow_blur, abs(shadow_dist));
     let shadow_color = vec4<f32>(0.0, 0.0, 0.0, shadow_strength_final * shadow_opacity);
 
@@ -279,8 +253,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let edge_padding = max(2.0, uniforms.border_width + 2.0);
     let edge_padding_uv = edge_padding / uniforms.target_size;
 
-    // How far outside the card the motion smear can land (card-UV). Zero when
-    // blur is inactive so the early-outs below stay as tight as before.
     let blur_mode = uniforms.motion_blur_params.x;
     let blur_strength = uniforms.motion_blur_params.y;
     let blur_active = blur_mode >= 0.5 && blur_strength >= 0.001;
@@ -293,7 +265,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
         }
     }
 
-    // Evaluate coverage before the apron return so fwidth retains every helper lane.
     let shape_coverage = rounded_rect_coverage(
         p - center,
         size,
@@ -327,8 +298,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
         return composite_source_over(border_color, shadow_color);
     }
 
-    // Outside the card the blur can still land content (the smear escapes the
-    // card edge along the motion), so only take the fast exit when inactive.
     if shape_coverage <= 0.001 && !blur_active {
         return shadow_color;
     }
@@ -350,22 +319,12 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
         return composite_source_over(apply_color_grade(base_color, target_uv, p), shadow_color);
     }
 
-    // Length-based semantics: the user amount is baked into the LENGTH of
-    // the kernel (velocity vector / zoom ray) on the CPU side, and the output
-    // is the fully blurred result — never a crossfade with the sharp frame
-    // (a sharp copy mixed over a smear reads as ghosting, not motion). Alpha
-    // is accumulated with the same kernel so the card edge smears along the
-    // motion instead of staying crisp around streaked content. A zero-length
-    // kernel is the identity, so blur fades in and out with velocity
-    // continuously and needs no strength ramp.
     if blur_mode < 1.5 {
         let velocity_uv = uniforms.motion_blur_vector;
         if length(velocity_uv) < 1e-5 {
             return composite_source_over(apply_color_grade(base_color, target_uv, p), shadow_color);
         }
 
-        // 21-tap box along [0, +v]: matches the reference directional filter
-        // (kernel 21 with offset -|v|/2, which anchors the span at the pixel).
         var accum = vec3<f32>(0.0);
         var alpha_sum = 0.0;
         let k = 20.0;
@@ -404,10 +363,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
         return composite_source_over(apply_color_grade(base_color, target_uv, p), shadow_color);
     }
 
-    // Radial blur toward the scale origin: ray length grows with distance
-    // from the center (ray = center_dist * amount), parabolic weights peaked
-    // mid-ray, and a per-pixel random phase to dither the 13-tap banding —
-    // all matching the reference zoom filter.
     let ray_sign = select(1.0, -1.0, uniforms.motion_blur_params.w > 0.5);
     let scaled_dir = dir / center_dist * min(center_dist * min(zoom_amount, 1.0), MAX_ZOOM_RAY_UV)
         * ray_sign;
