@@ -1,29 +1,3 @@
-//! Deterministic spring-simulated zoom transform timeline.
-//!
-//! Replaces both the duration-based easing state machine that used to live in
-//! `zoom.rs` (spring_ease / spring_ease_out / instant_ease over
-//! `ZOOM_DURATION`) and the cursor-following `ZoomFocusInterpolator` layer.
-//!
-//! Three channels — `amount` (zoom scale), `center` (2D framing center in
-//! `SegmentBounds::from_amount_center` travel space) and `activity` (the 0/1
-//! "any zoom active" step that drives camera scale-during-zoom) — are each
-//! integrated by an analytic [`SpringMassDamperSimulation`] chasing
-//! step-function targets, retargeted every 8 ms step with velocity always
-//! carried across retargets. There are no fixed animation durations and no
-//! boundary special-cases: segment starts/ends/re-aims are just target changes
-//! the spring smooths through for continuous motion.
-//!
-//! The timeline lives in TIMELINE time. Cursor events are in RECORDING time,
-//! so click-cluster construction and the "active cluster at time t" lookup map
-//! through the project's [`TimelineConfiguration`] (identity when absent).
-//!
-//! Precompute is lazy (`ensure_precomputed_until`) and must happen in the same
-//! mutable phase render loops already used for the focus interpolator; the
-//! render hot path only calls [`ZoomTransformTimeline::sample`], which is an
-//! index + lerp over the cached samples with no allocation and no locking.
-//! The result is a pure function of (segments, cursor events, spring config),
-//! so sequential playback and seeking produce bit-identical transforms, and
-//! export matches playback by construction.
 
 use frameever_project::{
     Crop, CursorEvents, ProjectConfiguration, ScreenMovementSpring, TimelineConfiguration, XY,
@@ -35,47 +9,24 @@ use crate::{
     zoom::{InterpolatedZoom, SegmentBounds},
 };
 
-/// Fixed precompute step (125 Hz), matching the sampling density the old
-/// focus interpolator used.
 const STEP_MS: f64 = 8.0;
 
-/// Instant-animation segments snap all channels (no spring) while inside the
-/// segment and within this window of its boundaries.
 const INSTANT_SNAP_WINDOW_SECS: f64 = 0.1;
 
-/// While the zoom amount is at (or within a hair of) identity the viewport
-/// covers the whole frame regardless of the center, so the center channel is
-/// free to track its target instantly — this pre-aims upcoming zooms so they
-/// scale straight toward their focus. Any center jump while amount <= this
-/// bound moves the viewport by at most (bound - 1) of the card: sub-pixel.
 const CENTER_PREAIM_MAX_AMOUNT: f32 = 1.0005;
 
-/// Greedy click-cluster bounding-box limits, as a fraction of the visible
-/// zoomed viewport (50% width x 70% height).
 const CLUSTER_WIDTH_RATIO: f64 = 0.5;
 const CLUSTER_HEIGHT_RATIO: f64 = 0.7;
 
-/// Fallback focus when a segment has no usable cursor data.
 const FALLBACK_FOCUS: (f64, f64) = (0.5, 0.5);
 
-/// Maps raw display-UV cursor coordinates into cropped-content UV space.
-///
-/// Cursor events are normalized to the FULL recorded display, but zoom
-/// centers ([`SegmentBounds::from_amount_center`]) are proportions of the
-/// rendered (cropped) content. Without this remap a cropped recording aims
-/// its auto zoom at the wrong spot — and clustering dead-zone distances are
-/// measured in the wrong scale. Identity when the recording is uncropped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorCropMap {
-    /// Crop top-left in raw display UV.
     offset: XY<f64>,
-    /// Crop size in raw display UV.
     scale: XY<f64>,
 }
 
 impl CursorCropMap {
-    /// `None` when the crop covers the whole screen (identity) or when the
-    /// inputs are degenerate.
     pub fn from_crop(crop: &Crop, screen_size: XY<u32>) -> Option<Self> {
         if screen_size.x == 0 || screen_size.y == 0 || crop.size.x == 0 || crop.size.y == 0 {
             return None;
@@ -100,9 +51,6 @@ impl CursorCropMap {
         })
     }
 
-    /// Raw display UV -> content UV. Positions outside the crop map outside
-    /// [0, 1]; consumers clamp at the point of use so movement into a
-    /// cropped-away strip still aims the camera at that content edge.
     fn map(&self, x: f64, y: f64) -> (f64, f64) {
         (
             (x - self.offset.x) / self.scale.x,
@@ -357,13 +305,6 @@ impl ClickCluster {
     }
 }
 
-/// Greedily clusters ALL mouse movement inside a segment's RECORDING-time
-/// range into bounding boxes limited to a fraction of the visible zoomed
-/// viewport. Every move participates — not just clicks — so the camera
-/// re-aims whenever the cursor travels outside the current cluster's
-/// dead-zone box (hovering into a corner pans the view there even without a
-/// click). Click positions are inherently part of the move stream, so they
-/// need no separate pass.
 pub(crate) fn build_clusters(
     cursor_events: &CursorEvents,
     moves_time_ordered: bool,
@@ -376,20 +317,12 @@ pub(crate) fn build_clusters(
     let end_ms = segment_end_secs * 1000.0;
     let cluster_w = CLUSTER_WIDTH_RATIO / zoom_amount.max(1.0);
     let cluster_h = CLUSTER_HEIGHT_RATIO / zoom_amount.max(1.0);
-    // Clustering happens in CONTENT UV space: dead-zone box limits are
-    // fractions of the visible (cropped) viewport, so raw display UVs must be
-    // remapped before distances mean what the constants say they mean.
     let map_uv = |x: f64, y: f64| crop.map_or((x, y), |c| c.map(x, y));
 
-    // Non-finite coordinates (corrupted files, synthetic event generators)
-    // must never reach the cluster math: NaN propagates through min/max and
-    // clamp, which would poison the spring targets for the whole timeline.
     let finite = |m: &&frameever_project::CursorMoveEvent| {
         m.x.is_finite() && m.y.is_finite() && m.time_ms.is_finite()
     };
 
-    // The narrowed slices only drop moves the filters below would reject, so
-    // the filters stay and NaN bounds still match a full scan.
     let moves = cursor_events.moves.as_slice();
     let (range_moves, moves_until_start, moves_from_start) = if moves_time_ordered {
         let from_start = moves.partition_point(|m| m.time_ms < start_ms);
@@ -456,8 +389,6 @@ pub(crate) fn build_clusters(
     clusters
 }
 
-/// One entry of the timeline-time -> recording-time mapping derived from
-/// [`TimelineConfiguration::get_segment_time`]'s accumulation logic.
 #[derive(Clone, Copy, PartialEq)]
 struct TimeMapSegment {
     timeline_start: f64,
@@ -499,10 +430,6 @@ fn build_time_map(timeline: Option<&TimelineConfiguration>) -> Vec<TimeMapSegmen
         return map;
     }
 
-    // Fullscreen text segments pause the recording clock: re-express the map
-    // in held-output time, splitting entries at each hold and inserting a
-    // timescale-0 (frozen) span so cursor-driven zoom aiming stays aligned
-    // with what the display actually shows.
     let mut out = Vec::with_capacity(map.len() + holds.len());
     let mut hold_idx = 0usize;
     let mut shift = 0.0;
@@ -553,8 +480,6 @@ fn build_time_map(timeline: Option<&TimelineConfiguration>) -> Vec<TimeMapSegmen
     out
 }
 
-/// Maps a timeline timestamp to recording seconds. Identity when no timeline
-/// is configured; clamps to the nearest edit boundary outside the timeline.
 fn map_timeline_to_recording_secs(
     map: &[TimeMapSegment],
     timeline_secs: f64,
@@ -595,8 +520,6 @@ fn map_timeline_to_recording_secs(
     last.recording_start + (last.timeline_end - last.timeline_start) * last.timescale
 }
 
-/// One precomputed step. Sample times are implicit: `samples[i]` is the state
-/// at `i * STEP_MS`, so lookup is pure index math.
 #[derive(Clone, Copy, Debug)]
 struct TimelineSample {
     amount: f32,
@@ -606,12 +529,8 @@ struct TimelineSample {
 }
 
 struct PrecomputeState {
-    /// 2D framing center in `from_amount_center` travel space.
     center_sim: SpringMassDamperSimulation,
-    /// x = zoom amount, y = zoom activity (0/1 step -> smooth camera driver).
     aux_sim: SpringMassDamperSimulation,
-    /// Last center target while a segment was active. Held during zoom-out so
-    /// the outgoing framing stays anchored instead of re-aiming mid-flight.
     held_center_target: XY<f32>,
 }
 
@@ -623,14 +542,10 @@ struct StepTargets {
     snap: bool,
 }
 
-/// Segments with a NaN bound can never be active, so they are left out of the
-/// binary-searched index.
 #[derive(Default)]
 struct ZoomSegmentIndex {
     ordered: Vec<usize>,
     starts: Vec<f64>,
-    /// Running maximum of `end`, so the first entry reaching `t` is also the
-    /// first segment whose own end reaches `t`.
     max_ends: Vec<f64>,
     instant_windows: Vec<(f64, f64)>,
 }
@@ -657,7 +572,6 @@ impl ZoomSegmentIndex {
         index
     }
 
-    /// Same active predicate `SegmentsCursor` used: (start, end].
     fn active_at(&self, timeline_secs: f64) -> Option<usize> {
         let started = self.starts.partition_point(|&start| timeline_secs > start);
         let first_reaching = self
@@ -681,25 +595,16 @@ impl ZoomSegmentIndex {
     }
 }
 
-/// Deterministic, lazily precomputed zoom transform timeline.
-///
-/// Construction is cheap (clusters only); integration happens on demand via
-/// [`Self::ensure_precomputed_until`] which must be called from a mutable
-/// phase (exactly where the old focus interpolator's precompute ran) before
-/// [`Self::sample`] is used for the corresponding frame times.
 pub struct ZoomTransformTimeline {
     samples: Vec<TimelineSample>,
     state: Option<PrecomputeState>,
     zoom_segments: Vec<ZoomSegment>,
     segment_index: ZoomSegmentIndex,
-    /// Parallel to `zoom_segments`: prebuilt clusters (RECORDING-time ms) for
-    /// Auto segments, `None` for Manual ones.
     clusters: Vec<Option<ZoomClusters>>,
     time_map: Vec<TimeMapSegment>,
     recording_clip: Option<u32>,
     prefer_outgoing: bool,
     lead_in_secs: f64,
-    /// Total number of samples covering [0, duration] plus one lerp partner.
     total_samples: usize,
 }
 
@@ -797,8 +702,6 @@ impl ZoomTransformTimeline {
         } else {
             0.0
         };
-        // One sample per step across the duration, plus one trailing sample so
-        // a lookup right at the end always has a lerp partner.
         let total_samples = ((duration_secs * 1000.0 / STEP_MS).ceil() as usize).saturating_add(2);
         let lead_in_secs = if spring.start_zooms_early {
             ScreenMovementSpring::EARLY_START_SECS
@@ -839,8 +742,6 @@ impl ZoomTransformTimeline {
             total_samples,
         };
 
-        // Seed the simulations at rest on the t=0 target so the very first
-        // frame is already correct and `samples` is never empty.
         let initial = timeline.targets_with_lead(0.0, XY::new(0.5, 0.5), 0.0);
         let mut center_sim = SpringMassDamperSimulation::new(spring_config);
         center_sim.set_position(initial.center);
@@ -869,8 +770,6 @@ impl ZoomTransformTimeline {
         timeline
     }
 
-    /// Whether a project edit can keep zoom samples for unchanged recording
-    /// data, screen dimensions, clip selection, and explicit duration.
     pub fn project_inputs_match(
         before: &ProjectConfiguration,
         after: &ProjectConfiguration,
@@ -902,11 +801,6 @@ impl ZoomTransformTimeline {
                 == CursorCropMaps::from_project(after, screen_size)
     }
 
-    /// Convenience constructor pulling zoom segments, edit mapping, spring
-    /// config and crop mapping out of a [`ProjectConfiguration`].
-    /// `screen_size` is the raw recorded display size in px
-    /// (`RenderOptions::screen_size`), needed to normalize the project's
-    /// pixel-space crop into cursor UV space.
     pub fn from_project(
         project: &ProjectConfiguration,
         cursor_events: &CursorEvents,
@@ -983,15 +877,11 @@ impl ZoomTransformTimeline {
         )
     }
 
-    /// Extends the precomputed cache to cover `timeline_secs`. Amortized and
-    /// cheap (125 trivial steps per second of content); a no-op once the
-    /// requested range — or the whole duration — is covered.
     pub fn ensure_precomputed_until(&mut self, timeline_secs: f32) {
         if self.state.is_none() {
             return;
         }
         let need_ms = (f64::from(timeline_secs).max(0.0)) * 1000.0;
-        // +2: floor index plus its lerp partner.
         let need_samples = ((need_ms / STEP_MS).ceil() as usize)
             .saturating_add(2)
             .min(self.total_samples);
@@ -1000,17 +890,12 @@ impl ZoomTransformTimeline {
         }
     }
 
-    /// Precomputes the full duration.
     pub fn precompute(&mut self) {
         while self.state.is_some() {
             self.advance_one_step();
         }
     }
 
-    /// Samples the transform at a TIMELINE timestamp: binary index + lerp over
-    /// the precomputed steps. No allocation, no locks, no simulation work —
-    /// safe for the render hot path. Times outside the precomputed range clamp
-    /// to the nearest cached sample.
     pub fn sample(&self, timeline_secs: f32) -> InterpolatedZoom {
         let Some(last) = self.samples.len().checked_sub(1) else {
             return InterpolatedZoom {
@@ -1041,9 +926,6 @@ impl ZoomTransformTimeline {
         }
     }
 
-    /// Whether any precomputed step in `[from_secs, to_secs]` was an instant
-    /// snap (no spring). Motion-effect consumers can use this to suppress
-    /// velocity-derived effects across intentional discontinuities.
     pub fn snapped_within(&self, from_secs: f32, to_secs: f32) -> bool {
         if self.samples.is_empty() {
             return false;
@@ -1080,8 +962,6 @@ impl ZoomTransformTimeline {
             .set_target_position(XY::new(targets.amount, targets.activity));
 
         if targets.snap {
-            // Instant animation: park the springs on the target with zero
-            // velocity so no motion (or motion-derived effect) leaks through.
             state.center_sim.set_position(targets.center);
             state.center_sim.set_velocity(XY::new(0.0, 0.0));
             state
@@ -1089,15 +969,6 @@ impl ZoomTransformTimeline {
                 .set_position(XY::new(targets.amount, targets.activity));
             state.aux_sim.set_velocity(XY::new(0.0, 0.0));
         } else {
-            // While the amount spring sits at identity the viewport shows the
-            // whole frame no matter where the center is — the center channel
-            // is unobservable, so track its target instantly (free pre-aim).
-            // An incoming zoom then launches already aimed at its focus and
-            // scales straight toward it, instead of zooming about the stale
-            // center and dragging over at high magnification (a huge late pan
-            // that also detonated the motion blur). The epsilon bounds any
-            // theoretical pop to sub-pixel: (amount - 1) * |center jump| of
-            // the card, i.e. < 0.05% of the card size.
             if state.aux_sim.position.x <= CENTER_PREAIM_MAX_AMOUNT {
                 state.center_sim.set_position(targets.center);
                 state.center_sim.set_velocity(XY::new(0.0, 0.0));
@@ -1106,10 +977,6 @@ impl ZoomTransformTimeline {
             state.aux_sim.run(STEP_MS as f32);
         }
 
-        // Geometric safety: a sprung amount below 1 would show out-of-bounds
-        // background ("bounce-out"), so clamp and kill velocity on that axis
-        // only. Centers are clamped per-sample instead (the spring target is
-        // always in-band, so overshoot is transient and tiny).
         if state.aux_sim.position.x < 1.0 {
             state.aux_sim.position.x = 1.0;
             state.aux_sim.velocity.x = 0.0;
@@ -1192,8 +1059,6 @@ impl ZoomTransformTimeline {
             }
             None => StepTargets {
                 amount: 1.0,
-                // Hold the last active framing while zooming out so the
-                // outgoing shot stays anchored (irrelevant once amount = 1).
                 center: held_center,
                 activity: 0.0,
                 segment_active: false,
@@ -1975,12 +1840,6 @@ mod tests {
         assert!(timeline.state.is_none());
     }
 
-    /// Max |value delta| and |slope delta| between adjacent 8ms sample
-    /// intervals across the whole precomputed range, measured on the VISIBLE
-    /// viewport rect (bounds corners + amount), not the latent channels: the
-    /// center channel deliberately snaps to its target while the amount sits
-    /// at identity (free pre-aim, geometrically invisible), and bounds are
-    /// what the renderer — and the motion-blur velocity analysis — consume.
     fn max_step_discontinuities(timeline: &ZoomTransformTimeline) -> (f64, f64) {
         let step_secs = STEP_MS / 1000.0;
         let values: Vec<[f64; 5]> = timeline
@@ -2015,8 +1874,6 @@ mod tests {
     }
 
     fn assert_viewport_in_bounds(zoom: &InterpolatedZoom, context: &str) {
-        // The display rect must cover the full output on both axes; anything
-        // less shows out-of-bounds background.
         assert!(
             zoom.bounds.top_left.x <= 1e-6 && zoom.bounds.top_left.y <= 1e-6,
             "{context}: top_left out of bounds: {:?}",
@@ -2090,8 +1947,6 @@ mod tests {
             );
         }
 
-        // Sampling backwards after a forward precompute is pure cache lookup
-        // and must equal a fresh sample of the same time.
         let early = sequential.sample(1.5);
         let late = sequential.sample(9.0);
         let early_again = sequential.sample(1.5);
@@ -2101,12 +1956,6 @@ mod tests {
 
     #[test]
     fn velocity_is_continuous_across_segment_boundaries() {
-        // The old easing scheme had C1 breaks at segment start/end that
-        // required `segment_end_focus` patches; the spring must not. Bounds
-        // derived from the default spring: |accel| <= (k*disp + c*v)/m with
-        // disp <= 2, v <= ~7/s => ~300/s^2, i.e. slope deltas of at most
-        // ~2.4/s between adjacent 8ms intervals. A duration-eased jump would
-        // show up as a slope delta of tens per second.
         let cursor = CursorEvents {
             moves: vec![move_event(0.0, 0.7, 0.4)],
             clicks: vec![],
@@ -2140,7 +1989,6 @@ mod tests {
             ],
             clicks: vec![click_event(900.0), click_event(2400.0), click_event(3900.0)],
         };
-        // Edge-hugging focus + manual corners + amounts up to 4x.
         let segments = vec![
             auto_segment(0.5, 4.5, 4.0),
             manual_segment(5.0, 6.0, 2.0, 0.0, 0.0),
@@ -2165,7 +2013,6 @@ mod tests {
         let mut timeline = timeline_for(&[segment], &cursor, 4.0);
         timeline.precompute();
 
-        // One step into the segment the amount is already at target.
         let inside = timeline.sample(1.016);
         assert!(
             (inside.display_amount() - 2.5).abs() < 1e-4,
@@ -2173,8 +2020,6 @@ mod tests {
             inside.display_amount()
         );
 
-        // One step past the end (still inside the +-100ms snap window) it is
-        // already back at identity.
         let after = timeline.sample(2.016);
         assert!(
             (after.display_amount() - 1.0).abs() < 1e-4,
@@ -2189,8 +2034,6 @@ mod tests {
 
     #[test]
     fn cluster_re_aim_is_smooth() {
-        // Two click clusters far apart inside one long auto segment: the
-        // target re-aims discretely, the sprung center must move smoothly.
         let cursor = CursorEvents {
             moves: vec![
                 move_event(0.0, 0.1, 0.1),
@@ -2208,7 +2051,6 @@ mod tests {
         assert!(max_value_jump < 0.06, "re-aim value jump {max_value_jump}");
         assert!(max_slope_jump < 4.0, "re-aim slope jump {max_slope_jump}");
 
-        // And it actually re-aims: early framing differs from late framing.
         let early = timeline.sample(3.0);
         let late = timeline.sample(8.9);
         assert!(
@@ -2217,7 +2059,6 @@ mod tests {
         );
     }
 
-    /// Raw-UV viewport of a sampled zoom: (left, top, size).
     fn visible_viewport(zoom: &InterpolatedZoom) -> (f64, f64, f64) {
         let amount = zoom.display_amount();
         (
@@ -2292,11 +2133,6 @@ mod tests {
 
     #[test]
     fn hovering_into_a_corner_re_aims_without_a_click() {
-        // Regression for the real-recording report: clicks early near the
-        // center, then the cursor HOVERS (no click) into the bottom-right
-        // corner mid-segment. All movement participates in clustering, so
-        // leaving the dead-zone box must re-aim the camera and bring the
-        // hovered corner into the settled viewport.
         let corner = (0.95, 0.9);
         let mut moves = Vec::new();
         for i in 0..50 {
@@ -2321,7 +2157,6 @@ mod tests {
         let mut timeline = timeline_for(&segments, &cursor, 16.0);
         timeline.precompute();
 
-        // Two seconds after arriving in the corner the spring has settled.
         let settled = timeline.sample(8.0);
         let (left, top, size) = visible_viewport(&settled);
         assert!(
@@ -2337,7 +2172,6 @@ mod tests {
             top + size
         );
 
-        // And the framing genuinely moved from the early click-cluster view.
         let early = timeline.sample(4.0);
         let (early_left, early_top, _) = visible_viewport(&early);
         assert!(
@@ -2349,10 +2183,6 @@ mod tests {
 
     #[test]
     fn hostile_cursor_data_never_breaks_the_timeline() {
-        // Simulated/corrupted input: NaN and infinite coordinates, positions
-        // far outside the crop (cursor on another monitor), and full-screen
-        // teleports between consecutive events (automation tools). The
-        // timeline must stay finite, in bounds and smooth throughout.
         let moves = vec![
             move_event(0.0, 0.5, 0.5),
             move_event(500.0, f64::NAN, 0.5),
@@ -2406,7 +2236,6 @@ mod tests {
         let mut timeline = timeline_for(&segments, &cursor, 6.0);
         timeline.precompute();
 
-        // Well after the spring has settled (~1s), framing is centered.
         let settled = timeline.sample(4.5);
         let expected = SegmentBounds::from_amount_center(
             2.0,
@@ -2422,8 +2251,6 @@ mod tests {
 
     #[test]
     fn steady_state_matches_manual_target_framing() {
-        // Parity anchor with the retired easing implementation: a settled
-        // manual zoom must land on exactly the same framing formula.
         let cursor = CursorEvents::default();
         let segments = vec![manual_segment(0.5, 6.0, 2.0, 0.3, 0.7)];
         let mut timeline = timeline_for(&segments, &cursor, 7.0);
@@ -2439,13 +2266,6 @@ mod tests {
 
     #[test]
     fn manual_corner_zoom_launches_already_aimed() {
-        // A manual zoom to the top-left corner must scale straight into the
-        // corner from the first visible frame — not zoom about the stale
-        // (centered) framing and pan over at high magnification. While the
-        // amount is at identity the center is unobservable, so the timeline
-        // pre-aims it; with a corner-flush target (0,0) the viewport's
-        // top-left then stays pinned to the content's top-left for the whole
-        // ramp.
         let cursor = CursorEvents::default();
         let segments = vec![manual_segment(1.0, 5.0, 2.862, 0.0, 0.0)];
         let mut timeline = timeline_for(&segments, &cursor, 6.0);
@@ -2460,9 +2280,6 @@ mod tests {
             );
         }
 
-        // Guard against the assertion above passing trivially (identity
-        // bounds also have top_left = 0): the zoom must actually engage and
-        // settle on the full manual amount.
         let settled = timeline.sample(4.5);
         assert!(
             (settled.display_amount() - 2.862).abs() < 1e-2,
@@ -2470,11 +2287,6 @@ mod tests {
             settled.display_amount()
         );
 
-        // And the pre-aim must never cause a visible pop: the viewport stays
-        // continuous across the segment start. Thresholds mirror the other
-        // continuity tests — a 2.862x ramp legitimately sweeps ~0.054/step at
-        // peak spring velocity, while a center pop at (say) amount 1.5 would
-        // jump ~0.25 in one step.
         let (max_value_jump, max_slope_jump) = max_step_discontinuities(&timeline);
         assert!(
             max_value_jump < 0.1,
@@ -2518,7 +2330,6 @@ mod tests {
         while t <= 5.0 {
             let zoom = timeline.sample(t);
             assert_viewport_in_bounds(&zoom, &format!("degenerate t={t}"));
-            // None of these segments can activate, so the timeline is identity.
             assert!(
                 (zoom.display_amount() - 1.0).abs() < 1e-6,
                 "degenerate segment activated at t={t}"
@@ -2526,7 +2337,6 @@ mod tests {
             t += 0.05;
         }
 
-        // Zero-duration timelines (screenshot paths) still sample safely.
         let mut zero = timeline_for(&[], &CursorEvents::default(), 0.0);
         zero.ensure_precomputed_until(1.0);
         let frame0 = zero.sample(0.0);
@@ -2535,11 +2345,6 @@ mod tests {
 
     #[test]
     fn sampling_before_precompute_clamps_to_seed_instead_of_diverging() {
-        // The old focus interpolator silently fell back to a *different*
-        // interpolation when precompute had not run (the scrub-path bug).
-        // The timeline instead clamps to what is cached — callers must ensure
-        // first, but an unensured sample can never disagree with an ensured
-        // one at t=0.
         let cursor = CursorEvents::default();
         let segments = vec![manual_segment(0.5, 2.0, 2.0, 0.5, 0.5)];
         let unensured = timeline_for(&segments, &cursor, 6.0);
@@ -2549,8 +2354,6 @@ mod tests {
 
     #[test]
     fn precompute_cost_is_bounded_for_long_projects() {
-        // Synthetic 30-minute project: 10 auto zoom segments and 50k cursor
-        // move events with a click every 3 seconds.
         let duration_secs = 1800.0;
         let moves: Vec<CursorMoveEvent> = (0..50_000)
             .map(|i| {
@@ -2709,9 +2512,6 @@ mod tests {
 
     #[test]
     fn timeline_mapping_filters_clusters_in_recording_time() {
-        // Timeline: single segment showing recording range [10s, 20s] at 1x,
-        // so timeline t=1s corresponds to recording t=11s. A click at
-        // recording 11s must aim the zoom; a click at recording 1s must not.
         let timeline_config = TimelineConfiguration {
             segments: vec![TimelineSegment {
                 recording_clip: 0,
@@ -2755,7 +2555,6 @@ mod tests {
         );
         timeline.precompute();
 
-        // Settled framing aims at the in-edit click (0.9, 0.9), not (0.05, 0.05).
         let settled = timeline.sample(6.0);
         let toward_bottom_right = SegmentBounds::from_amount_center(
             2.0,
@@ -2839,13 +2638,11 @@ mod tests {
     #[test]
     fn crop_map_identity_cases() {
         let screen = XY::new(1000u32, 1000u32);
-        // Full-screen crop is the identity: no map.
         let full = Crop {
             position: XY::new(0, 0),
             size: XY::new(1000, 1000),
         };
         assert!(CursorCropMap::from_crop(&full, screen).is_none());
-        // Degenerate inputs never produce a map.
         let degenerate = Crop {
             position: XY::new(0, 0),
             size: XY::new(0, 500),
@@ -2856,16 +2653,12 @@ mod tests {
 
     #[test]
     fn crop_remaps_auto_zoom_focus_into_content_space() {
-        // Screen 1000x1000 cropped to the bottom half: content = y 500..1000.
         let crop = Crop {
             position: XY::new(0, 500),
             size: XY::new(1000, 500),
         };
         let map = CursorCropMap::from_crop(&crop, XY::new(1000, 1000)).unwrap();
 
-        // Cursor parked at raw (0.5, 0.75) = the exact CENTER of the visible
-        // content. Uncropped this raw y would edge-snap to a bottom-flush
-        // framing; content-space it must settle centered.
         let cursor = CursorEvents {
             moves: vec![move_event(0.0, 0.5, 0.75), move_event(8_000.0, 0.5, 0.75)],
             clicks: vec![],
@@ -2902,9 +2695,6 @@ mod tests {
 
     #[test]
     fn cursor_in_cropped_away_region_aims_at_content_edge() {
-        // Bottom-half crop; the cursor hovers in the removed TOP strip
-        // (raw y = 0.05 -> content y < 0). The framing must clamp to a
-        // top-flush viewport, not wander or blow up.
         let crop = Crop {
             position: XY::new(0, 500),
             size: XY::new(1000, 500),
