@@ -186,6 +186,7 @@ pub(crate) struct TranscriptState {
     pub edit_input: Option<gpui::Entity<crate::ui::TextInputState>>,
     pub edit_anchor: Rc<Cell<Option<WordAnchor>>>,
     pub restored_on_press: bool,
+    pub offer_captions: bool,
 }
 
 impl TranscriptState {
@@ -216,6 +217,7 @@ impl TranscriptState {
             edit_input: None,
             edit_anchor: Rc::new(Cell::new(None)),
             restored_on_press: false,
+            offer_captions: false,
         }
     }
 

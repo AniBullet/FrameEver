@@ -16512,13 +16512,67 @@ mod tests {
                     "words": [{ "text": "Kept", "start": 0.5, "end": 1.5 }]
                 }]))
                 .unwrap();
-                editor.apply_generated_captions(heard, &[8.], 8., window, cx);
+                editor.apply_generated_captions(heard, &[8.], 8., true, window, cx);
                 let captions = editor
                     .project
                     .captions
                     .as_ref()
                     .expect("captions are saved");
                 assert_eq!(captions.segments.len(), 1);
+                assert!(captions.settings.enabled);
+                assert!(!editor.transcript.offer_captions);
+            });
+        }
+
+        #[gpui::test]
+        fn a_transcript_leaves_captions_off_and_offers_them(cx: &mut gpui::TestAppContext) {
+            let (editor, cx, _directory, _store) = editing_a_segment(cx, StyleGroup::Background);
+            editor.update_in(cx, |editor, window, cx| {
+                editor.toggle_track(TrackKind::Caption, false, window, cx);
+                let heard: Vec<frameever_project::CaptionSegment> =
+                    serde_json::from_value(serde_json::json!([{
+                        "id": "heard",
+                        "start": 0.5,
+                        "end": 1.5,
+                        "text": "Kept",
+                        "words": [{ "text": "Kept", "start": 0.5, "end": 1.5 }]
+                    }]))
+                    .unwrap();
+                editor.apply_generated_captions(heard.clone(), &[8.], 8., false, window, cx);
+                let captions = editor.project.captions.as_ref().unwrap();
+                assert_eq!(captions.segments.len(), 1);
+                assert!(!captions.settings.enabled);
+                assert!(editor.transcript.offer_captions);
+                assert!(!editor.tracks.caption);
+
+                editor.accept_captions_offer(window, cx);
+                assert!(editor.project.captions.as_ref().unwrap().settings.enabled);
+                assert!(editor.tracks.caption);
+                assert!(!editor.transcript.offer_captions);
+
+                editor.apply_generated_captions(heard, &[8.], 8., false, window, cx);
+                assert!(editor.project.captions.as_ref().unwrap().settings.enabled);
+                assert!(!editor.transcript.offer_captions);
+
+                editor.transcript.offer_captions = true;
+                editor.dismiss_captions_offer(cx);
+                assert!(!editor.transcript.offer_captions);
+            });
+        }
+
+        #[gpui::test]
+        fn the_caption_style_button_opens_the_captions_tab(cx: &mut gpui::TestAppContext) {
+            let (editor, cx, _directory, _store) = editing_a_segment(cx, StyleGroup::Background);
+            editor.update_in(cx, |editor, window, cx| {
+                assert_ne!(
+                    editor.sidebar.tab,
+                    crate::editor_sidebar::SidebarTab::Captions
+                );
+                editor.open_caption_style(window, cx);
+                assert_eq!(
+                    editor.sidebar.tab,
+                    crate::editor_sidebar::SidebarTab::Captions
+                );
             });
         }
 

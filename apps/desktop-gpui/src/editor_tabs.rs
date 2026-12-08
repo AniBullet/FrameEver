@@ -3191,7 +3191,7 @@ impl EditorWindow {
                     .full_width()
                     .disabled(generating || any_deleting)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.generate_captions_clicked(window, cx);
+                        this.generate_captions_clicked(true, window, cx);
                     })),
                 );
             }
@@ -3652,7 +3652,17 @@ impl EditorWindow {
         ui::Field::section(&theme, t!("Captions"))
             .badge(t!("Beta"))
             .child(transcription)
-            .child(style.mt(px(8.)))
+            .child(style.mt(px(8.)).relative().child({
+                let top = self.sidebar.caption_style_top.clone();
+                gpui::canvas(
+                    move |bounds, _, _| top.set(Some(bounds.origin.y)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(1.))
+            }))
             .into_any_element()
     }
 
@@ -3937,6 +3947,7 @@ impl EditorWindow {
     /// write so a regenerate is a single undo entry.
     pub(crate) fn generate_captions_clicked(
         &mut self,
+        show_captions: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3982,6 +3993,7 @@ impl EditorWindow {
                             segments,
                             &recording_durations,
                             recording_duration,
+                            show_captions,
                             window,
                             cx,
                         );
@@ -4016,11 +4028,17 @@ impl EditorWindow {
         segments: Vec<CaptionSegment>,
         recording_durations: &[f64],
         recording_duration: f64,
+        show_captions: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let recording_durations = recording_durations.to_vec();
         let style_presets = crate::style_presets::PresetLibrary::load();
+        let was_shown = self
+            .project
+            .captions
+            .as_ref()
+            .is_some_and(|captions| captions.settings.enabled);
         self.edit_project("caption-generate", window, cx, move |project| {
             crate::style_presets::seed_default_captions(&style_presets, project);
             transcription::apply_caption_result(
@@ -4029,10 +4047,18 @@ impl EditorWindow {
                 &recording_durations,
                 recording_duration,
             );
+            if !show_captions && let Some(captions) = project.captions.as_mut() {
+                captions.settings.enabled = was_shown;
+            }
             true
         });
-        // `setEditorState("timeline", "tracks", "caption", true)`.
-        self.tracks.caption = true;
+        if show_captions {
+            self.tracks.caption = true;
+            self.transcript.offer_captions = false;
+        } else if !was_shown {
+            self.transcript.offer_captions = true;
+            self.invalidate_sidebar(cx);
+        }
         cx.notify();
     }
 

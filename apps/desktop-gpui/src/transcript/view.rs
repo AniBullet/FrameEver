@@ -1777,6 +1777,7 @@ impl EditorWindow {
                 }
             }))
             .child(self.render_transcript_header(cx))
+            .children(self.render_captions_offer(cx))
             .children(self.render_transcript_search(cx))
             .children(self.render_transcript_cleanup(cx))
             .child(body)
@@ -1866,6 +1867,74 @@ impl EditorWindow {
                                 })),
                         )
                 }),
+        )
+    }
+
+    pub(crate) fn accept_captions_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.transcript.offer_captions = false;
+        self.toggle_track(crate::editor_timeline::TrackKind::Caption, true, window, cx);
+        self.invalidate_sidebar(cx);
+    }
+
+    pub(crate) fn dismiss_captions_offer(&mut self, cx: &mut Context<Self>) {
+        self.transcript.offer_captions = false;
+        self.invalidate_sidebar(cx);
+    }
+
+    fn render_captions_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let captions_on = self
+            .project
+            .captions
+            .as_ref()
+            .is_some_and(|captions| captions.settings.enabled);
+        if !self.transcript.offer_captions || captions_on || self.transcript.doc.is_none() {
+            return None;
+        }
+        let theme = self.theme;
+        Some(
+            div()
+                .id("transcript-captions-offer")
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .flex_none()
+                .gap(px(8.))
+                .px(px(14.))
+                .py(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.foreground)
+                        .child(t!("Add captions to your video?")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            ui::EditorButton::plain(&theme, "transcript-captions-offer-dismiss")
+                                .label(t!("Not now"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_captions_offer(cx);
+                                })),
+                        )
+                        .child(
+                            ui::EditorButton::plain(&theme, "transcript-captions-offer-add")
+                                .left_icon("icons/captions.svg")
+                                .label(t!("Add captions"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.accept_captions_offer(window, cx);
+                                })),
+                        ),
+                )
+                .into_any_element(),
         )
     }
 
@@ -2362,7 +2431,7 @@ impl EditorWindow {
                 })
                 .disabled(generating || snapshot.deleting.is_some())
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.generate_captions_clicked(window, cx);
+                    this.generate_captions_clicked(false, window, cx);
                 }))
                 .into_any_element(),
             )

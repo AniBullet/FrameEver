@@ -5766,6 +5766,18 @@ impl EditorWindow {
                     &theme,
                     SharedString::from(t!("Caption {number}", number = index + 1)),
                 )
+                .value(
+                    ui::EditorButton::plain(
+                        &theme,
+                        SharedString::from(format!("caption-style-{index}")),
+                    )
+                    .left_icon("icons/captions.svg")
+                    .label(t!("Caption Style"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_caption_style(window, cx);
+                    }))
+                    .into_any_element(),
+                )
                 .child(self.render_field_input(FieldKey::CaptionText(index), Some(96.))),
             )
             .child(self.timing_field(

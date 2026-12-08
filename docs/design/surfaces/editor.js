@@ -1693,7 +1693,7 @@ const cleanUp = () => {
 };
 const txOffer = () =>
 	S.tx.offer && !S.shown.has("captions")
-		? `<div class="tx-offer">${icon("captions")}<span class="grow">${L("Add captions to your video?", "要给视频添加字幕吗？")}</span><button class="btn primary sm" data-act="cap-offer" data-v="add">${L("Add captions", "添加字幕")}</button><button class="btn ghost sm" data-act="cap-offer" data-v="skip">${L("Not now", "暂不")}</button></div>`
+		? `<div class="tx-offer">${icon("captions")}<span class="grow">${L("Add captions to your video?", "要给视频添加字幕吗？")}</span><button class="btn primary sm" data-act="cap-offer" data-v="add">${L("Add captions", "添加字幕")}</button><button class="btn ghost sm" data-act="cap-offer" data-v="skip">${L("Not now", "以后再说")}</button></div>`
 		: "";
 const transcript = () => {
 	const words = tx();
@@ -3579,7 +3579,7 @@ const renderDocs = () => {
 			["Add captions offer", "添加字幕提示"],
 			[
 				"After Transcribe in the Transcript tab, when the video shows no captions, a slim strip above the words asks Add captions to your video? with Add captions and Not now. Either button dismisses it, and it does not come back. Pick No transcript yet, set Captions off, then Transcribe.",
-				"在转写页按“转写”之后，如果视频没有显示字幕，文字上方出现一条窄条：“要给视频添加字幕吗？”，有“添加字幕”和“暂不”。按哪个都会收起，之后不再出现。可在视图行选“还没有转写”、字幕未开启，再按“转写”。",
+				"在转写页按“转写”之后，如果视频没有显示字幕，文字上方出现一条窄条：“要给视频添加字幕吗？”，有“添加字幕”和“以后再说”。按哪个都会收起，之后不再出现。可在视图行选“还没有转写”、字幕未开启，再按“转写”。",
 			],
 		],
 	];

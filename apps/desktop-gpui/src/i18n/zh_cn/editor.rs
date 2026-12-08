@@ -354,6 +354,9 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Persian", "波斯语"),
     ("Hebrew", "希伯来语"),
     ("Soft", "柔和"),
+    ("Caption Style", "字幕样式"),
+    ("Add captions to your video?", "要给视频添加字幕吗？"),
+    ("Add captions", "添加字幕"),
     (
         "Rounded charcoal card with a soft shadow.",
         "圆角炭灰色卡片，带柔和阴影。",
