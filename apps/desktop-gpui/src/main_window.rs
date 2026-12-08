@@ -958,6 +958,11 @@ impl MainWindow {
                                 )
                             })
                         })
+                        .or_else(|| {
+                            session
+                                .screen_stopped_updating
+                                .map(screen_stopped_updating_notice)
+                        })
                 };
                 if let Some((title, notice)) = notice {
                     let main = cx.global::<app_windows::AppWindows>().main;
@@ -5713,6 +5718,44 @@ mod remembered_device_tests {
             Some("Remembered microphone")
         );
         assert!(take_pending_recording_inputs(&mut pending, false, false).is_none());
+    }
+}
+
+fn screen_stopped_updating_notice(at: std::time::Duration) -> (&'static str, String) {
+    (
+        t!("Screen stopped updating"),
+        t!(
+            "Your graphics driver stopped or restarted during this recording, so the picture stops changing at {time}. Sound was recorded to the end.",
+            time = crate::editor_timeline::format_time(at.as_secs_f64())
+        ),
+    )
+}
+
+#[cfg(test)]
+mod screen_stopped_updating_tests {
+    use super::*;
+    use crate::i18n::{Language, translate};
+
+    #[test]
+    fn the_notice_names_the_driver_and_where_the_picture_stops() {
+        let (title, message) =
+            screen_stopped_updating_notice(std::time::Duration::from_millis(20_900));
+        assert_eq!(title, "Screen stopped updating");
+        assert_eq!(
+            message,
+            "Your graphics driver stopped or restarted during this recording, so the picture stops changing at 0:20. Sound was recorded to the end."
+        );
+        assert_eq!(
+            translate(title, Language::SimplifiedChinese),
+            "画面已停止更新"
+        );
+        assert_eq!(
+            translate(
+                "Your graphics driver stopped or restarted during this recording, so the picture stops changing at {time}. Sound was recorded to the end.",
+                Language::SimplifiedChinese
+            ),
+            "录制期间显卡驱动停止或重启，画面从 {time} 起不再变化。声音已完整录到结束。"
+        );
     }
 }
 

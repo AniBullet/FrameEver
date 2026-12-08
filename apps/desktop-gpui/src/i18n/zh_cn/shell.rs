@@ -196,6 +196,11 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "The screen being recorded is no longer available, for example because the display went to sleep. Your recording was saved.",
         "录制的屏幕已不可用（例如显示器进入睡眠）。录制文件已保存。",
     ),
+    ("Screen stopped updating", "画面已停止更新"),
+    (
+        "Your graphics driver stopped or restarted during this recording, so the picture stops changing at {time}. Sound was recorded to the end.",
+        "录制期间显卡驱动停止或重启，画面从 {time} 起不再变化。声音已完整录到结束。",
+    ),
     ("OK", "确定"),
     (
         "Are you sure you want to delete this recording?",

@@ -98,6 +98,24 @@ struct OwnedMicrophone {
     _errors: flume::Receiver<cpal::StreamError>,
 }
 
+static SCREEN_STOPPED_UPDATING: Mutex<Option<(PathBuf, std::time::Duration)>> = Mutex::new(None);
+
+fn remember_screen_stopped_updating(project: &Path, at: Option<std::time::Duration>) {
+    if let Some(at) = at {
+        *SCREEN_STOPPED_UPDATING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((project.to_path_buf(), at));
+    }
+}
+
+pub(crate) fn take_screen_stopped_updating(project: &Path) -> Option<std::time::Duration> {
+    SCREEN_STOPPED_UPDATING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .and_then(|(recording, at)| (recording == project).then_some(at))
+}
+
 async fn finalize_studio(
     completed: studio_recording::CompletedRecording,
     capture_target: ScreenCaptureTarget,
@@ -106,6 +124,7 @@ async fn finalize_studio(
 ) -> anyhow::Result<PathBuf> {
     let started = std::time::Instant::now();
     let project_path = completed.project_path.clone();
+    remember_screen_stopped_updating(&project_path, completed.screen_stopped_updating_at);
     let needs_remux = matches!(
         completed.meta.status(),
         frameever_project::StudioRecordingStatus::NeedsRemux
@@ -3715,6 +3734,23 @@ mod studio_finalization_tests {
 
         writing.join().unwrap();
         assert!(!bundle.exists());
+    }
+
+    #[test]
+    fn screen_stopped_updating_is_handed_once_to_its_own_recording() {
+        let project = PathBuf::from("picture-stopped.ever");
+        let at = std::time::Duration::from_millis(20_900);
+
+        remember_screen_stopped_updating(&project, Some(at));
+        assert_eq!(take_screen_stopped_updating(&project), Some(at));
+        assert_eq!(take_screen_stopped_updating(&project), None);
+
+        remember_screen_stopped_updating(&project, Some(at));
+        assert_eq!(
+            take_screen_stopped_updating(Path::new("another.ever")),
+            None
+        );
+        assert_eq!(take_screen_stopped_updating(&project), None);
     }
 
     fn channel() -> (StudioFinalizationPublisher, StudioFinalization) {

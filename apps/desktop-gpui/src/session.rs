@@ -304,6 +304,7 @@ pub struct RecordingSession {
     pub storage_warning: bool,
     pub storage_notice: Option<String>,
     pub capture_source_lost: bool,
+    pub screen_stopped_updating: Option<Duration>,
     stopped_for_low_storage: bool,
     stopped_elapsed: Option<Duration>,
     /// The config of the live (or last) recording, kept for restart.
@@ -383,6 +384,7 @@ impl RecordingSession {
             storage_warning: false,
             storage_notice: None,
             capture_source_lost: false,
+            screen_stopped_updating: None,
             stopped_for_low_storage: false,
             stopped_elapsed: None,
             last_config: None,
@@ -811,6 +813,7 @@ impl RecordingSession {
         self.storage_warning = false;
         self.storage_notice = None;
         self.capture_source_lost = false;
+        self.screen_stopped_updating = None;
         self.stopped_for_low_storage = false;
         self.stopped_elapsed = None;
         self.last_config = Some(StartConfig {
@@ -1826,6 +1829,14 @@ impl RecordingSession {
                         // never does that, so it goes with the placeholder it
                         // was standing in for.
                         tracing::info!(dir = %project_dir.display(), "recording finished");
+                        this.screen_stopped_updating =
+                            crate::recording::take_screen_stopped_updating(&project_dir);
+                        if let Some(at) = this.screen_stopped_updating {
+                            tracing::warn!(
+                                at_secs = at.as_secs_f64(),
+                                "screen capture lost its device during the recording; telling the user where the picture stops changing"
+                            );
+                        }
                         stop_sound.call_once(crate::app_sounds::play_recording_stop);
                         this.storage_notice = low_storage.then(|| low_storage_stop_notice(LowStorageStop::Saved));
                         if !low_storage {
