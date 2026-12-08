@@ -17,7 +17,7 @@ use std::{
 use crate::base::PacketSink;
 use crate::video::h264::{
     DEFAULT_KEYFRAME_INTERVAL_SECS, H264Encoder, H264EncoderBuilder, H264EncoderError, H264Preset,
-    QueueFrameError as EncodeError,
+    QueueFrameError as EncodeError, VideoEncoderChoice,
 };
 
 const HARDWARE_FAILURES_BEFORE_FALLBACK: u32 = 3;
@@ -549,6 +549,7 @@ pub struct SegmentedVideoEncoderConfig {
     /// [`SegmentedVideoEncoder::queue_hw_pixel_buffer`]) before falling back
     /// to the software-frame path. Ignored on other platforms.
     pub prefer_videotoolbox_hw_input: bool,
+    pub video_encoder: VideoEncoderChoice,
 }
 
 impl Default for SegmentedVideoEncoderConfig {
@@ -560,6 +561,7 @@ impl Default for SegmentedVideoEncoderConfig {
             video_bitrate: None,
             output_size: None,
             prefer_videotoolbox_hw_input: false,
+            video_encoder: VideoEncoderChoice::Automatic,
         }
     }
 }
@@ -632,7 +634,8 @@ impl SegmentedVideoEncoder {
         let mut builder = H264EncoderBuilder::new(video_config)
             .with_preset(config.preset)
             .with_bpp(config.bpp)
-            .with_video_bitrate(config.video_bitrate);
+            .with_video_bitrate(config.video_bitrate)
+            .with_video_encoder(config.video_encoder);
         if let Some(priority) = encoder_priority {
             builder = builder.with_encoder_priority_override(priority);
         }

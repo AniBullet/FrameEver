@@ -8,7 +8,7 @@ use crate::{
     output_pipeline::NativeCameraFrame, screen_capture,
 };
 use anyhow::{Context, anyhow};
-use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
+use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset, VideoEncoderChoice};
 use frameever_enc_ffmpeg::segmented_stream::{
     DiskSpaceCallback, SegmentCompletedEvent, SegmentedVideoEncoder, SegmentedVideoEncoderConfig,
 };
@@ -217,6 +217,7 @@ pub struct MacOSFragmentedM4SMuxer {
     bpp: f32,
     video_bitrate: Option<u32>,
     output_size: Option<(u32, u32)>,
+    video_encoder: VideoEncoderChoice,
     state: Option<EncoderState>,
     pause: SharedPauseState,
     frame_drops: FrameDropTracker,
@@ -233,6 +234,7 @@ pub struct MacOSFragmentedM4SMuxerConfig {
     pub bpp: f32,
     pub video_bitrate: Option<u32>,
     pub output_size: Option<(u32, u32)>,
+    pub video_encoder: VideoEncoderChoice,
     pub shared_pause_state: Option<SharedPauseState>,
     pub disk_space_callback: Option<DiskSpaceCallback>,
     pub segment_tx: Option<std::sync::mpsc::Sender<SegmentCompletedEvent>>,
@@ -247,6 +249,7 @@ impl Default for MacOSFragmentedM4SMuxerConfig {
             bpp: H264EncoderBuilder::QUALITY_BPP,
             video_bitrate: None,
             output_size: None,
+            video_encoder: VideoEncoderChoice::Automatic,
             shared_pause_state: None,
             disk_space_callback: None,
             segment_tx: None,
@@ -287,6 +290,7 @@ impl Muxer for MacOSFragmentedM4SMuxer {
             bpp: config.bpp,
             video_bitrate: config.video_bitrate,
             output_size: config.output_size,
+            video_encoder: config.video_encoder,
             state: None,
             pause,
             frame_drops: FrameDropTracker::new(SharedHealthSender::new(), "muxer:macos-fragmented"),
@@ -358,6 +362,7 @@ impl MacOSFragmentedM4SMuxer {
             video_bitrate: self.video_bitrate,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: true,
+            video_encoder: self.video_encoder,
         };
 
         let mut encoder = SegmentedVideoEncoder::init_with_timed_fragments(
@@ -762,6 +767,7 @@ impl MacOSFragmentedM4SCameraMuxer {
             video_bitrate: None,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
+            ..Default::default()
         };
 
         let mut encoder = SegmentedVideoEncoder::init_with_timed_fragments(

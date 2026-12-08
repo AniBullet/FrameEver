@@ -13,6 +13,7 @@ use anyhow::anyhow;
 use frameever_enc_ffmpeg::h264::H264EncoderBuilder;
 #[cfg(windows)]
 use frameever_enc_ffmpeg::h264::H264Preset;
+use frameever_enc_ffmpeg::h264::VideoEncoderChoice;
 use frameever_enc_ffmpeg::segmented_stream::SegmentCompletedEvent;
 use frameever_timestamp::Timestamps;
 use std::path::PathBuf;
@@ -77,6 +78,7 @@ pub trait MakeCapturePipeline: ScreenCaptureFormat + std::fmt::Debug + 'static {
         output_size: Option<(u32, u32)>,
         quality: StudioQuality,
         video_bitrate: Option<u32>,
+        video_encoder: VideoEncoderChoice,
         #[cfg(windows)] encoder_preferences: EncoderPreferences,
     ) -> anyhow::Result<OutputPipeline>
     where
@@ -110,6 +112,7 @@ impl MakeCapturePipeline for screen_capture::CMSampleBufferCapture {
         output_size: Option<(u32, u32)>,
         quality: StudioQuality,
         video_bitrate: Option<u32>,
+        video_encoder: VideoEncoderChoice,
     ) -> anyhow::Result<OutputPipeline> {
         let ultra = quality == StudioQuality::Ultra;
         let compatibility = quality == StudioQuality::Compatibility;
@@ -197,6 +200,7 @@ impl MakeCapturePipeline for screen_capture::CMSampleBufferCapture {
                         bpp,
                         video_bitrate,
                         output_size,
+                        video_encoder,
                         shared_pause_state,
                         ..Default::default()
                     })
@@ -261,6 +265,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
         output_size: Option<(u32, u32)>,
         quality: StudioQuality,
         video_bitrate: Option<u32>,
+        _video_encoder: VideoEncoderChoice,
         encoder_preferences: EncoderPreferences,
     ) -> anyhow::Result<OutputPipeline> {
         let ultra = quality == StudioQuality::Ultra;

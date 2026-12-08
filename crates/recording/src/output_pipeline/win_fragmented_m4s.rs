@@ -541,6 +541,7 @@ impl WindowsFragmentedM4SMuxer {
             video_bitrate: self.video_bitrate,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
+            ..Default::default()
         };
 
         let mut encoder = SegmentedVideoEncoder::init_with_timed_fragments(
@@ -1100,6 +1101,7 @@ impl WindowsFragmentedM4SCameraMuxer {
             video_bitrate: None,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
+            ..Default::default()
         };
 
         let mut encoder = SegmentedVideoEncoder::init_with_timed_fragments(

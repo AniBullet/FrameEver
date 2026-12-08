@@ -31,6 +31,7 @@ use crate::output_pipeline::{
     WindowsFragmentedM4SCameraMuxerConfig,
 };
 use anyhow::{Context as _, anyhow, bail};
+use frameever_enc_ffmpeg::h264::VideoEncoderChoice;
 use frameever_media_info::VideoInfo;
 use frameever_project::{
     CursorEvents, KeyboardEvents, MultipleSegment, MultipleSegments, Platform, RecordingMeta,
@@ -2124,6 +2125,7 @@ pub struct ActorBuilder {
     max_fps: u32,
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
+    video_encoder: VideoEncoderChoice,
     window_only: bool,
     #[cfg(target_os = "macos")]
     excluded_windows: Vec<scap_targets::WindowId>,
@@ -2146,6 +2148,7 @@ impl ActorBuilder {
             max_fps: 60,
             quality: crate::StudioQuality::Balanced,
             video_bitrate: None,
+            video_encoder: VideoEncoderChoice::Automatic,
             window_only: false,
             #[cfg(target_os = "macos")]
             excluded_windows: Vec::new(),
@@ -2217,6 +2220,11 @@ impl ActorBuilder {
         self
     }
 
+    pub fn with_video_encoder(mut self, video_encoder: VideoEncoderChoice) -> Self {
+        self.video_encoder = video_encoder;
+        self
+    }
+
     pub fn with_video_bitrate(mut self, video_bitrate: Option<u32>) -> Self {
         self.video_bitrate = video_bitrate.map(|bitrate| {
             bitrate.clamp(
@@ -2264,6 +2272,7 @@ impl ActorBuilder {
             self.max_fps,
             self.quality,
             self.video_bitrate,
+            self.video_encoder,
             self.pretty_name,
             recording_lock.clone(),
         );
@@ -2307,6 +2316,7 @@ async fn spawn_studio_recording_actor(
     max_fps: u32,
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
+    video_encoder: VideoEncoderChoice,
     pretty_name: Option<String>,
     recording_lock: crate::recovery::RecordingLockHolder,
 ) -> anyhow::Result<ActorHandle> {
@@ -2389,6 +2399,7 @@ async fn spawn_studio_recording_actor(
         video_bitrate,
         completion_tx.clone(),
     );
+    segment_pipeline_factory.video_encoder = video_encoder;
 
     if fragmented || cfg!(windows) {
         write_in_progress_meta_for(
@@ -3059,6 +3070,7 @@ struct SegmentPipelineFactory {
     max_fps: u32,
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
+    video_encoder: VideoEncoderChoice,
     index: u32,
     completion_tx: watch::Sender<Option<Result<(), PipelineDoneError>>>,
     #[cfg(windows)]
@@ -3096,6 +3108,7 @@ impl SegmentPipelineFactory {
             max_fps,
             quality,
             video_bitrate,
+            video_encoder: VideoEncoderChoice::Automatic,
             index: 0,
             completion_tx,
             #[cfg(windows)]
@@ -3132,6 +3145,7 @@ impl SegmentPipelineFactory {
                 self.max_fps,
                 self.quality,
                 self.video_bitrate,
+                self.video_encoder,
                 Timestamps::now(),
                 #[cfg(windows)]
                 self.encoder_preferences.clone(),
@@ -3280,6 +3294,7 @@ async fn create_segment_pipeline(
     max_fps: u32,
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
+    video_encoder: VideoEncoderChoice,
     start_time: Timestamps,
     #[cfg(windows)] encoder_preferences: crate::capture_pipeline::EncoderPreferences,
     #[cfg(windows)] screen_frames: &screen_capture::frame_accounting::ScreenFrameLedger,
@@ -3426,6 +3441,7 @@ async fn create_segment_pipeline(
             output_size,
             quality,
             video_bitrate,
+            video_encoder,
             #[cfg(windows)]
             encoder_preferences.clone(),
         )

@@ -54,6 +54,8 @@ pub struct H264EncoderBuilder {
     encoder_priority_override: Option<&'static [&'static str]>,
     is_export: bool,
     crf: Option<u8>,
+    #[cfg(target_os = "macos")]
+    video_encoder: VideoEncoderChoice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +64,20 @@ pub enum H264Preset {
     Medium,
     Ultrafast,
     HighThroughput,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoEncoderChoice {
+    #[default]
+    Automatic,
+    Hardware,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoToolboxHwInputSession {
+    Realtime,
+    NonRealtime,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -104,7 +120,20 @@ impl H264EncoderBuilder {
             encoder_priority_override: None,
             is_export: false,
             crf: None,
+            #[cfg(target_os = "macos")]
+            video_encoder: VideoEncoderChoice::Automatic,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn with_video_encoder(mut self, video_encoder: VideoEncoderChoice) -> Self {
+        self.video_encoder = video_encoder;
+        self
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn with_video_encoder(self, _video_encoder: VideoEncoderChoice) -> Self {
+        self
     }
 
     pub fn with_preset(mut self, preset: H264Preset) -> Self {
@@ -414,32 +443,10 @@ impl H264EncoderBuilder {
                 height: output_height,
             });
         }
-        if force_software_encoder()
-            || requires_software_encoder(&input_config, self.preset, self.is_export)
-        {
-            return Err(H264EncoderError::VideoToolboxHwInput(
-                "software encoder required for this resolution/frame rate".to_string(),
-            ));
-        }
-        if self.crf.is_some() {
-            return Err(H264EncoderError::VideoToolboxHwInput(
-                "CRF encoding uses libx264".to_string(),
-            ));
-        }
-
+        let session = self.videotoolbox_hw_input_session()?;
         let codec =
             encoder::find_by_name("h264_videotoolbox").ok_or(H264EncoderError::CodecNotFound)?;
-        let encoder_options = get_codec_and_options(
-            &input_config,
-            self.preset,
-            Some(&["h264_videotoolbox"]),
-            self.is_export,
-            None,
-        )
-        .into_iter()
-        .next()
-        .map(|(_, options)| options)
-        .ok_or(H264EncoderError::CodecNotFound)?;
+        let encoder_options = self.videotoolbox_hw_input_options(session)?;
 
         let hw_frames = VideoToolboxHwFrames::new(output_width, output_height)
             .map_err(|e| H264EncoderError::VideoToolboxHwInput(e.to_string()))?;
@@ -473,7 +480,9 @@ impl H264EncoderBuilder {
                 input_config.frame_rate.0 as f32 / input_config.frame_rate.1 as f32,
             );
             encoder.set_bit_rate(bitrate);
-            encoder.set_max_bit_rate(bitrate * 3 / 2);
+            if session == VideoToolboxHwInputSession::Realtime {
+                encoder.set_max_bit_rate(bitrate * 3 / 2);
+            }
 
             unsafe { hw_frames.attach_to_encoder(encoder.as_mut_ptr()) };
 
@@ -490,6 +499,8 @@ impl H264EncoderBuilder {
             width = output_width,
             height = output_height,
             fps = input_config.frame_rate.0 as f32 / input_config.frame_rate.1.max(1) as f32,
+            video_encoder = ?self.video_encoder,
+            ?session,
             "Selected hardware H264 encoder with zero-copy VideoToolbox input"
         );
 
@@ -510,6 +521,65 @@ impl H264EncoderBuilder {
             injected_failure: None,
             hardware_session: None,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn videotoolbox_hw_input_session(
+        &self,
+    ) -> Result<VideoToolboxHwInputSession, H264EncoderError> {
+        let past_ceiling =
+            requires_software_encoder(&self.input_config, self.preset, self.is_export);
+        let session = if past_ceiling
+            && self.video_encoder == VideoEncoderChoice::Hardware
+            && self.preset != H264Preset::HighThroughput
+        {
+            VideoToolboxHwInputSession::NonRealtime
+        } else {
+            VideoToolboxHwInputSession::Realtime
+        };
+        if force_software_encoder()
+            || (past_ceiling && session == VideoToolboxHwInputSession::Realtime)
+        {
+            return Err(H264EncoderError::VideoToolboxHwInput(
+                "software encoder required for this resolution/frame rate".to_string(),
+            ));
+        }
+        if self.crf.is_some() {
+            return Err(H264EncoderError::VideoToolboxHwInput(
+                "CRF encoding uses libx264".to_string(),
+            ));
+        }
+        Ok(session)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn videotoolbox_hw_input_options(
+        &self,
+        session: VideoToolboxHwInputSession,
+    ) -> Result<Dictionary<'static>, H264EncoderError> {
+        match session {
+            VideoToolboxHwInputSession::Realtime => get_codec_and_options(
+                &self.input_config,
+                self.preset,
+                Some(&["h264_videotoolbox"]),
+                self.is_export,
+                None,
+            )
+            .into_iter()
+            .next()
+            .map(|(_, options)| options)
+            .ok_or(H264EncoderError::CodecNotFound),
+            VideoToolboxHwInputSession::NonRealtime => {
+                if without_crashed_encoders(&["h264_videotoolbox"], |name| {
+                    hardware_crash::hardware_encoder_disabled(name)
+                })
+                .is_empty()
+                {
+                    return Err(H264EncoderError::CodecNotFound);
+                }
+                Ok(videotoolbox_recording_options(false))
+            }
+        }
     }
 
     pub fn build_standalone(self) -> Result<H264PacketEncoder, H264EncoderError> {
@@ -1521,9 +1591,7 @@ fn get_codec_and_options(
                     options.set("allow_sw", "0");
                     options.set("g", &keyframe_interval_str);
                 } else {
-                    options.set("realtime", "true");
-                    options.set("prio_speed", "true");
-                    options.set("profile", "main");
+                    options = videotoolbox_recording_options(true);
                 }
             }
             "h264_nvenc" => {
@@ -1964,6 +2032,14 @@ fn get_bitrate(width: u32, height: u32, frame_rate: f32, bpp: f32) -> usize {
 
 const MAX_BITRATE: usize = 1_000_000_000;
 
+fn videotoolbox_recording_options(realtime: bool) -> Dictionary<'static> {
+    let mut options = Dictionary::new();
+    options.set("realtime", if realtime { "true" } else { "false" });
+    options.set("prio_speed", "true");
+    options.set("profile", "main");
+    options
+}
+
 fn without_crashed_encoders<'a>(
     priority: &[&'a str],
     disabled: impl Fn(&str) -> bool,
@@ -1979,6 +2055,176 @@ fn without_crashed_encoders<'a>(
             !skip
         })
         .collect()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod video_encoder_choice_tests {
+    use super::*;
+
+    const SIZES: &[(u32, u32)] = &[
+        (1280, 720),
+        (1920, 1080),
+        (2560, 1440),
+        (2880, 1864),
+        (3024, 1964),
+        (3456, 2234),
+        (3840, 2160),
+        (5120, 2880),
+    ];
+    const RATES: &[u32] = &[24, 30, 60, 90, 120, 144, 165, 180, 240];
+    const PRESETS: &[H264Preset] = &[
+        H264Preset::Ultrafast,
+        H264Preset::Medium,
+        H264Preset::HighThroughput,
+    ];
+
+    type Entries = Vec<(String, String)>;
+
+    fn entries(options: &Dictionary<'static>) -> Entries {
+        options
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    fn literal(pairs: &[(&str, &str)]) -> Entries {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    fn builder(
+        width: u32,
+        height: u32,
+        fps: u32,
+        preset: H264Preset,
+        is_export: bool,
+        choice: VideoEncoderChoice,
+    ) -> H264EncoderBuilder {
+        let builder = H264EncoderBuilder::new(VideoInfo::from_raw(
+            frameever_media_info::RawVideoFormat::Nv12,
+            width,
+            height,
+            fps,
+        ))
+        .with_preset(preset)
+        .with_video_encoder(choice);
+        if is_export {
+            builder.with_export_settings()
+        } else {
+            builder
+        }
+    }
+
+    fn plan(builder: &H264EncoderBuilder) -> Option<(VideoToolboxHwInputSession, Entries)> {
+        let session = builder.videotoolbox_hw_input_session().ok()?;
+        let options = builder.videotoolbox_hw_input_options(session).ok()?;
+        Some((session, entries(&options)))
+    }
+
+    fn plan_before_the_choice(builder: &H264EncoderBuilder) -> Option<Entries> {
+        if force_software_encoder()
+            || requires_software_encoder(&builder.input_config, builder.preset, builder.is_export)
+            || builder.crf.is_some()
+        {
+            return None;
+        }
+        get_codec_and_options(
+            &builder.input_config,
+            builder.preset,
+            Some(&["h264_videotoolbox"]),
+            builder.is_export,
+            None,
+        )
+        .into_iter()
+        .next()
+        .map(|(_, options)| entries(&options))
+    }
+
+    fn every_case(mut check: impl FnMut(u32, u32, u32, H264Preset, bool, String)) {
+        for &(width, height) in SIZES {
+            for &fps in RATES {
+                for &preset in PRESETS {
+                    for is_export in [false, true] {
+                        let case = format!("{width}x{height}@{fps} {preset:?} export={is_export}");
+                        check(width, height, fps, preset, is_export, case);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_keeps_the_zero_copy_choice_and_options() {
+        if force_software_encoder() || encoder::find_by_name("h264_videotoolbox").is_none() {
+            return;
+        }
+        ffmpeg::init().unwrap();
+        every_case(|width, height, fps, preset, is_export, case| {
+            let automatic = builder(
+                width,
+                height,
+                fps,
+                preset,
+                is_export,
+                VideoEncoderChoice::Automatic,
+            );
+            assert_eq!(
+                plan(&automatic),
+                plan_before_the_choice(&automatic)
+                    .map(|options| (VideoToolboxHwInputSession::Realtime, options)),
+                "{case}"
+            );
+            assert_eq!(plan(&automatic.with_crf(18)), None, "{case} crf");
+        });
+    }
+
+    #[test]
+    fn hardware_changes_only_recordings_past_the_estimated_ceiling() {
+        if force_software_encoder() || encoder::find_by_name("h264_videotoolbox").is_none() {
+            return;
+        }
+        ffmpeg::init().unwrap();
+        let non_realtime = literal(&[
+            ("realtime", "false"),
+            ("prio_speed", "true"),
+            ("profile", "main"),
+        ]);
+        let mut past_ceiling = 0;
+        every_case(|width, height, fps, preset, is_export, case| {
+            let automatic = builder(
+                width,
+                height,
+                fps,
+                preset,
+                is_export,
+                VideoEncoderChoice::Automatic,
+            );
+            let hardware = builder(
+                width,
+                height,
+                fps,
+                preset,
+                is_export,
+                VideoEncoderChoice::Hardware,
+            );
+            let expected = match plan(&automatic) {
+                Some(today) => Some(today),
+                None if preset == H264Preset::HighThroughput => None,
+                None => {
+                    past_ceiling += 1;
+                    Some((
+                        VideoToolboxHwInputSession::NonRealtime,
+                        non_realtime.clone(),
+                    ))
+                }
+            };
+            assert_eq!(plan(&hardware), expected, "{case}");
+            assert_eq!(plan(&hardware.with_crf(18)), None, "{case} crf");
+        });
+        assert!(past_ceiling > 0);
+    }
 }
 
 #[cfg(test)]
