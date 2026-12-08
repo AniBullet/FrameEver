@@ -15,6 +15,8 @@ use crate::DisplayNotch;
 
 #[cfg(test)]
 mod clip_transition_tests;
+#[cfg(test)]
+mod saved_before_input_display_tests;
 
 #[derive(Type, Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1135,7 +1137,30 @@ pub struct CursorConfiguration {
     pub follow: CursorFollow,
     #[serde(default)]
     pub press_animation: CursorPressAnimation,
+    pub click_sounds: bool,
+    pub click_sound_type: ClickSoundType,
+    pub click_sound_volume: f32,
 }
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum ClickSoundType {
+    #[default]
+    Mouse,
+    Trackpad,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum KeySoundType {
+    #[default]
+    Mechanical,
+    Deep,
+    Laptop,
+    Typewriter,
+}
+
+pub const DEFAULT_INPUT_SOUND_VOLUME: f32 = 0.6;
 
 impl Default for CursorConfiguration {
     fn default() -> Self {
@@ -1164,6 +1189,9 @@ impl Default for CursorConfiguration {
             hover_anchors: true,
             follow: CursorFollow::OnPointer,
             press_animation: CursorPressAnimation::Quick,
+            click_sounds: false,
+            click_sound_type: ClickSoundType::default(),
+            click_sound_volume: DEFAULT_INPUT_SOUND_VOLUME,
         };
 
         if let Some(preset) = animation_style.preset() {
@@ -1311,6 +1339,17 @@ impl TimelineSegment {
         self.voice_eq
             .filter(VoiceEq::is_active)
             .map(|voice_eq| voice_eq.sanitized())
+    }
+
+    pub fn speed_audio_muted(&self) -> bool {
+        if !self.timescale.is_finite() || !(0.25..=8.0).contains(&self.timescale) {
+            return true;
+        }
+        if (self.timescale - 1.0).abs() < f64::EPSILON {
+            self.speed_audio_mode == Some(ClipSpeedAudioMode::Mute)
+        } else {
+            self.speed_audio_mode.unwrap_or_default() == ClipSpeedAudioMode::Mute
+        }
     }
 
     pub fn volume(&self) -> f64 {
@@ -2342,7 +2381,7 @@ pub struct CaptionTrackSegment {
 
 /// How far a hold's start may sit from the clips' end, after float rounding,
 /// and still count as a closing title.
-const CLOSING_HOLD_TOLERANCE: f64 = 1e-9;
+pub(crate) const CLOSING_HOLD_TOLERANCE: f64 = 1e-9;
 
 impl TimelineConfiguration {
     pub fn effective_transition(&self, segment_index: usize) -> Option<ClipTransition> {
@@ -2678,14 +2717,14 @@ impl TimelineConfiguration {
     }
 }
 
-fn active_hold_window(windows: &[(f64, f64)], time: f64) -> Option<(f64, f64)> {
+pub(crate) fn active_hold_window(windows: &[(f64, f64)], time: f64) -> Option<(f64, f64)> {
     windows
         .iter()
         .find(|(start, end)| time >= *start && time < *end)
         .copied()
 }
 
-fn held_time_before(windows: &[(f64, f64)], time: f64) -> f64 {
+pub(crate) fn held_time_before(windows: &[(f64, f64)], time: f64) -> f64 {
     windows
         .iter()
         .map(|(start, end)| (time.min(*end) - start).max(0.0))
@@ -2922,25 +2961,71 @@ pub struct KeyboardSettings {
     pub show_modifiers: bool,
     pub show_special_keys: bool,
     pub uppercase: bool,
+    #[serde(default = "KeyboardSettings::legacy_style")]
+    pub style: String,
+    #[serde(default = "KeyboardSettings::default_theme")]
+    pub theme: String,
+    #[serde(default = "KeyboardSettings::legacy_show_typing")]
+    pub show_typing: bool,
+    pub typing_split: String,
+    pub key_sounds: bool,
+    pub key_sound_type: KeySoundType,
+    pub key_sound_volume: f32,
 }
+
+impl KeyboardSettings {
+    fn legacy_show_typing() -> bool {
+        true
+    }
+
+    fn legacy_style() -> String {
+        "classic".to_string()
+    }
+
+    fn default_theme() -> String {
+        "dark".to_string()
+    }
+
+    pub fn platform_style() -> String {
+        if cfg!(target_os = "macos") {
+            "macos"
+        } else {
+            "windows"
+        }
+        .to_string()
+    }
+}
+
+const DEFAULT_KEYBOARD_FONT: &str = "System Sans-Serif";
+const DEFAULT_KEYBOARD_COLOR: &str = "#FFFFFF";
+const DEFAULT_KEYBOARD_BACKGROUND: &str = "#000000";
+const DEFAULT_KEYBOARD_BACKGROUND_OPACITY: u32 = 95;
+const DEFAULT_KEYBOARD_FONT_WEIGHT: u32 = 400;
 
 impl Default for KeyboardSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            font: "System Sans-Serif".to_string(),
-            size: 50,
-            color: "#FFFFFF".to_string(),
-            background_color: "#000000".to_string(),
-            background_opacity: 95,
+            font: DEFAULT_KEYBOARD_FONT.to_string(),
+            size: 62,
+            color: DEFAULT_KEYBOARD_COLOR.to_string(),
+            background_color: DEFAULT_KEYBOARD_BACKGROUND.to_string(),
+            background_opacity: DEFAULT_KEYBOARD_BACKGROUND_OPACITY,
             position: "bottom-center".to_string(),
-            font_weight: 400,
+            font_weight: DEFAULT_KEYBOARD_FONT_WEIGHT,
             fade_duration: 0.15,
-            linger_duration: 0.8,
+            linger_duration: 1.5,
             grouping_threshold_ms: 500.0,
             show_modifiers: true,
-            show_special_keys: true,
+            show_special_keys: false,
             uppercase: false,
+            style: Self::platform_style(),
+            theme: Self::default_theme(),
+            show_typing: false,
+            typing_split: "words".to_string(),
+            key_sounds: false,
+            key_sound_type: KeySoundType::default(),
+            key_sound_volume: DEFAULT_INPUT_SOUND_VOLUME,
         }
     }
 }

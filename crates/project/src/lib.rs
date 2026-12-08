@@ -6,6 +6,7 @@ mod configuration;
 pub mod cursor;
 pub mod filler_words;
 pub mod input_display;
+pub mod input_sounds;
 pub mod keyboard;
 mod late_audio;
 mod meta;
