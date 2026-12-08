@@ -473,14 +473,34 @@ pub fn caption_rest_rect(center: (f64, f64), size: (f64, f64)) -> NormRect {
     }
 }
 
+pub const CAPTION_SIZE_RANGE: (f64, f64) = (12., 100.);
+
+pub fn caption_resize_size(
+    start_size: u32,
+    start_px: (f64, f64),
+    delta: (f64, f64),
+    dir: (i8, i8),
+) -> u32 {
+    let (w, h) = (start_px.0.max(1.), start_px.1.max(1.));
+    let grow_w = (w + 2. * f64::from(dir.0) * delta.0) / w;
+    let grow_h = (h + 2. * f64::from(dir.1) * delta.1) / h;
+    let factor = ((grow_w + grow_h) / 2.).max(0.05);
+    (f64::from(start_size) * factor)
+        .round()
+        .clamp(CAPTION_SIZE_RANGE.0, CAPTION_SIZE_RANGE.1) as u32
+}
+
 pub fn caption_canvas_rect(
     layout: &FrameLayout,
     manual_position: Option<XY<f32>>,
 ) -> Option<NormRect> {
-    let caption = layout.caption.filter(CaptionFrameBox::is_manual)?;
+    let caption = layout.caption?;
     let drawn = norm_rect(caption.bounds, layout);
     if drawn.w <= 0. || drawn.h <= 0. {
         return None;
+    }
+    if !caption.is_manual() {
+        return Some(drawn);
     }
     let center = manual_position.map_or(CAPTION_DEFAULT_CENTER, |position| {
         (f64::from(position.x), f64::from(position.y))
@@ -546,6 +566,7 @@ pub struct CanvasResize {
     pub max_width: f64,
     pub padding_scale: f64,
     pub even: Option<EvenResize>,
+    pub caption_size: u32,
 }
 
 pub struct CanvasDrag {
@@ -608,6 +629,32 @@ impl EditorWindow {
 
     fn show_captions(&self) -> bool {
         self.canvas_overlay_visible() && self.caption_rect().is_some()
+    }
+
+    fn make_captions_manual(&mut self, drawn: NormRect, cx: &mut Context<Self>) {
+        let Some(captions) = self.project.captions.as_mut() else {
+            return;
+        };
+        if captions.settings.position == "manual" {
+            return;
+        }
+        captions.settings.position = "manual".into();
+        captions.settings.manual_position = Some(XY::new(
+            (drawn.x + drawn.w / 2.) as f32,
+            (drawn.y + drawn.h / 2.) as f32,
+        ));
+        self.project_changed_live(cx);
+    }
+
+    fn write_caption_size(&mut self, size: u32, cx: &mut Context<Self>) {
+        let Some(captions) = self.project.captions.as_mut() else {
+            return;
+        };
+        if captions.settings.size == size {
+            return;
+        }
+        captions.settings.size = size;
+        self.project_changed_live(cx);
     }
 
     fn write_caption_center(&mut self, center: XY<f64>, cx: &mut Context<Self>) {
@@ -831,8 +878,8 @@ impl EditorWindow {
             CanvasSelection::Mask(_)
             | CanvasSelection::Text(_)
             | CanvasSelection::Image(_)
-            | CanvasSelection::InputDisplay => true,
-            CanvasSelection::Captions => false,
+            | CanvasSelection::InputDisplay
+            | CanvasSelection::Captions => true,
         };
         if !resizable {
             return;
@@ -896,6 +943,11 @@ impl EditorWindow {
                 max_width,
                 padding_scale,
                 even,
+                caption_size: self
+                    .project
+                    .captions
+                    .as_ref()
+                    .map_or(0, |captions| captions.settings.size),
             }),
         });
         cx.notify();
@@ -953,6 +1005,7 @@ impl EditorWindow {
                 resize.max_width,
                 resize.padding_scale,
                 resize.even,
+                resize.caption_size,
             )
         });
         let size = (
@@ -975,6 +1028,7 @@ impl EditorWindow {
             max_width,
             padding_scale,
             even,
+            caption_size,
         )) = resize
         {
             match element {
@@ -1062,7 +1116,16 @@ impl EditorWindow {
                     self.canvas_overlay_rect = Some(rect);
                     self.write_overlay_rect(element, rect, cx);
                 }
-                CanvasSelection::InputDisplay | CanvasSelection::Captions => {}
+                CanvasSelection::InputDisplay => {}
+                CanvasSelection::Captions => {
+                    let next = caption_resize_size(
+                        caption_size,
+                        (start.w * size.0, start.h * size.1),
+                        delta,
+                        (dir_x, dir_y),
+                    );
+                    self.write_caption_size(next, cx);
+                }
             }
             let _ = (window, output_w, output_h);
             return;
@@ -1084,7 +1147,10 @@ impl EditorWindow {
                 };
                 overlay_drag_center(bounds, size, delta, &targets, shift)
             }
-            CanvasSelection::Captions => camera_drag_center(start, size, delta, &targets, shift),
+            CanvasSelection::Captions => {
+                self.make_captions_manual(start, cx);
+                camera_drag_center(start, size, delta, &targets, shift)
+            }
             CanvasSelection::InputDisplay => return,
         };
         self.snap_guides = guides;
@@ -1228,7 +1294,10 @@ impl EditorWindow {
             CanvasSelection::Mask(_) | CanvasSelection::Text(_) | CanvasSelection::Image(_) => {
                 overlay_nudge_center(rect, direction, shift)
             }
-            CanvasSelection::Captions => camera_nudge_center(rect, size, direction, shift),
+            CanvasSelection::Captions => {
+                self.make_captions_manual(rect, cx);
+                camera_nudge_center(rect, size, direction, shift)
+            }
             CanvasSelection::InputDisplay => return false,
         };
         let optimistic = NormRect {
@@ -1677,10 +1746,10 @@ impl EditorWindow {
             CanvasSelection::Mask(_)
             | CanvasSelection::Text(_)
             | CanvasSelection::Image(_)
-            | CanvasSelection::InputDisplay => (true, true, None),
-            CanvasSelection::Captions => (true, false, None),
+            | CanvasSelection::InputDisplay
+            | CanvasSelection::Captions => (true, true, None),
         };
-        let has_handles = element != CanvasSelection::Captions;
+        let has_handles = resizable;
 
         let left = rect.x as f32 * canvas.0;
         let top = rect.y as f32 * canvas.1;
@@ -2300,7 +2369,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_manual_caption_takes_clicks() {
+    fn a_preset_caption_takes_clicks_where_it_is_drawn() {
         let bounds = [700., 870., 1220., 930.];
         for preset in [
             "top-left",
@@ -2311,13 +2380,35 @@ mod tests {
             "bottom-right",
         ] {
             let layout = caption_layout(1920, 1080, bounds, preset);
-            assert_eq!(caption_canvas_rect(&layout, Some(XY::new(0.5, 0.5))), None);
+            let rect = caption_canvas_rect(&layout, Some(XY::new(0.5, 0.5))).unwrap();
+            assert!(near(rect.x, 700. / 1920.));
+            assert!(near(rect.y, 870. / 1080.));
         }
         assert_eq!(caption_canvas_rect(&layout(1920, 1080, bounds), None), None);
         let manual = caption_layout(1920, 1080, bounds, "manual");
         assert!(caption_canvas_rect(&manual, None).is_some());
         let empty = caption_layout(1920, 1080, [900., 900., 900., 900.], "manual");
         assert_eq!(caption_canvas_rect(&empty, None), None);
+    }
+
+    #[test]
+    fn a_caption_corner_drag_scales_its_font_size() {
+        assert_eq!(
+            caption_resize_size(40, (400., 40.), (100., 10.), (1, 1)),
+            60
+        );
+        assert_eq!(
+            caption_resize_size(40, (400., 40.), (100., 10.), (-1, -1)),
+            20
+        );
+        assert_eq!(
+            caption_resize_size(40, (400., 40.), (-400., -40.), (1, 1)),
+            12
+        );
+        assert_eq!(
+            caption_resize_size(90, (400., 40.), (400., 40.), (1, 1)),
+            100
+        );
     }
 
     #[test]
