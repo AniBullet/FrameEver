@@ -489,6 +489,7 @@ fn is_stacked(row: Row) -> bool {
             | Row::RememberedTerms
             | Row::InputPresets
             | Row::Cli
+            | Row::Agents
             | Row::Diagnostic
     )
 }
@@ -2182,6 +2183,7 @@ impl SettingsWindow {
             Row::Shortcut(action) => self.render_shortcut(action, cx),
             Row::Rules => self.render_automations(cx),
             Row::Cli => self.render_cli(cx),
+            Row::Agents => self.render_agents(cx),
             Row::Muxer => self
                 .toggle(
                     "out-of-process-muxer",

@@ -5,6 +5,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod accessibility;
+mod agent_skills;
 mod app_icon;
 mod app_sounds;
 mod app_windows;
@@ -312,6 +313,7 @@ fn main() {
     startup::begin(init_logging());
     crash_capture::install(&diagnostics::logs_dir());
     i18n::init(store::GeneralSettings::load().language.as_deref());
+    agent_skills::on_launch();
 
     single_instance::acquire();
     let previous_session = crash_capture::begin_session(&diagnostics::logs_dir());

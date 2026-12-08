@@ -20,7 +20,10 @@ use std::{
     time::Duration,
 };
 
-use frameever_cli_install as cli_install;
+use frameever_cli_install::{
+    self as cli_install,
+    agent_skill::{Agent, Home, Status},
+};
 use gpui::{
     AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -149,6 +152,9 @@ pub(crate) struct PagesState {
     cli_error: Option<String>,
     cli_copied: bool,
     cli_copied_reset: Option<gpui::Task<()>>,
+    agents: Vec<(Agent, Status)>,
+    agent_busy: Option<Agent>,
+    agent_error: Option<String>,
 
     // Transcription (transcription.tsx)
     hints: Vec<String>,
@@ -214,6 +220,9 @@ impl PagesState {
             cli_error: None,
             cli_copied: false,
             cli_copied_reset: None,
+            agents: Vec::new(),
+            agent_busy: None,
+            agent_error: None,
             hints: store::transcription_hints(),
             hint_input,
             hint_draft: String::new(),
@@ -253,6 +262,8 @@ impl SettingsWindow {
             }
             Page::Advanced => {
                 self.cli_refresh(window, cx);
+                self.agents_refresh();
+                crate::agent_skills::mark_seen();
                 self.diagnostic_load_selftest(window, cx);
             }
             Page::Editing => {
@@ -1516,6 +1527,158 @@ impl SettingsWindow {
             .ok();
         })
         .detach();
+    }
+
+    fn agents_refresh(&mut self) {
+        self.pages.agents = Home::current()
+            .map(|home| crate::agent_skills::statuses(&home))
+            .unwrap_or_default();
+    }
+
+    fn agent_run(
+        &mut self,
+        agent: Agent,
+        remove: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pages.agent_busy.is_some() {
+            return;
+        }
+        self.pages.agent_busy = Some(agent);
+        self.pages.agent_error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let home = Home::current()?;
+                    if remove {
+                        crate::agent_skills::remove(&home, agent)
+                    } else {
+                        let command_installed =
+                            cli_install::status().is_ok_and(|status| status.installed);
+                        crate::agent_skills::install(&home, agent, command_installed, || {
+                            cli_install::install().map(|_| ())
+                        })
+                    }
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.pages.agent_busy = None;
+                this.pages.agent_error = result.err();
+                this.agents_refresh();
+                this.cli_refresh(window, cx);
+                cx.notify();
+                window.refresh();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_agents(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme;
+        let busy = self.pages.agent_busy;
+        let rows = self.pages.agents.iter().map(|(agent, status)| {
+            let agent = *agent;
+            let name = crate::agent_skills::label(agent);
+            let (icon, color, tip) = match status {
+                Status::Installed => (
+                    "icons/circle-check.svg",
+                    Hsla::from(theme.success_text),
+                    t!("Installed").to_string(),
+                ),
+                Status::Shared(owner) => (
+                    "icons/circle-check.svg",
+                    theme.settings_muted(),
+                    t!(
+                        "Installed through {agent}",
+                        agent = crate::agent_skills::label(*owner)
+                    )
+                    .to_string(),
+                ),
+                Status::NotInstalled => (
+                    "icons/circle.svg",
+                    theme.settings_muted(),
+                    t!("Not installed").to_string(),
+                ),
+            };
+            let installed = *status == Status::Installed;
+            let working = busy == Some(agent);
+            let action: Option<gpui::AnyElement> = match status {
+                Status::Shared(_) => None,
+                _ => Some(
+                    self.button(
+                        format!("agent-{}", agent.id()),
+                        (
+                            if installed {
+                                ui::ButtonVariant::Gray
+                            } else {
+                                ui::ButtonVariant::Dark
+                            },
+                            None,
+                        ),
+                        match (installed, working) {
+                            (true, true) => t!("Removing..."),
+                            (true, false) => t!("Remove"),
+                            (false, true) => t!("Installing..."),
+                            (false, false) => t!("Install"),
+                        },
+                        busy.is_some(),
+                        cx,
+                        move |this, window, cx| this.agent_run(agent, installed, window, cx),
+                    )
+                    .into_any_element(),
+                ),
+            };
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.settings_text())
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("agent-status-{}", agent.id())))
+                                .role(gpui::Role::Image)
+                                .aria_label(tip.clone())
+                                .tooltip({
+                                    let tip = tip.clone();
+                                    move |_, cx| ui::Tooltip::new(&theme, tip.clone()).view(cx)
+                                })
+                                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                                .child(svg().path(icon).size(px(16.)).text_color(color)),
+                        )
+                        .children(action),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(rows)
+            .when_some(self.pages.agent_error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(Hsla::from(theme.danger_text))
+                        .child(error),
+                )
+            })
+            .into_any_element()
     }
 
     pub(crate) fn render_cli(&self, cx: &mut Context<Self>) -> gpui::AnyElement {

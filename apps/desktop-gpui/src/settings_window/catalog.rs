@@ -65,6 +65,7 @@ pub enum Row {
     Shortcut(&'static str),
     Rules,
     Cli,
+    Agents,
     Muxer,
     Diagnostic,
     Logs,
@@ -311,7 +312,7 @@ const AUTOMATIONS: &[Group] = &[Group {
 const ADVANCED: &[Group] = &[
     Group {
         title: n!("Command line"),
-        rows: &[Row::Cli],
+        rows: &[Row::Cli, Row::Agents],
     },
     Group {
         title: n!("Reliability"),
@@ -524,6 +525,7 @@ impl Row {
             Row::Shortcut(action) => shortcut_label(action),
             Row::Rules => n!("Rules"),
             Row::Cli => n!("frameever command"),
+            Row::Agents => n!("AI agents"),
             Row::Muxer => n!("Out-of-process muxer"),
             Row::Diagnostic => n!("Diagnostic report"),
             Row::Logs => n!("Logs"),
@@ -576,6 +578,7 @@ impl Row {
             }
             Row::KeepCompressed => n!("Deletes the original to save space."),
             Row::Cli => n!("For terminals, scripts and AI agents."),
+            Row::Agents => n!("Installs the FrameEver skill so agents can use frameever."),
             Row::Muxer => n!("Writes video in a separate process so a crash loses less."),
             Row::Diagnostic => n!("A short test that flashes and beeps. Stays on this PC."),
             Row::Logs => n!("Stay on this PC until you attach them yourself."),
@@ -774,6 +777,7 @@ mod tests {
                 Page::Advanced,
                 &[
                     "frameever command",
+                    "AI agents",
                     "Out-of-process muxer",
                     "Diagnostic report",
                     "Logs",
@@ -1000,6 +1004,7 @@ mod tests {
             | "EDITOR_PREVIEW_QUALITY_CHOSEN_KEY"
             | "editorSidebarWidth"
             | "EDITOR_PREVIEW_SPEED_KEY"
+            | "agentSkillOffer"
             | "deleteInstantRecordingsAfterUpload"
             | "enableNativeCameraPreview" => return Some(None),
             _ => return None,

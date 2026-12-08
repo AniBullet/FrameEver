@@ -299,6 +299,13 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Installing...", "正在安装…"),
     ("Repair", "修复"),
     ("Install CLI", "安装 CLI"),
+    ("Install", "安装"),
+    ("AI agents", "AI agent"),
+    (
+        "Installs the FrameEver skill so agents can use frameever.",
+        "安装 frameever skill，agent 就能使用 frameever。",
+    ),
+    ("Installed through {agent}", "已通过 {agent} 安装"),
     ("Installed", "已安装"),
     ("Not installed", "未安装"),
     (
@@ -735,7 +742,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "For terminals, scripts and AI agents.",
-        "用于终端、脚本和 AI 代理。",
+        "用于终端、脚本和 AI agent。",
     ),
     (
         "Writes video in a separate process so a crash loses less.",
