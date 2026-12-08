@@ -911,6 +911,39 @@ mod gpu_tests {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
     }
 
+    #[test]
+    fn one_sampler_description_from_many_threads_on_vulkan() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            flags: wgpu::InstanceFlags::DEBUG,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("no Vulkan adapter; skipping");
+            return;
+        };
+        let Ok((device, _queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        else {
+            eprintln!("no Vulkan device; skipping");
+            return;
+        };
+        let descriptor = wgpu::SamplerDescriptor {
+            label: Some("shared sampler"),
+            ..Default::default()
+        };
+        let _held = device.create_sampler(&descriptor);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..2_000 {
+                        drop(device.create_sampler(&descriptor));
+                    }
+                });
+            }
+        });
+    }
+
     fn text(bounds: [f32; 4], color: [f32; 4]) -> PreparedText {
         PreparedText {
             track: 0,
