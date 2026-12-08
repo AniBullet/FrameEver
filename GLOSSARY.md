@@ -88,6 +88,10 @@ _Avoid_: Key log, input log, keystrokes
 A picture of a keyboard, mouse or gamepad drawn over the video whose keys and buttons light up as they were pressed. Off by default; 操作显示 in Chinese.
 _Avoid_: Input overlay, key overlay, keyboard overlay
 
+**Type keys**:
+Key presses added by hand in the editor's Keyboard tab from typed text or a shortcut such as cmd+shift+p, shown on the keyboard track as keys struck one after another from the playhead; 打字按键 in Chinese. They survive regenerating the keyboard track.
+_Avoid_: Fake keystrokes, scripted typing
+
 **Input preset**:
 One look for the input display: a layout of keys and buttons with its artwork. FrameEver ships a few and the user can import more from a folder.
 _Avoid_: Skin, theme, layout file

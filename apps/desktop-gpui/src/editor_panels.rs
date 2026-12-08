@@ -2582,6 +2582,7 @@ pub enum FieldKey {
     /// Single-line names and labels.
     AudioName(usize),
     KeyboardText(usize),
+    KeyComposer,
     /// `<Input type="number">` boxes.
     CaptionStart(usize),
     CaptionEnd(usize),
@@ -2613,7 +2614,10 @@ impl FieldKey {
     }
 
     fn multi_line(self) -> bool {
-        matches!(self, Self::TextContent(_) | Self::CaptionText(_))
+        matches!(
+            self,
+            Self::TextContent(_) | Self::CaptionText(_) | Self::KeyComposer
+        )
     }
 }
 
@@ -2639,6 +2643,11 @@ impl EditorWindow {
                 ui::TextInputState::single_line(window, cx)
             }
         });
+        if key == FieldKey::KeyComposer {
+            input.update(cx, |input, _| {
+                input.set_placeholder(t!("Hello world, or cmd+shift+p"))
+            });
+        }
         self.push_text_subscription(cx.subscribe_in(
             &input,
             window,
@@ -2810,7 +2819,7 @@ impl EditorWindow {
     fn begin_field_edit(&mut self, key: FieldKey) {
         // The crop boxes never write the project, and a bracket held open by a
         // focused box would swallow Save's single history entry.
-        if matches!(key, FieldKey::Crop(_)) {
+        if matches!(key, FieldKey::Crop(_) | FieldKey::KeyComposer) {
             return;
         }
         if self.field_editing == Some(key) {
@@ -2951,12 +2960,21 @@ impl EditorWindow {
                 });
             }
             FieldKey::KeyboardText(index) => {
+                let room_end = self.project.timeline.as_ref().map_or(0., |timeline| {
+                    let own_start = timeline
+                        .keyboard_segments
+                        .get(index)
+                        .map_or(0., |segment| segment.start);
+                    timeline
+                        .keyboard_segments
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, segment)| *other != index && segment.start >= own_start)
+                        .map(|(_, segment)| segment.start)
+                        .fold(timeline.duration(), f64::min)
+                });
                 self.edit_keyboard_segment("keyboard-text", index, window, cx, move |segment| {
-                    if segment.display_text == text {
-                        return false;
-                    }
-                    segment.display_text = text;
-                    true
+                    crate::editor_edits::edit_manual_key_text(segment, &text, room_end)
                 });
             }
             // The four `<Input type="number">` boxes commit `onChange`, which
@@ -8237,7 +8255,8 @@ impl EditorWindow {
                     }
                 }
                 crate::editor_sidebar::SidebarTab::Keyboard => {
-                    colors.extend([ColorTarget::KeyboardColor, ColorTarget::KeyboardBackground])
+                    colors.extend([ColorTarget::KeyboardColor, ColorTarget::KeyboardBackground]);
+                    fields.push(FieldKey::KeyComposer);
                 }
                 crate::editor_sidebar::SidebarTab::InputDisplay => {
                     if self.sidebar.input_position_exact {
@@ -9432,5 +9451,106 @@ impl EditorWindow {
                 )));
         }
         panel.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod keyboard_text_commit_tests {
+    use gpui::{AppContext, Context, Entity, IntoElement, Render, Window, div};
+
+    use super::FieldKey;
+    use crate::editor_window::EditorWindow;
+
+    struct View {
+        editor: Entity<EditorWindow>,
+        _project: tempfile::TempDir,
+    }
+
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn fixture(
+        cx: &mut gpui::TestAppContext,
+        id: String,
+    ) -> (Entity<EditorWindow>, &mut gpui::VisualTestContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_path_buf();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let editor = cx.new(|cx| EditorWindow::new(path, window, cx));
+            editor.update(cx, |editor, _| {
+                editor.project = serde_json::from_value(serde_json::json!({
+                    "timeline": {
+                        "segments": [{ "start": 0.0, "end": 30.0, "timescale": 1.0 }],
+                        "zoomSegments": [],
+                        "keyboardSegments": [
+                            { "id": id, "start": 1.0, "end": 2.2, "displayText": "hi" },
+                            { "id": "kb-9", "start": 4.0, "end": 5.0, "displayText": "x" }
+                        ]
+                    }
+                }))
+                .unwrap();
+                editor.ready_without_engine = true;
+            });
+            View {
+                editor,
+                _project: directory,
+            }
+        });
+        (view.read_with(cx, |view, _| view.editor.clone()), cx)
+    }
+
+    fn type_into_first_key(
+        editor: &Entity<EditorWindow>,
+        text: &str,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        editor.update_in(cx, |editor, window, cx| {
+            editor.ensure_field(FieldKey::KeyboardText(0), window, cx);
+            let input = editor.field(FieldKey::KeyboardText(0)).unwrap().clone();
+            input.update(cx, |input, cx| input.set_text(text, cx));
+            editor.commit_field(FieldKey::KeyboardText(0), true, window, cx);
+        });
+    }
+
+    #[gpui::test]
+    fn text_typed_for_a_hand_made_key_regrows_it_but_not_into_the_next_key(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (editor, cx) = fixture(cx, "kb-manual-0".into());
+        type_into_first_key(
+            &editor,
+            "a long sentence that needs far more time than the key has",
+            cx,
+        );
+        editor.read_with(cx, |editor, _| {
+            let segment = &editor.project.timeline.as_ref().unwrap().keyboard_segments[0];
+            assert_eq!(
+                segment.display_text,
+                "a long sentence that needs far more time than the key has"
+            );
+            assert_eq!(segment.keys.len(), segment.display_text.chars().count());
+            assert!(segment.end > 2.2 && segment.end <= 4.0 + 1e-9);
+            assert!(
+                segment
+                    .keys
+                    .iter()
+                    .all(|key| key.time_offset / 1000.0 <= segment.end - segment.start + 1e-9)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn text_typed_for_a_recorded_key_only_changes_its_label(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx, "kb-3".into());
+        type_into_first_key(&editor, "Cmd K", cx);
+        editor.read_with(cx, |editor, _| {
+            let segment = &editor.project.timeline.as_ref().unwrap().keyboard_segments[0];
+            assert_eq!(segment.display_text, "Cmd K");
+            assert_eq!(segment.end, 2.2);
+            assert!(segment.keys.is_empty());
+        });
     }
 }

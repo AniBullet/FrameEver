@@ -1848,7 +1848,7 @@ pub struct EditorWindow {
     enhanced_redraw_due: bool,
     preview_comparing: bool,
     #[cfg(test)]
-    ready_without_engine: bool,
+    pub(crate) ready_without_engine: bool,
     header: Entity<EditorSectionView>,
     toolbar: Entity<EditorSectionView>,
     transport_controls: Entity<EditorSectionView>,
@@ -7360,6 +7360,69 @@ impl EditorWindow {
             self.set_selection(Some(Selection::single(TrackKind::Caption, index)), cx);
         }
         self.note_edit("add-caption", Some(TrackKind::Caption));
+        true
+    }
+
+    pub(crate) fn add_typed_keys(
+        &mut self,
+        input: &str,
+        at: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let text = frameever_project::manual_key_text(input);
+        if text.trim().is_empty() {
+            return false;
+        }
+        let split = crate::editor_tabs::keyboard_settings(&self.project).typing_split;
+        let runs = frameever_project::manual_key_runs(&text, &split);
+        let Some(requested) = runs.last().map(|run| run.offset + run.length) else {
+            return false;
+        };
+        let durations = self.clip_display_durations.clone();
+        if !edits::ensure_timeline(&mut self.project, &durations) {
+            return false;
+        }
+        let total = self.total_duration();
+        let length = requested.min(total);
+        let placement = self.project.timeline.as_ref().and_then(|timeline| {
+            edits::find_placement(
+                &timeline.keyboard_segments,
+                at + length / 2.0,
+                length,
+                total,
+            )
+        });
+        let Some((start, end)) = placement else {
+            self.show_notice(t!("No room for keys here"), window, cx);
+            return false;
+        };
+        let showed_track = self.tracks.keyboard;
+        self.tracks.keyboard = true;
+        let mut first = None;
+        let added = self.edit_timeline_project(
+            |project| {
+                first = edits::add_manual_key_runs(project, start, end, &runs);
+                first.is_some()
+            },
+            window,
+            cx,
+        );
+        let Some(first) = first.filter(|_| added) else {
+            self.tracks.keyboard = showed_track;
+            return false;
+        };
+        let index = self.project.timeline.as_ref().and_then(|timeline| {
+            timeline
+                .keyboard_segments
+                .iter()
+                .position(|segment| segment.id == first)
+        });
+        if let Some(index) = index {
+            self.set_selection(Some(Selection::single(TrackKind::Keyboard, index)), cx);
+        }
+        self.seek_to_time((end + 0.15).min(self.total_duration()), cx);
+        self.note_edit("add-keyboard", Some(TrackKind::Keyboard));
         true
     }
 
@@ -13411,6 +13474,21 @@ impl EditorWindow {
                                     this.generate_keyboard_segments_clicked(window, cx);
                                 })),
                             )
+                            .child(
+                                ui::Button::plain(
+                                    &theme,
+                                    "keyboard-add-keys-button",
+                                    ui::ButtonVariant::Gray,
+                                    ui::ButtonSize::Sm,
+                                )
+                                .label(t!("Add keys"))
+                                .height(px(20.))
+                                .radius(px(5.))
+                                .disabled(generating)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_key_composer(window, cx);
+                                })),
+                            )
                     }))
                     .children((kind == TrackKind::ThreeD && camera3d_prompt).then(|| {
                         div()
@@ -17899,6 +17977,168 @@ mod add_caption_ui_tests {
             assert!(!editor.add_caption_at(5.0, 2.0, false, window, cx));
             assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
             assert!(editor.notice.is_some());
+        });
+    }
+}
+
+#[cfg(test)]
+mod typed_keys_ui_tests {
+    use gpui::{AppContext, Context, Entity, IntoElement, Render, Window, div};
+
+    use crate::editor_window::EditorWindow;
+
+    struct View {
+        editor: Entity<EditorWindow>,
+        _project: tempfile::TempDir,
+    }
+
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn fixture(
+        cx: &mut gpui::TestAppContext,
+        keyboard_segments: serde_json::Value,
+    ) -> (Entity<EditorWindow>, &mut gpui::VisualTestContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_path_buf();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let editor = cx.new(|cx| EditorWindow::new(path, window, cx));
+            editor.update(cx, |editor, _| {
+                editor.project = serde_json::from_value(serde_json::json!({
+                    "timeline": {
+                        "segments": [{ "start": 0.0, "end": 20.0, "timescale": 1.0 }],
+                        "zoomSegments": [],
+                        "keyboardSegments": keyboard_segments
+                    }
+                }))
+                .unwrap();
+                editor.clip_display_durations = vec![20.0];
+                editor.total = 20.0;
+            });
+            View {
+                editor,
+                _project: directory,
+            }
+        });
+        (view.read_with(cx, |view, _| view.editor.clone()), cx)
+    }
+
+    fn shown(editor: &EditorWindow) -> Vec<(String, f64, f64)> {
+        editor
+            .project
+            .timeline
+            .as_ref()
+            .unwrap()
+            .keyboard_segments
+            .iter()
+            .map(|segment| (segment.display_text.clone(), segment.start, segment.end))
+            .collect()
+    }
+
+    #[gpui::test]
+    fn typed_words_are_added_from_the_playhead_one_key_per_word(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx, serde_json::json!([]));
+        editor.update_in(cx, |editor, window, cx| {
+            assert!(editor.add_typed_keys("hello big world", 3.0, window, cx));
+            let added = shown(editor);
+            let words: Vec<_> = added.iter().map(|(text, _, _)| text.as_str()).collect();
+            assert_eq!(words, ["hello", "big", "world"]);
+            assert!((added[0].1 - 3.0).abs() < 1e-9);
+            assert!(added.windows(2).all(|pair| pair[0].2 <= pair[1].1 + 1e-9));
+            assert!(editor.tracks.keyboard);
+            assert!(editor.project.keyboard.as_ref().unwrap().settings.enabled);
+        });
+    }
+
+    #[gpui::test]
+    fn a_shortcut_written_in_words_is_one_key_whatever_the_split(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx, serde_json::json!([]));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.project.keyboard = Some(frameever_project::KeyboardData::default());
+            editor
+                .project
+                .keyboard
+                .as_mut()
+                .unwrap()
+                .settings
+                .typing_split = "keys".into();
+            assert!(editor.add_typed_keys("cmd+shift+p", 1.0, window, cx));
+            let added = shown(editor);
+            assert_eq!(added.len(), 1);
+            assert_eq!(added[0].0, "⌘⇧P");
+        });
+    }
+
+    #[gpui::test]
+    fn blank_text_adds_nothing(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx, serde_json::json!([]));
+        editor.update_in(cx, |editor, window, cx| {
+            let before = serde_json::to_value(&editor.project).unwrap();
+            assert!(!editor.add_typed_keys("   ", 1.0, window, cx));
+            assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
+        });
+    }
+
+    #[gpui::test]
+    fn a_full_keyboard_track_refuses_with_a_notice(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(
+            cx,
+            serde_json::json!([{ "id": "kb-0", "start": 0.0, "end": 20.0, "displayText": "x" }]),
+        );
+        editor.update_in(cx, |editor, window, cx| {
+            let before = serde_json::to_value(&editor.project).unwrap();
+            assert!(!editor.add_typed_keys("hello", 5.0, window, cx));
+            assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
+            assert!(editor.notice.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn the_sound_volumes_write_the_project_whichever_segment_is_edited(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (editor, cx) = fixture(cx, serde_json::json!([]));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.ready_without_engine = true;
+            editor.sidebar.style_target = Some((0, crate::editor_sidebar::StyleGroup::Cursor));
+            editor.apply_keyboard_slider(
+                crate::editor_tabs::KeyboardSlider::SoundVolume,
+                30.,
+                window,
+                cx,
+            );
+            editor.apply_cursor_slider(
+                crate::editor_tabs::CursorSlider::ClickSoundVolume,
+                40.,
+                window,
+                cx,
+            );
+            let keyboard = editor.project.keyboard.as_ref().unwrap();
+            assert!((keyboard.settings.key_sound_volume - 0.3).abs() < 1e-6);
+            assert!((editor.project.cursor.click_sound_volume - 0.4).abs() < 1e-6);
+        });
+    }
+
+    #[gpui::test]
+    fn the_keyboard_and_cursor_tabs_build_with_the_sounds_on(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx, serde_json::json!([]));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.ready_without_engine = true;
+            editor.project.keyboard = Some(frameever_project::KeyboardData::default());
+            editor.project.keyboard.as_mut().unwrap().settings.key_sounds = true;
+            editor.project.cursor.click_sounds = true;
+            editor.open_key_composer(window, cx);
+            assert_eq!(editor.sidebar.tab, crate::editor_sidebar::SidebarTab::Keyboard);
+            assert!(
+                editor
+                    .field(crate::editor_panels::FieldKey::KeyComposer)
+                    .is_some()
+            );
+            let _ = editor.render_keyboard_tab(cx);
+            let _ = editor.render_cursor_tab(cx);
         });
     }
 }

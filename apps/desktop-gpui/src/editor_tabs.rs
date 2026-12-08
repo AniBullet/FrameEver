@@ -23,9 +23,9 @@ use std::{
 use frameever_project::CaptionsData;
 use frameever_project::{
     BackgroundBlurConfig, BackgroundBlurMode, CameraShape, CameraXPosition, CameraYPosition,
-    CaptionSegment, CaptionSettings, CornerStyle, CursorAnimationStyle, CursorRippleConfig,
-    KeyboardData, KeyboardSettings, PaddingMode, ProjectConfiguration, RecordingMeta,
-    ShadowConfiguration, StereoMode,
+    CaptionSegment, CaptionSettings, ClickSoundType, CornerStyle, CursorAnimationStyle,
+    CursorRippleConfig, KeySoundType, KeyboardData, KeyboardSettings, PaddingMode,
+    ProjectConfiguration, RecordingMeta, ShadowConfiguration, StereoMode,
 };
 use gpui::{
     AnyElement, Bounds, Context, EntityId, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -125,6 +125,37 @@ pub const KEYBOARD_POSITIONS: [(&str, &str); 6] = [
     ("bottom-left", n!("Bottom Left")),
     ("bottom-center", n!("Bottom Center")),
     ("bottom-right", n!("Bottom Right")),
+];
+
+pub const KEY_STYLES: [(&str, &str); 4] = [
+    ("classic", n!("Classic")),
+    ("macos", "macOS"),
+    ("windows", "Windows"),
+    ("mechanical", n!("Mechanical")),
+];
+
+pub const KEY_THEMES: [(&str, &str); 3] = [
+    ("light", n!("Light")),
+    ("dark", n!("Dark")),
+    ("retro", n!("Retro")),
+];
+
+pub const KEY_SPLITS: [(&str, &str); 3] = [
+    ("words", n!("Words")),
+    ("keys", n!("Keys")),
+    ("sentence", n!("Sentence")),
+];
+
+pub const KEY_SOUND_PACKS: [(KeySoundType, &str); 4] = [
+    (KeySoundType::Mechanical, n!("Mechanical")),
+    (KeySoundType::Deep, n!("Deep")),
+    (KeySoundType::Laptop, n!("Laptop")),
+    (KeySoundType::Typewriter, n!("Typewriter")),
+];
+
+pub const CLICK_SOUND_TYPES: [(ClickSoundType, &str); 2] = [
+    (ClickSoundType::Mouse, n!("Mouse")),
+    (ClickSoundType::Trackpad, n!("Trackpad")),
 ];
 
 /// `CAPTION_POSITION_OPTIONS` (`text-style.tsx:18-26`) -- the keyboard's six
@@ -478,9 +509,14 @@ pub enum CursorSlider {
     RippleStrength,
     RippleSize,
     RippleDuration,
+    ClickSoundVolume,
 }
 
 impl CursorSlider {
+    pub fn is_global(self) -> bool {
+        matches!(self, Self::ClickSoundVolume)
+    }
+
     pub fn limits(self) -> (f32, f32, f32) {
         match self {
             Self::Size => (20., 300., 1.),
@@ -498,6 +534,7 @@ impl CursorSlider {
                 CursorRippleConfig::DURATION_RANGE.1,
                 0.05,
             ),
+            Self::ClickSoundVolume => (0., 100., 1.),
         }
     }
 
@@ -513,6 +550,7 @@ impl CursorSlider {
             Self::RippleStrength => cursor.ripple.strength_clamped() * 100.,
             Self::RippleSize => cursor.ripple.size_clamped() * 100.,
             Self::RippleDuration => cursor.ripple.duration_clamped(),
+            Self::ClickSoundVolume => cursor.click_sound_volume * 100.,
         }
     }
 }
@@ -652,6 +690,7 @@ pub enum KeyboardSlider {
     FadeDuration,
     LingerDuration,
     GroupingThreshold,
+    SoundVolume,
 }
 
 impl KeyboardSlider {
@@ -664,6 +703,7 @@ impl KeyboardSlider {
             Self::LingerDuration => (0., 300., 5.),
             // `minValue={50} maxValue={1000} step={10}` (`:380-382`).
             Self::GroupingThreshold => (50., 1000., 10.),
+            Self::SoundVolume => (0., 100., 1.),
         }
     }
 
@@ -675,6 +715,7 @@ impl KeyboardSlider {
             Self::FadeDuration => settings.fade_duration * 100.,
             Self::LingerDuration => settings.linger_duration * 100.,
             Self::GroupingThreshold => settings.grouping_threshold_ms as f32,
+            Self::SoundVolume => settings.key_sound_volume * 100.,
         }
     }
 }
@@ -691,6 +732,8 @@ pub fn caption_settings(project: &ProjectConfiguration) -> CaptionSettings {
 
 /// `project?.keyboard?.settings ?? defaultKeyboardSettings`
 /// (`KeyboardTab.tsx:39-48`).
+mod input_keys;
+
 pub fn keyboard_settings(project: &ProjectConfiguration) -> KeyboardSettings {
     project
         .keyboard
@@ -1306,6 +1349,13 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if slider.is_global() {
+            self.edit_project("cursor-click-sound-volume", window, cx, move |project| {
+                project.cursor.click_sound_volume = (value / 100.).clamp(0., 1.);
+                true
+            });
+            return;
+        }
         self.edit_style(
             StyleGroup::Cursor,
             "cursor-slider",
@@ -1336,6 +1386,7 @@ impl EditorWindow {
                     CursorSlider::RippleStrength => cursor.ripple.strength = value / 100.,
                     CursorSlider::RippleSize => cursor.ripple.size = value / 100.,
                     CursorSlider::RippleDuration => cursor.ripple.duration = value,
+                    CursorSlider::ClickSoundVolume => {}
                 }
                 true
             },
@@ -1385,6 +1436,7 @@ impl EditorWindow {
                 KeyboardSlider::GroupingThreshold => {
                     settings.grouping_threshold_ms = f64::from(value)
                 }
+                KeyboardSlider::SoundVolume => settings.key_sound_volume = value / 100.,
             },
         );
     }
@@ -2532,7 +2584,7 @@ impl EditorWindow {
             );
         }
 
-        body.into_any_element()
+        body.child(self.render_click_sounds(cx)).into_any_element()
     }
 
     pub(crate) fn toggle_follow_hover_highlights(
@@ -2651,7 +2703,8 @@ impl EditorWindow {
                     let Some(timeline) = project.timeline.as_mut() else {
                         return false;
                     };
-                    timeline.keyboard_segments = segments;
+                    timeline.keyboard_segments =
+                        crate::editor_edits::regenerated_track(&timeline.keyboard_segments, segments);
                     true
                 });
                 if has_segments {
@@ -2699,6 +2752,7 @@ impl EditorWindow {
             .flex_col()
             .gap(px(16.))
             .when(!enabled, |this| this.opacity(0.5))
+            .child(self.render_key_style(&settings, cx))
             .child(
                 ui::Field::section(&theme, t!("Font Settings")).child(
                     div()
@@ -2816,6 +2870,27 @@ impl EditorWindow {
                             .flex_col()
                             .gap(px(12.))
                             .child(
+                                ui::Field::editor_row(&theme, t!("Show typing")).child(
+                                    ui::Toggle::plain(
+                                        &theme,
+                                        "keyboard-typing",
+                                        settings.show_typing,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            let next =
+                                                !keyboard_settings(&this.project).show_typing;
+                                            this.set_keyboard_setting(
+                                                "keyboard-typing",
+                                                window,
+                                                cx,
+                                                move |settings| settings.show_typing = next,
+                                            );
+                                        },
+                                    )),
+                                ),
+                            )
+                            .child(
                                 ui::Field::editor_row(&theme, t!("Show modifiers")).child(
                                     ui::Toggle::plain(
                                         &theme,
@@ -2882,6 +2957,8 @@ impl EditorWindow {
                     cx,
                 ),
             )
+            .child(self.render_type_keys(&settings, cx))
+            .child(self.render_key_sounds(&settings, cx))
             .child(
                 div().pt(px(8.)).child(
                     ui::Button::plain(
@@ -4474,6 +4551,42 @@ mod tests {
         assert!((KeyboardSlider::FadeDuration.read(&project) - 15.).abs() < 1e-4);
         project.keyboard.as_mut().unwrap().settings.linger_duration = 0.8;
         assert!((KeyboardSlider::LingerDuration.read(&project) - 80.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_sound_volumes_are_percent_sliders_over_the_stored_fraction() {
+        assert_eq!(KeyboardSlider::SoundVolume.limits(), (0., 100., 1.));
+        assert_eq!(CursorSlider::ClickSoundVolume.limits(), (0., 100., 1.));
+        let mut project = ProjectConfiguration::default();
+        assert!((KeyboardSlider::SoundVolume.read(&project) - 60.).abs() < 1e-4);
+        assert!((CursorSlider::ClickSoundVolume.read(&project) - 60.).abs() < 1e-4);
+        project.keyboard = Some(KeyboardData::default());
+        project.keyboard.as_mut().unwrap().settings.key_sound_volume = 0.25;
+        project.cursor.click_sound_volume = 0.8;
+        assert!((KeyboardSlider::SoundVolume.read(&project) - 25.).abs() < 1e-4);
+        assert!((CursorSlider::ClickSoundVolume.read(&project) - 80.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_key_choices_are_the_values_the_renderer_and_mixer_know() {
+        let styles: Vec<_> = KEY_STYLES.iter().map(|(value, _)| *value).collect();
+        assert_eq!(styles, ["classic", "macos", "windows", "mechanical"]);
+        let themes: Vec<_> = KEY_THEMES.iter().map(|(value, _)| *value).collect();
+        assert_eq!(themes, ["light", "dark", "retro"]);
+        let splits: Vec<_> = KEY_SPLITS.iter().map(|(value, _)| *value).collect();
+        assert_eq!(splits, ["words", "keys", "sentence"]);
+        let packs: Vec<_> = KEY_SOUND_PACKS.iter().map(|(value, _)| *value).collect();
+        assert_eq!(
+            packs,
+            [
+                KeySoundType::Mechanical,
+                KeySoundType::Deep,
+                KeySoundType::Laptop,
+                KeySoundType::Typewriter
+            ]
+        );
+        let clicks: Vec<_> = CLICK_SOUND_TYPES.iter().map(|(value, _)| *value).collect();
+        assert_eq!(clicks, [ClickSoundType::Mouse, ClickSoundType::Trackpad]);
     }
 
     #[test]

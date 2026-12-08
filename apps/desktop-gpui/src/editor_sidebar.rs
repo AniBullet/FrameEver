@@ -1335,6 +1335,7 @@ impl EditorWindow {
                 .as_ref()
                 .and_then(|timeline| timeline.effective_transition(index))
                 .map_or(0.5, |value| value.duration as f32),
+            SliderKey::Cursor(slider) if slider.is_global() => slider.read(&self.project),
             SliderKey::Cursor(slider) => slider.read(&project),
             SliderKey::Caption(slider) => slider.read(&project),
             SliderKey::Keyboard(slider) => slider.read(&project),

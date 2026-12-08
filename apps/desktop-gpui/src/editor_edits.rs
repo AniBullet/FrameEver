@@ -917,6 +917,8 @@ macro_rules! with_track {
     };
 }
 
+mod manual_keys;
+pub use manual_keys::*;
 mod range_cut;
 pub use range_cut::*;
 mod segment_copy;

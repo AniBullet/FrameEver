@@ -88,6 +88,35 @@ impl AppSound {
     }
 }
 
+pub fn audition(preview: frameever_editor::InputSoundPreview, volume: f32) {
+    let Some(samples) = frameever_editor::render_input_sound_preview(preview, volume) else {
+        return;
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("input-sound-audition".into())
+        .spawn(move || {
+            if let Err(error) = play_samples(samples) {
+                tracing::warn!(%error, "Input sound audition unavailable");
+            }
+        })
+    {
+        tracing::warn!(%error, "Could not start the input sound audition");
+    }
+}
+
+fn play_samples(samples: Vec<f32>) -> anyhow::Result<()> {
+    let mut device = DeviceSinkBuilder::open_default_sink().context("opening audio output")?;
+    device.log_on_drop(false);
+    let player = Player::connect_new(device.mixer());
+    player.append(rodio::buffer::SamplesBuffer::new(
+        std::num::NonZero::new(2).context("channel count")?,
+        std::num::NonZero::new(frameever_audio::AudioData::SAMPLE_RATE).context("sample rate")?,
+        samples,
+    ));
+    player.sleep_until_end();
+    Ok(())
+}
+
 pub fn play_chapter_mark() {
     if crate::store::chapter_mark_sound_enabled() {
         AppSound::ChapterMark.play();

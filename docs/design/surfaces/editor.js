@@ -552,6 +552,21 @@ const groups = {
 			{ shut: true },
 		),
 		gr(
+			"Click sounds",
+			"点击声音",
+			[
+				tg("clkSnd", "Click sounds", "点击声音"),
+				{
+					when: "clkSnd",
+					rows: [
+						sg("clkType", O(["Mouse", "鼠标"], ["Trackpad", "触控板"])),
+						sl("clkV", "Volume", "音量", 0, 100, 60, "%"),
+					],
+				},
+			],
+			{ shut: true },
+		),
+		gr(
 			"Hide when idle",
 			"空闲时隐藏",
 			[
@@ -569,7 +584,54 @@ const groups = {
 	keyboard: () => [
 		gr("Keyboard", "按键", [
 			tg("keys", "Show keyboard", "显示按键"),
+			tg("kTyping", "Show typing", "显示打字", true),
 			bt("Generate keyboard segments", "生成按键片段"),
+		]),
+		gr("Key style", "按键样式", [
+			ti(
+				"kStyle",
+				O(
+					["Classic", "经典"],
+					["macOS", "macOS"],
+					["Windows", "Windows"],
+					["Mechanical", "机械"],
+				),
+				2,
+				true,
+			),
+			sg("kTheme", O(["Light", "浅色"], ["Dark", "深色"], ["Retro", "复古"]), 1),
+		]),
+		gr("Type keys", "打字按键", [
+			{ t: "input", en: "Keys", zh: "按键", ph: "Hello world" },
+			sg(
+				"kSplit",
+				O(["Words", "按词"], ["Keys", "按键"], ["Sentence", "按句"]),
+			),
+			nt(
+				"Adds hand-made key presses at the playhead. Typed text appears letter by letter.",
+				"在播放头处加入手动的按键。输入的文字会逐个字母出现。",
+			),
+			bt("Add keys at playhead", "在播放头处添加按键"),
+		]),
+		gr("Key sounds", "按键声音", [
+			tg("kSnd", "Key sounds", "按键声音"),
+			{
+				when: "kSnd",
+				rows: [
+					ti(
+						"kPack",
+						O(
+							["Mechanical", "机械"],
+							["Deep", "低沉"],
+							["Laptop", "笔记本"],
+							["Typewriter", "打字机"],
+						),
+						0,
+						true,
+					),
+					sl("kSndV", "Volume", "音量", 0, 100, 60, "%"),
+				],
+			},
 		]),
 		gr("Style", "样式", [
 			se("kFont", "Font family", "字体", fonts),
@@ -872,6 +934,10 @@ const SEL = {
 		g: () => [
 			gr("Keyboard", "按键", [
 				{ t: "input", en: "Keys", zh: "按键", ph: "Ctrl K" },
+				nt(
+					"A hand-made segment types its keys one by one. Use plus between keys of a shortcut, as in Ctrl+K.",
+					"手动加入的片段会逐个打出按键。快捷键里的按键用加号连接，如 Ctrl+K。",
+				),
 				...timing,
 				sl("ksF", "Fade duration", "淡入淡出时长", 0, 50, 15),
 			]),
@@ -1945,7 +2011,7 @@ const laneSegs = (t) =>
 	t.id === "video" && (S.noClips || (S.blank && !S.bc.length))
 		? `<div class="lane-empty">${FE.doodle("TICK", { width: 22, still: true })}${L("No clips yet", "还没有片段")}</div>`
 		: t.id === "keyboard" && S.keysEmpty
-			? `<div class="lane-empty"><span title="${pick("Turns the key presses saved with this recording into segments", "把这段录制保存的按键变成片段")}">${L("Keys pressed in this recording appear here", "这段录制里按下的键会出现在这里")}</span><button class="lane-gen" data-act="keys-gen" ${S.keysGen ? "disabled" : ""}>${S.keysGen ? L("Generating…", "正在生成…") : L("Generate keyboard segments", "生成按键片段")}</button></div>`
+			? `<div class="lane-empty"><span title="${pick("Turns the key presses saved with this recording into segments", "把这段录制保存的按键变成片段")}">${L("Keys pressed in this recording appear here", "这段录制里按下的键会出现在这里")}</span><button class="lane-gen" data-act="keys-gen" ${S.keysGen ? "disabled" : ""}>${S.keysGen ? L("Generating…", "正在生成…") : L("Generate keyboard segments", "生成按键片段")}</button><button class="lane-gen" data-act="keys-add" ${S.keysGen ? "disabled" : ""}>${L("Add keys", "添加按键")}</button></div>`
 			: t.id === "captions" && S.tx.empty && S.manual.length === 0
 				? `<button class="lane-empty lane-add" data-act="tx-add">${icon("plus")}${L("Add caption at playhead", "在播放头处添加字幕")}</button>`
 				: laneList(t)
@@ -2876,6 +2942,21 @@ const act = (el, event) => {
 				render();
 			}, 1200);
 			break;
+		case "keys-add": {
+			const track = TRACKS.find((t) => t.id === "keyboard");
+			const next = track.segs.find((seg) => seg.e > S.t);
+			const room = (next ? next.s : TOTAL) - S.t;
+			if ((next && next.s <= S.t) || room < 1) break;
+			track.segs.push({ s: S.t, e: S.t + Math.min(2, room), l: ["", ""] });
+			track.segs.sort((a, b) => a.s - b.s);
+			S.keysEmpty = false;
+			S.shown.add("keyboard");
+			S.sel = {
+				track: "keyboard",
+				i: track.segs.findIndex((seg) => seg.s === S.t),
+			};
+			break;
+		}
 		case "tx-add": {
 			const segs = laneList(TRACKS.find((t) => t.id === "captions"));
 			const next = segs.find((seg) => seg.e > S.t);
@@ -3515,8 +3596,8 @@ const renderDocs = () => {
 		[
 			["Empty tracks", "空轨道"],
 			[
-				"Each lane says how to add its first segment. Zoom offers Add zooms automatically; 3D offers Auto scene. A recording with saved key presses but no keyboard segments shows the keyboard lane with Generate keyboard segments, which reads Generating… until the segments land; with no saved presses the lane stays hidden. No clips yet draws TICK.",
-				"每条轨道说明如何添加第一段。缩放提供自动添加，3D 提供自动场景。录制保存了按键、但还没有按键片段时，按键轨道显示“生成按键片段”，生成期间显示“正在生成…”，片段出现后消失；没有保存按键时不显示这条轨道。“还没有片段”画 TICK。",
+				"Each lane says how to add its first segment. Zoom offers Add zooms automatically; 3D offers Auto scene. A recording with saved key presses but no keyboard segments shows the keyboard lane with Generate keyboard segments, which reads Generating… until the segments land, and Add keys for hand-made keys; with no saved presses the lane stays hidden. No clips yet draws TICK.",
+				"每条轨道说明如何添加第一段。缩放提供自动添加，3D 提供自动场景。录制保存了按键、但还没有按键片段时，按键轨道显示“生成按键片段”，生成期间显示“正在生成…”，片段出现后消失，旁边是手动按键用的“添加按键”；没有保存按键时不显示这条轨道。“还没有片段”画 TICK。",
 			],
 		],
 		[
@@ -3910,6 +3991,34 @@ const renderDocs = () => {
 			[
 				"Keyboard › Generate keyboard segments, and the empty keyboard lane when the recording saved key presses. The lane's line has a tooltip with what it does",
 				"按键 › 生成按键片段；录制保存了按键时，也在空的按键轨道上。轨道上那句话的提示说明它做什么",
+			],
+		],
+		[
+			["Key style and theme", "按键样式和主题"],
+			[
+				"Keyboard › Key style: Classic, macOS, Windows or Mechanical keycaps, in a Light, Dark or Retro theme. Projects saved before this keep the Classic labels",
+				"按键 › 按键样式：经典、macOS、Windows 或机械键帽，浅色、深色或复古主题。以前保存的项目保持经典标签",
+			],
+		],
+		[
+			["Show typing", "显示打字"],
+			[
+				"Keyboard, under Show keyboard. On by default for old projects; turn it off to keep only shortcuts and special keys",
+				"按键页，显示按键下面。旧项目默认开启；关闭后只保留快捷键和特殊键",
+			],
+		],
+		[
+			["Type keys", "打字按键"],
+			[
+				"Keyboard › Type keys, and Add keys on the empty keyboard lane, which opens it with the playhead as the start. Text splits into words, keys or sentences; the new segment is selected on the lane and its keys edit in the inspector",
+				"按键 › 打字按键，以及空按键轨道上的“添加按键”，它会打开这一页，从播放头开始。文字按词、按键或按句拆分；新片段在轨道上被选中，按键在检查器里编辑",
+			],
+		],
+		[
+			["Key sounds and click sounds", "按键声音和点击声音"],
+			[
+				"Keyboard › Key sounds (four packs, volume; tapping a pack plays it once) and Cursor › Click sounds (Mouse or Trackpad, volume). Off for every project; the export carries the same sounds",
+				"按键 › 按键声音（四种音色和音量，点按音色会试听一次）和光标 › 点击声音（鼠标或触控板，音量）。所有项目默认关闭；导出带有同样的声音",
 			],
 		],
 		[
