@@ -2985,6 +2985,7 @@ async fn stop_recording(
             status,
             cursor_shape_version: frameever_project::CURSOR_SHAPE_VERSION,
             audio_only,
+            blank: false,
         },
     };
 
@@ -3825,6 +3826,7 @@ fn write_in_progress_meta_for(
                 status: Some(StudioRecordingStatus::InProgress),
                 cursor_shape_version: frameever_project::CURSOR_SHAPE_VERSION,
                 audio_only,
+                blank: false,
             },
         })),
         upload: None,
@@ -7637,6 +7639,7 @@ mod clean_stop_receipt_tests {
                     status: Some(StudioRecordingStatus::NeedsRemux),
                     cursor_shape_version: 0,
                     audio_only: false,
+                    blank: false,
                 },
             })),
             upload: None,
@@ -7880,6 +7883,7 @@ mod pretty_name_tests {
                 status: Some(StudioRecordingStatus::Complete),
                 cursor_shape_version: 0,
                 audio_only: false,
+                blank: false,
             },
         };
         let persisted =

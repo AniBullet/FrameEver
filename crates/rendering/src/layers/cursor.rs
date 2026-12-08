@@ -1528,6 +1528,7 @@ mod tests {
             segment_time: frame as f32 / FPS as f32,
             recording_time: frame as f32 / FPS as f32,
             segment_has_camera: false,
+            display_placeholder: false,
         };
         let uniforms_at = |project: &Arc<ProjectConfiguration>, frame: u32| {
             let mut zoom = ZoomTransformTimeline::from_project(project, &cursor, DURATION, size);

@@ -5,13 +5,15 @@ use std::{
 
 use frameever_project::{
     AUDIO_ONLY_CANVAS_ENCODERS, AUDIO_ONLY_CANVAS_FPS, AUDIO_ONLY_CANVAS_HEIGHT,
-    AUDIO_ONLY_CANVAS_WIDTH, AudioMeta, Cursors, MultipleSegment, MultipleSegments, Platform,
-    ProjectConfiguration, RecordingMeta, RecordingMetaInner, StudioRecordingMeta,
-    StudioRecordingStatus, VideoMeta,
+    AUDIO_ONLY_CANVAS_WIDTH, AnimatedGradientConfig, AudioMeta, BackgroundSource, Cursors,
+    MultipleSegment, MultipleSegments, Platform, ProjectConfiguration, RecordingMeta,
+    RecordingMetaInner, StudioRecordingMeta, StudioRecordingStatus, VideoMeta,
 };
 
 const SEGMENT_DIR: &str = "content/segments/segment-0";
 const AUDIO_STEM: &str = "audio-input";
+pub const BLANK_PROJECT_LENGTH: Duration = Duration::from_secs(10 * 60);
+pub const BLANK_PROJECT_CLIP: Duration = Duration::from_secs(15);
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioProjectError {
@@ -64,15 +66,7 @@ fn fill_project(
     let audio_name = format!("{AUDIO_STEM}.{extension}");
     link_or_copy(source, &segment_dir.join(&audio_name))?;
 
-    frameever_enc_ffmpeg::standin::write_black_standin(
-        &segment_dir.join("display.mp4"),
-        AUDIO_ONLY_CANVAS_WIDTH,
-        AUDIO_ONLY_CANVAS_HEIGHT,
-        AUDIO_ONLY_CANVAS_FPS,
-        duration,
-        AUDIO_ONLY_CANVAS_ENCODERS,
-    )
-    .map_err(AudioProjectError::Standin)?;
+    write_placeholder_display(&segment_dir, duration)?;
 
     let meta = audio_only_meta(project_path, pretty_name, &audio_name);
     ProjectConfiguration::for_new_project()
@@ -83,7 +77,90 @@ fn fill_project(
     Ok(meta)
 }
 
+pub fn create_blank_project(
+    parent: &Path,
+    name: &str,
+    pretty_name: &str,
+) -> Result<RecordingMeta, AudioProjectError> {
+    ffmpeg::init().map_err(|error| AudioProjectError::Unreadable(error.to_string()))?;
+    let project_path = frameever_utils::storage::create_project(parent, name)
+        .map_err(|source| io_error(parent, source))?;
+    let mut cleanup = RemoveOnDrop(Some(project_path.clone()));
+    let meta = fill_blank_project(&project_path, pretty_name)?;
+    cleanup.0 = None;
+    Ok(meta)
+}
+
+fn fill_blank_project(
+    project_path: &Path,
+    pretty_name: &str,
+) -> Result<RecordingMeta, AudioProjectError> {
+    let segment_dir = project_path.join(SEGMENT_DIR);
+    std::fs::create_dir_all(&segment_dir).map_err(|error| io_error(&segment_dir, error))?;
+    write_placeholder_display(&segment_dir, BLANK_PROJECT_LENGTH)?;
+    let meta = blank_meta(project_path, pretty_name);
+    blank_project_config()
+        .write(project_path)
+        .map_err(|error| io_error(project_path, error))?;
+    meta.save_for_project()
+        .map_err(|error| AudioProjectError::Save(format!("{error:?}")))?;
+    Ok(meta)
+}
+
+pub fn blank_project_config() -> ProjectConfiguration {
+    let mut config = ProjectConfiguration::for_new_project();
+    config.background.source = BackgroundSource::AnimatedGradient {
+        config: AnimatedGradientConfig::default(),
+    };
+    config.timeline = serde_json::from_value(serde_json::json!({
+        "segments": [{
+            "recordingSegment": 0,
+            "start": 0.0,
+            "end": BLANK_PROJECT_CLIP.as_secs_f64(),
+            "timescale": 1.0
+        }],
+        "zoomSegments": []
+    }))
+    .ok();
+    config
+}
+
+fn write_placeholder_display(
+    segment_dir: &Path,
+    duration: Duration,
+) -> Result<(), AudioProjectError> {
+    frameever_enc_ffmpeg::standin::write_black_standin(
+        &segment_dir.join("display.mp4"),
+        AUDIO_ONLY_CANVAS_WIDTH,
+        AUDIO_ONLY_CANVAS_HEIGHT,
+        AUDIO_ONLY_CANVAS_FPS,
+        duration,
+        AUDIO_ONLY_CANVAS_ENCODERS,
+    )
+    .map_err(AudioProjectError::Standin)
+}
+
+fn blank_meta(project_path: &Path, pretty_name: &str) -> RecordingMeta {
+    placeholder_meta(project_path, pretty_name, None, false, true)
+}
+
 fn audio_only_meta(project_path: &Path, pretty_name: &str, audio_name: &str) -> RecordingMeta {
+    let mic = AudioMeta {
+        path: format!("{SEGMENT_DIR}/{audio_name}").into(),
+        start_time: Some(0.0),
+        device_id: None,
+        gap_summary: None,
+    };
+    placeholder_meta(project_path, pretty_name, Some(mic), true, false)
+}
+
+fn placeholder_meta(
+    project_path: &Path,
+    pretty_name: &str,
+    mic: Option<AudioMeta>,
+    audio_only: bool,
+    blank: bool,
+) -> RecordingMeta {
     RecordingMeta {
         platform: Some(Platform::default()),
         project_path: project_path.to_path_buf(),
@@ -99,12 +176,7 @@ fn audio_only_meta(project_path: &Path, pretty_name: &str, audio_name: &str) -> 
                         device_id: None,
                     },
                     camera: None,
-                    mic: Some(AudioMeta {
-                        path: format!("{SEGMENT_DIR}/{audio_name}").into(),
-                        start_time: Some(0.0),
-                        device_id: None,
-                        gap_summary: None,
-                    }),
+                    mic,
                     system_audio: None,
                     cursor: None,
                     keyboard: None,
@@ -114,7 +186,8 @@ fn audio_only_meta(project_path: &Path, pretty_name: &str, audio_name: &str) -> 
                 cursors: Cursors::default(),
                 status: Some(StudioRecordingStatus::Complete),
                 cursor_shape_version: frameever_project::CURSOR_SHAPE_VERSION,
-                audio_only: true,
+                audio_only,
+                blank,
             },
         })),
         upload: None,
@@ -223,6 +296,67 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[test]
+    fn a_blank_project_opens_on_a_moving_background_with_a_short_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+
+        let meta = create_blank_project(&library, "Blank", "Blank").unwrap();
+
+        let project = meta.project_path.clone();
+        assert!(frameever_utils::storage::is_project(&project));
+        let reread = RecordingMeta::load_for_project(&project).unwrap();
+        let studio = reread.studio_meta().unwrap();
+        assert!(studio.is_blank() && studio.hides_display() && !studio.is_audio_only());
+        let StudioRecordingMeta::MultipleSegments { inner } = studio else {
+            panic!("multiple segments expected");
+        };
+        assert_eq!(inner.segments.len(), 1);
+        assert!(inner.segments[0].mic.is_none() && inner.segments[0].camera.is_none());
+        let display = media_seconds(&project.join(inner.segments[0].display.path.as_str()));
+        assert!(
+            (display - BLANK_PROJECT_LENGTH.as_secs_f64()).abs() < 0.1,
+            "placeholder lasts {display}"
+        );
+        let config = frameever_project::ProjectConfiguration::load(&project).unwrap();
+        assert!(matches!(
+            config.background.source,
+            frameever_project::BackgroundSource::AnimatedGradient { .. }
+        ));
+        let timeline = config.timeline.unwrap();
+        assert_eq!(timeline.segments.len(), 1);
+        assert_eq!(timeline.segments[0].recording_clip, 0);
+        assert_eq!(timeline.segments[0].start, 0.0);
+        assert_eq!(timeline.segments[0].end, BLANK_PROJECT_CLIP.as_secs_f64());
+        let recordings = frameever_rendering::ProjectRecordingsMeta::new(&project, studio).unwrap();
+        assert!(
+            (recordings.segments[0].display.duration - BLANK_PROJECT_LENGTH.as_secs_f64()).abs()
+                < 0.1
+        );
+    }
+
+    #[test]
+    fn two_blank_projects_of_one_name_get_two_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+
+        let first = create_blank_project(&library, "Untitled", "Untitled").unwrap();
+        let second = create_blank_project(&library, "Untitled", "Untitled").unwrap();
+
+        assert_ne!(first.project_path, second.project_path);
+        assert!(first.project_path.join("recording-meta.json").is_file());
+        assert!(second.project_path.join("recording-meta.json").is_file());
+        assert_eq!(project_dirs(&library).len(), 2);
+    }
+
+    #[test]
+    fn a_blank_project_is_small_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = create_blank_project(dir.path(), "Small", "Small").unwrap();
+        let display = meta.project_path.join(SEGMENT_DIR).join("display.mp4");
+        assert!(std::fs::metadata(display).unwrap().len() < 200_000);
     }
 
     #[test]

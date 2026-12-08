@@ -2983,6 +2983,10 @@ impl RecoveryManager {
                     .meta
                     .studio_meta()
                     .is_some_and(StudioRecordingMeta::is_audio_only),
+                blank: recording
+                    .meta
+                    .studio_meta()
+                    .is_some_and(StudioRecordingMeta::is_blank),
             },
         })
     }
@@ -5245,6 +5249,7 @@ mod clean_studio_snapshot_tests {
                     status: Some(status),
                     cursor_shape_version: 0,
                     audio_only: false,
+                    blank: false,
                 },
             })),
         }
@@ -5372,6 +5377,7 @@ mod clean_studio_snapshot_tests {
                     status: Some(StudioRecordingStatus::InProgress),
                     cursor_shape_version: 0,
                     audio_only: true,
+                    blank: false,
                 },
             })),
         }
@@ -7642,6 +7648,7 @@ mod transactional_recovery_tests {
                     status: Some(StudioRecordingStatus::NeedsRemux),
                     cursor_shape_version: 0,
                     audio_only: false,
+                    blank: false,
                 },
             })),
         };
@@ -8344,6 +8351,7 @@ mod transactional_recovery_tests {
                     status: Some(StudioRecordingStatus::NeedsRemux),
                     cursor_shape_version: 0,
                     audio_only: false,
+                    blank: false,
                 },
             })),
         };

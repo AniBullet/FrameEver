@@ -874,6 +874,7 @@ mod tests {
                             status: Some(StudioRecordingStatus::NeedsRemux),
                             cursor_shape_version: 0,
                             audio_only: false,
+                            blank: false,
                         },
                     },
                 )),

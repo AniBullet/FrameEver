@@ -138,6 +138,7 @@ async fn export_frames(
         keyboard: Arc::new(Default::default()),
         decoders: RecordingSegmentDecoders {
             screen: scripted_screen(),
+            display_placeholder: false,
             camera: None,
             source_video: None,
             segment_offset: 0.0,
@@ -208,6 +209,7 @@ async fn preview_frames(constants: &RenderVideoConstants) -> (Vec<u8>, f64, f64)
             segment_time: time,
             recording_time: time,
             segment_has_camera: false,
+            display_placeholder: false,
         };
         let uniforms = ProjectUniforms::new(
             constants, &project, frame, FPS, OUTPUT, &cursor, &frames, duration, &zoom,

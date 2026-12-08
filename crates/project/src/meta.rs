@@ -495,6 +495,17 @@ impl StudioRecordingMeta {
         }
     }
 
+    pub fn is_blank(&self) -> bool {
+        match self {
+            StudioRecordingMeta::SingleSegment { .. } => false,
+            StudioRecordingMeta::MultipleSegments { inner } => inner.blank,
+        }
+    }
+
+    pub fn hides_display(&self) -> bool {
+        self.is_audio_only() || self.is_blank()
+    }
+
     /// Notch captured with this recording. Every segment shares one display, so
     /// the first segment speaks for all of them. `None` for recordings made
     /// before Cap started capturing this, and for every non-macOS recording.
@@ -692,6 +703,8 @@ pub struct MultipleSegments {
     pub cursor_shape_version: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio_only: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
 }
 
 fn is_legacy_cursor_shape_version(version: &u32) -> bool {
@@ -1647,6 +1660,7 @@ mod ordinary_media_access_tests {
                 status,
                 cursor_shape_version: 0,
                 audio_only: false,
+                blank: false,
             },
         }
     }
@@ -1994,5 +2008,56 @@ mod cursor_shape_version_tests {
         let (_dir, current) = project(Some(CURSOR_SHAPE_VERSION));
         let current = serde_json::to_value(&current).unwrap();
         assert_eq!(current["cursorShapeVersion"], CURSOR_SHAPE_VERSION);
+    }
+}
+
+#[cfg(test)]
+mod blank_project_tests {
+    use super::*;
+
+    fn studio_json(extra: &str) -> String {
+        format!(
+            r#"{{
+              "pretty_name": "Untitled",
+              "segments": [
+                {{ "display": {{ "path": "content/segments/segment-0/display.mp4", "fps": 30 }} }}
+              ]{extra}
+            }}"#
+        )
+    }
+
+    fn studio(meta: &RecordingMeta) -> &StudioRecordingMeta {
+        match &meta.inner {
+            RecordingMetaInner::Studio(studio) => studio,
+            RecordingMetaInner::Instant(_) => panic!("expected a studio recording"),
+        }
+    }
+
+    #[test]
+    fn a_project_saved_without_blank_loads_as_a_recording() {
+        let meta: RecordingMeta = serde_json::from_str(&studio_json("")).unwrap();
+        let studio = studio(&meta);
+        assert!(!studio.is_blank());
+        assert!(!studio.hides_display());
+        assert!(!serde_json::to_string(&meta).unwrap().contains("\"blank\""));
+    }
+
+    #[test]
+    fn a_blank_project_round_trips_and_hides_its_placeholder_display() {
+        let meta: RecordingMeta = serde_json::from_str(&studio_json(r#", "blank": true"#)).unwrap();
+        assert!(studio(&meta).is_blank());
+        assert!(studio(&meta).hides_display());
+        assert!(!studio(&meta).is_audio_only());
+        let reparsed: RecordingMeta =
+            serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
+        assert!(studio(&reparsed).is_blank());
+    }
+
+    #[test]
+    fn an_audio_only_project_also_hides_its_display_without_being_blank() {
+        let meta: RecordingMeta =
+            serde_json::from_str(&studio_json(r#", "audioOnly": true"#)).unwrap();
+        assert!(!studio(&meta).is_blank());
+        assert!(studio(&meta).hides_display());
     }
 }
