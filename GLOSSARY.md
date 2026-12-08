@@ -58,6 +58,18 @@ _Avoid_: Preset (alone), project template, theme
 A saved look for one item on the timeline, such as a text, mask, caption or shape, offered when the user adds or restyles that kind of item. 样式预设 in Chinese.
 _Avoid_: Preset (alone), item template
 
+**Blank project**:
+A Studio project made without a recording, opened on a slate to add clips, text, music and images. Its placeholder screen is never drawn; the first clip added replaces it. 空白项目 in Chinese.
+_Avoid_: Empty project, new project (alone)
+
+**Comparison track**:
+The second video track of a project: clips placed on it play at the same time as the main clip track, drawn by the comparison layout. A project has at most one. 对比轨 in Chinese.
+_Avoid_: Second track, overlay video, B-roll
+
+**Comparison layout**:
+How the main clip track and the comparison track share the frame at a point in time: side by side, top and bottom, picture in picture or wipe, with an adjustable divider. 对比布局 in Chinese.
+_Avoid_: Split screen (that is the camera scene mode), compare mode
+
 **Filler word**:
 A hesitation or verbal tic in speech, such as "um", "you know", 嗯 or 那个, that captions can hide and transcript clean-up can cut. 语气词 in Chinese.
 _Avoid_: Filler, disfluency
