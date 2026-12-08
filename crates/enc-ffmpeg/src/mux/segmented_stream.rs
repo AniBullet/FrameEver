@@ -52,16 +52,41 @@ impl CodecFailureHistory {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct StorageCall(Arc<AtomicBool>);
+
+impl StorageCall {
+    pub fn in_progress(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, in_progress: bool) {
+        self.0.store(in_progress, Ordering::Relaxed);
+    }
+
+    fn around<R>(call: Option<&Self>, storage_call: impl FnOnce() -> R) -> R {
+        let Some(call) = call else {
+            return storage_call();
+        };
+        call.set(true);
+        let returned = storage_call();
+        call.set(false);
+        returned
+    }
+}
+
 struct SinkProbe<'a, S: ?Sized> {
     inner: &'a mut S,
+    storage_call: Option<&'a StorageCall>,
     failed: bool,
     written: u64,
 }
 
 impl<'a, S: PacketSink + ?Sized> SinkProbe<'a, S> {
-    fn new(inner: &'a mut S) -> Self {
+    fn new(inner: &'a mut S, storage_call: Option<&'a StorageCall>) -> Self {
         Self {
             inner,
+            storage_call,
             failed: false,
             written: 0,
         }
@@ -74,7 +99,7 @@ impl<S: PacketSink + ?Sized> PacketSink for SinkProbe<'_, S> {
     }
 
     fn write_packet(&mut self, packet: ffmpeg::Packet) -> Result<(), ffmpeg::Error> {
-        let result = self.inner.write_packet(packet);
+        let result = StorageCall::around(self.storage_call, || self.inner.write_packet(packet));
         self.failed |= result.is_err();
         self.written += u64::from(result.is_ok());
         result
@@ -196,6 +221,7 @@ pub struct SegmentedVideoEncoder {
     unrecovered_codec_failure: Option<(String, ffmpeg::Error)>,
     flush_failure: Option<EncoderFlushFailure>,
     packets_written: Arc<AtomicU64>,
+    storage_call: Option<StorageCall>,
 }
 
 struct SegmentLedger {
@@ -696,6 +722,7 @@ impl SegmentedVideoEncoder {
             unrecovered_codec_failure: None,
             flush_failure: None,
             packets_written: Arc::new(AtomicU64::new(0)),
+            storage_call: None,
         })
     }
 
@@ -710,6 +737,12 @@ impl SegmentedVideoEncoder {
 
     pub fn offload_segment_bookkeeping(&mut self) -> std::io::Result<()> {
         self.bookkeeping.move_to_background()
+    }
+
+    pub fn watch_storage_calls(&mut self) -> StorageCall {
+        self.storage_call
+            .get_or_insert_with(StorageCall::default)
+            .clone()
     }
 
     /// Whether frames should be queued as CVPixelBuffers via
@@ -745,7 +778,7 @@ impl SegmentedVideoEncoder {
         // anchors pts at the first frame, so capture gaps (static content,
         // stream restarts, dropped frames) stay in the timeline instead of
         // compressing it and drifting video ahead of audio.
-        let mut sink = SinkProbe::new(&mut self.output);
+        let mut sink = SinkProbe::new(&mut self.output, self.storage_call.as_ref());
         let result = self.encoder.queue_frame_to(frame, timestamp, &mut sink);
         let sink_failed = sink.failed;
         self.packets_written
@@ -765,7 +798,10 @@ impl SegmentedVideoEncoder {
         if scan {
             self.frames_since_segment_scan = 0;
         }
-        self.bookkeeping.frame_queued(scan);
+        let inline = matches!(self.bookkeeping, Bookkeeping::Inline(_));
+        StorageCall::around(self.storage_call.as_ref().filter(|_| inline), || {
+            self.bookkeeping.frame_queued(scan)
+        });
 
         Ok(())
     }
@@ -865,7 +901,7 @@ impl SegmentedVideoEncoder {
         let tolerate_codec_flush_failure = self.runtime_fallback
             && self.encoder.is_hardware()
             && self.unrecovered_codec_failure.is_none();
-        let mut sink = SinkProbe::new(&mut self.output);
+        let mut sink = SinkProbe::new(&mut self.output, self.storage_call.as_ref());
         let flush_result = self.encoder.flush_to(&mut sink);
         let sink_failed = sink.failed;
         self.packets_written
@@ -2622,14 +2658,73 @@ mod encoder_fallback_tests {
             }
         }
         let mut accepting = crate::base::PacketQueue::new(ffmpeg::Rational(1, 90_000));
-        let mut probe = SinkProbe::new(&mut accepting);
+        let mut probe = SinkProbe::new(&mut accepting, None);
         probe.write_packet(ffmpeg::Packet::copy(b"ok")).unwrap();
         assert!(!probe.failed);
 
         let mut rejecting = RejectingSink;
-        let mut probe = SinkProbe::new(&mut rejecting);
+        let mut probe = SinkProbe::new(&mut rejecting, None);
         assert!(probe.write_packet(ffmpeg::Packet::copy(b"no")).is_err());
         assert!(probe.failed);
+    }
+
+    #[test]
+    fn storage_call_marker_is_raised_while_a_segment_write_has_not_returned() {
+        struct ObservingSink {
+            call: StorageCall,
+            seen_in_progress: Vec<bool>,
+        }
+        impl PacketSink for ObservingSink {
+            fn stream_time_base(&self, _stream_index: usize) -> ffmpeg::Rational {
+                ffmpeg::Rational(1, 90_000)
+            }
+            fn write_packet(&mut self, _packet: ffmpeg::Packet) -> Result<(), ffmpeg::Error> {
+                self.seen_in_progress.push(self.call.in_progress());
+                Ok(())
+            }
+        }
+        let call = StorageCall::default();
+        let mut sink = ObservingSink {
+            call: call.clone(),
+            seen_in_progress: Vec::new(),
+        };
+        let mut probe = SinkProbe::new(&mut sink, Some(&call));
+        probe.write_packet(ffmpeg::Packet::copy(b"one")).unwrap();
+        probe.write_packet(ffmpeg::Packet::copy(b"two")).unwrap();
+        assert!(!call.in_progress());
+        assert_eq!(sink.seen_in_progress, [true, true]);
+    }
+
+    #[test]
+    fn storage_call_marker_is_lowered_once_every_write_returned() {
+        ffmpeg::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        for offloaded in [false, true] {
+            let mut encoder = SegmentedVideoEncoder::init_with_options(
+                temp.path().join(format!("offloaded-{offloaded}")),
+                test_video_info(),
+                SegmentedVideoEncoderConfig::default(),
+                false,
+                Some(&["libx264"]),
+            )
+            .unwrap();
+            if offloaded {
+                encoder.offload_segment_bookkeeping().unwrap();
+            }
+            let call = encoder.watch_storage_calls();
+            assert!(!call.in_progress());
+            for i in 0..120u64 {
+                encoder
+                    .queue_frame(create_test_frame(), Duration::from_micros(i * 33_333))
+                    .unwrap();
+                assert!(!call.in_progress());
+            }
+            assert!(encoder.packets_written() > 0);
+            encoder
+                .finish_with_timestamp(Duration::from_secs(4))
+                .unwrap();
+            assert!(!call.in_progress());
+        }
     }
 }
 
