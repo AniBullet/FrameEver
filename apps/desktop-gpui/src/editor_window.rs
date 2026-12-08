@@ -1037,6 +1037,7 @@ enum EditorSection {
     Transport,
     Sidebar,
     Timeline,
+    TimelineOverlay,
 }
 
 struct EditorSectionView {
@@ -1091,6 +1092,10 @@ impl Render for EditorSectionView {
                     editor
                         .render_timeline(viewport_width, viewport_height, cx)
                         .into_any_element()
+                }
+                EditorSection::TimelineOverlay => {
+                    let viewport_width: f32 = window.viewport_size().width.into();
+                    editor.render_timeline_overlay(viewport_width, cx)
                 }
             }
         })
@@ -1707,8 +1712,12 @@ pub struct EditorWindow {
     header: Entity<EditorSectionView>,
     toolbar: Entity<EditorSectionView>,
     transport_controls: Entity<EditorSectionView>,
+    transport_drawn: std::cell::Cell<Option<TransportClock>>,
     sidebar_view: Entity<EditorSectionView>,
     timeline_view: Entity<EditorSectionView>,
+    timeline_overlay_view: Entity<EditorSectionView>,
+    timeline_rows_key: std::cell::Cell<Option<TimelineRowsKey>>,
+    timeline_drawn: TimelineView,
     pub(crate) frame_layout: Option<FrameLayout>,
     /// Kept alive for the window's lifetime: dropping the last `Arc` is what
     /// tears the decoders down, and `dispose()` on close does it explicitly.
@@ -2410,8 +2419,12 @@ impl EditorWindow {
             let editor = editor.clone();
             move |cx| EditorSectionView::new(&editor, EditorSection::Sidebar, cx)
         });
-        let timeline_view =
-            cx.new(move |cx| EditorSectionView::new(&editor, EditorSection::Timeline, cx));
+        let timeline_view = cx.new({
+            let editor = editor.clone();
+            move |cx| EditorSectionView::new(&editor, EditorSection::Timeline, cx)
+        });
+        let timeline_overlay_view =
+            cx.new(move |cx| EditorSectionView::new(&editor, EditorSection::TimelineOverlay, cx));
 
         Self {
             // No material and no transparency: `applyMacOSWindowMaterial` runs
@@ -2449,8 +2462,12 @@ impl EditorWindow {
             header,
             toolbar,
             transport_controls,
+            transport_drawn: std::cell::Cell::new(None),
             sidebar_view,
             timeline_view,
+            timeline_overlay_view,
+            timeline_rows_key: std::cell::Cell::new(None),
+            timeline_drawn: TimelineView::default(),
             frame_layout: None,
             instance: None,
             focus: cx.focus_handle(),
@@ -3836,8 +3853,8 @@ impl EditorWindow {
                         if this.last_playhead_redraw.elapsed() < Duration::from_millis(15) {
                             return true;
                         }
-                        this.timeline_view.update(cx, |_, cx| cx.notify());
-                        this.transport_controls.update(cx, |_, cx| cx.notify());
+                        this.invalidate_playhead_layer(cx);
+                        this.invalidate_transport_clock(cx);
                         true
                     })
                     .unwrap_or(false);
@@ -4727,8 +4744,8 @@ impl EditorWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.timeline_view.update(cx, |_, cx| cx.notify());
-        self.transport_controls.update(cx, |_, cx| cx.notify());
+        self.invalidate_playhead_layer(cx);
+        self.invalidate_transport_clock(cx);
         // While playing, nothing else the parent renders reads the playhead:
         // the canvas overlay is hidden (`canvas_overlay_visible`) and the
         // scene-mode pane gates on it too. Notifying the parent here would
@@ -4899,7 +4916,7 @@ impl EditorWindow {
         if next != self.view.preview_time {
             self.view.preview_time = next;
             self.emit_preview_frame();
-            self.invalidate_hover_chrome(cx);
+            self.invalidate_playhead_chrome(cx);
         }
     }
 
@@ -4909,7 +4926,7 @@ impl EditorWindow {
         }
         self.view.preview_time = None;
         self.emit_preview_frame();
-        self.invalidate_hover_chrome(cx);
+        self.invalidate_playhead_chrome(cx);
     }
 
     pub(crate) fn invalidate_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -4924,7 +4941,26 @@ impl EditorWindow {
     /// sections are reused from their cache.
     fn invalidate_hover_chrome(&mut self, cx: &mut Context<Self>) {
         self.timeline_view.update(cx, |_, cx| cx.notify());
-        self.transport_controls.update(cx, |_, cx| cx.notify());
+        self.invalidate_playhead_chrome(cx);
+    }
+
+    fn invalidate_playhead_chrome(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_playhead_layer(cx);
+        self.invalidate_transport_clock(cx);
+    }
+
+    fn invalidate_playhead_layer(&mut self, cx: &mut Context<Self>) {
+        self.timeline_overlay_view.update(cx, |_, cx| cx.notify());
+    }
+
+    fn transport_clock(&self) -> TransportClock {
+        transport_clock(self.view, self.playhead, !self.playing || self.is_at_end())
+    }
+
+    fn invalidate_transport_clock(&mut self, cx: &mut Context<Self>) {
+        if self.transport_drawn.get() != Some(self.transport_clock()) {
+            self.transport_controls.update(cx, |_, cx| cx.notify());
+        }
     }
 
     fn set_hovered_track(
@@ -4938,7 +4974,7 @@ impl EditorWindow {
             if track != Some(TrackKind::Scene) {
                 self.scene_preview_time = None;
             }
-            cx.notify();
+            self.invalidate_hover_chrome(cx);
         }
     }
 
@@ -7346,7 +7382,7 @@ impl EditorWindow {
             changed = true;
         }
         if changed {
-            self.invalidate_hover_chrome(cx);
+            self.invalidate_playhead_chrome(cx);
         }
     }
 
@@ -11945,6 +11981,7 @@ impl EditorWindow {
     /// The player's transport bar: the clock on the left, the transport cluster
     /// centred across the row, split and zoom on the right.
     fn render_transport(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.transport_drawn.set(Some(self.transport_clock()));
         let theme = self.theme;
         let editor = theme.editor;
         let player_width = {
@@ -12339,6 +12376,8 @@ impl EditorWindow {
     ) -> impl IntoElement {
         let theme = self.theme;
         self.timeline.waveform_paths.sweep();
+        self.timeline_rows_key
+            .set(Some(timeline_rows_key(self.view)));
         if !self.project_ready() {
             if self
                 .preparing_presentation
@@ -12371,58 +12410,11 @@ impl EditorWindow {
                 })
                 .into_any_element();
         }
-        let content_width = timeline::content_width(viewport_width);
         let live = self.transport.is_some() && !self.blank_start_shown();
-
-        // While playing, the drawn line runs ahead by the wall-clock elapsed
-        // since the last applied sample so the 60Hz ticker's redraws land
-        // between events instead of on them -- but only once this play epoch
-        // has actually produced a sample (`playhead_extrapolation`).
-        let mut playhead_view = {
-            let mut view = self.view;
-            let ahead = playhead_extrapolation(
-                self.playing,
-                self.playhead_epoch_live,
-                self.last_playhead_redraw.elapsed().as_secs_f64(),
-                self.preview_speed.as_f64(),
-            );
-            if ahead > 0.0 {
-                view.playhead = (view.playhead + ahead).min(self.total_duration());
-            }
-            view
-        };
-        if self.playing {
-            let interacting = self.scrub.is_some()
-                || self.drag.is_some()
-                || self.lane_reorder.is_some()
-                || self.minimap_drag.is_some()
-                || self.zoom_slider_drag;
-            let total = self.total_duration();
-            self.playback_follow.update(
-                &mut self.view.transform,
-                playhead_view.playhead,
-                total,
-                Instant::now(),
-                interacting,
-            );
-            playhead_view.transform = self.view.transform;
-        }
-        let playhead_x = timeline::playhead_offset(playhead_view, content_width);
-        let ghost_x = timeline::ghost_offset(self.view, content_width);
-
-        let (_, minimap_width) = timeline::minimap_bounds(viewport_width);
 
         // The card itself is the root shell's; this is its inside, at the
         // brief's `10px 12px 12px` less the hairline the card already draws.
-        div()
-            .size_full()
-            .min_h_0()
-            .relative()
-            .overflow_hidden()
-            .pt(px(TIMELINE_TOP_PADDING))
-            .pl(px(TIMELINE_PADDING))
-            .pr(px(TIMELINE_PADDING))
-            .pb(px(TIMELINE_BOTTOM_PADDING))
+        timeline_layer()
             .child(
                 div()
                     .id("timeline-container")
@@ -12474,6 +12466,22 @@ impl EditorWindow {
                             .then(|| self.render_timeline_body(viewport_width, cx)),
                     ),
             )
+            .into_any_element()
+    }
+
+    fn render_timeline_overlay(
+        &mut self,
+        viewport_width: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let content_width = timeline::content_width(viewport_width);
+        let live = self.transport.is_some() && !self.blank_start_shown();
+        let playhead_x = timeline::playhead_offset(self.timeline_drawn, content_width);
+        let ghost_x = timeline::ghost_offset(self.view, content_width);
+        let (_, minimap_width) = timeline::minimap_bounds(viewport_width);
+
+        timeline_layer()
             // The minimap's 4px scroll indicator sits in the card's bottom
             // padding, under the last row rather than over it.
             .child(
@@ -12537,6 +12545,56 @@ impl EditorWindow {
                     .then(|| render_split_preview(&theme, x, true, false))
             }))
             .into_any_element()
+    }
+
+    fn timeline_rows_element(&self) -> gpui::AnyElement {
+        let rows = self.timeline_view.clone();
+        if self.timeline_rows_key.get() == Some(timeline_rows_key(self.view)) {
+            rows.cached(StyleRefinement::default().w_full().h_full())
+                .into_any_element()
+        } else {
+            rows.into_any_element()
+        }
+    }
+
+    fn settle_timeline_playhead(&mut self) {
+        if !self.project_ready() {
+            return;
+        }
+        // While playing, the drawn line runs ahead by the wall-clock elapsed
+        // since the last applied sample so the 60Hz ticker's redraws land
+        // between events instead of on them -- but only once this play epoch
+        // has actually produced a sample (`playhead_extrapolation`).
+        let mut playhead_view = {
+            let mut view = self.view;
+            let ahead = playhead_extrapolation(
+                self.playing,
+                self.playhead_epoch_live,
+                self.last_playhead_redraw.elapsed().as_secs_f64(),
+                self.preview_speed.as_f64(),
+            );
+            if ahead > 0.0 {
+                view.playhead = (view.playhead + ahead).min(self.total_duration());
+            }
+            view
+        };
+        if self.playing {
+            let interacting = self.scrub.is_some()
+                || self.drag.is_some()
+                || self.lane_reorder.is_some()
+                || self.minimap_drag.is_some()
+                || self.zoom_slider_drag;
+            let total = self.total_duration();
+            self.playback_follow.update(
+                &mut self.view.transform,
+                playhead_view.playhead,
+                total,
+                Instant::now(),
+                interacting,
+            );
+            playhead_view.transform = self.view.transform;
+        }
+        self.timeline_drawn = playhead_view;
     }
 
     fn render_timeline_header(
@@ -13353,6 +13411,51 @@ fn is_at_end(total: f64, playhead: f64) -> bool {
     total > 0.0 && total - playhead <= 0.1
 }
 
+fn timeline_layer() -> gpui::Div {
+    div()
+        .size_full()
+        .min_h_0()
+        .relative()
+        .overflow_hidden()
+        .pt(px(TIMELINE_TOP_PADDING))
+        .pl(px(TIMELINE_PADDING))
+        .pr(px(TIMELINE_PADDING))
+        .pb(px(TIMELINE_BOTTOM_PADDING))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TimelineRowsKey {
+    transform: Transform,
+    ghost_time: Option<f64>,
+}
+
+fn timeline_rows_key(view: TimelineView) -> TimelineRowsKey {
+    TimelineRowsKey {
+        transform: view.transform,
+        ghost_time: matches!(
+            view.hovered_track,
+            Some(TrackKind::Zoom | TrackKind::ThreeD)
+        )
+        .then_some(view.preview_time)
+        .flatten(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TransportClock {
+    seconds: u64,
+    shows_play: bool,
+    zoom: f64,
+}
+
+fn transport_clock(view: TimelineView, playhead: f64, shows_play: bool) -> TransportClock {
+    TransportClock {
+        seconds: view.preview_time.unwrap_or(playhead).max(0.0).floor() as u64,
+        shows_play,
+        zoom: view.transform.zoom,
+    }
+}
+
 /// The most the drawn playhead may run ahead of the last applied engine
 /// sample. Big enough to bridge a render stall, small enough that a wrongly
 /// anchored extrapolation cannot wander far.
@@ -13584,6 +13687,7 @@ impl Render for EditorWindow {
         self.prepare_frame_fields(window, cx);
         self.sync_crop_container(window);
         self.sidebar.release_retired_images(window);
+        self.settle_timeline_playhead();
         let theme = self.theme;
         // The timeline's own bounds are what `secsPerPixel` divides by, and
         // this window is resizable, so read them off the viewport rather than
@@ -13880,11 +13984,29 @@ impl Render for EditorWindow {
                                             .flex()
                                             .flex_col()
                                             .child(self.render_timeline_toolbar(cx))
-                                            .child(div().flex_1().min_h_0().child(
-                                                self.timeline_view.clone().cached(
-                                                    StyleRefinement::default().w_full().h_full(),
-                                                ),
-                                            )),
+                                            .child(
+                                                div()
+                                                    .relative()
+                                                    .flex_1()
+                                                    .min_h_0()
+                                                    .child(self.timeline_rows_element())
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .top_0()
+                                                            .left_0()
+                                                            .size_full()
+                                                            .child(
+                                                                self.timeline_overlay_view
+                                                                    .clone()
+                                                                    .cached(
+                                                                        StyleRefinement::default()
+                                                                            .w_full()
+                                                                            .h_full(),
+                                                                    ),
+                                                            ),
+                                                    ),
+                                            ),
                                     )
                                     // The grip rides the gap between the two
                                     // cards rather than taking a strip of the
@@ -15694,6 +15816,62 @@ mod tests {
         );
         // A clock hiccup must not pull the playhead backwards.
         assert_eq!(playhead_extrapolation(true, true, -0.01, 1.0), 0.0);
+    }
+
+    #[test]
+    fn timeline_rows_are_reused_across_playhead_and_ghost_line_moves() {
+        let mut view = TimelineView {
+            hovered_track: Some(TrackKind::Clip),
+            preview_time: Some(2.0),
+            ..TimelineView::default()
+        };
+        let built = timeline_rows_key(view);
+
+        view.playhead = 7.5;
+        view.preview_time = Some(3.0);
+        assert_eq!(timeline_rows_key(view), built);
+        view.preview_time = None;
+        assert_eq!(timeline_rows_key(view), built);
+
+        view.transform.position += 1.0;
+        assert_ne!(timeline_rows_key(view), built);
+    }
+
+    #[test]
+    fn a_create_ghost_rebuilds_the_rows_as_the_pointer_moves() {
+        for track in [TrackKind::Zoom, TrackKind::ThreeD] {
+            let mut view = TimelineView {
+                hovered_track: Some(track),
+                preview_time: Some(2.0),
+                ..TimelineView::default()
+            };
+            let built = timeline_rows_key(view);
+            view.preview_time = Some(2.5);
+            assert_ne!(timeline_rows_key(view), built, "{track:?}");
+        }
+    }
+
+    #[test]
+    fn the_transport_redraws_only_for_what_it_shows() {
+        let view = TimelineView {
+            transform: Transform {
+                zoom: 20.0,
+                position: 0.0,
+            },
+            ..TimelineView::default()
+        };
+        let drawn = transport_clock(view, 12.1, false);
+        assert_eq!(transport_clock(view, 12.9, false), drawn);
+        assert_ne!(transport_clock(view, 13.0, false), drawn);
+        assert_ne!(transport_clock(view, 12.5, true), drawn);
+
+        let mut hovered = view;
+        hovered.preview_time = Some(4.2);
+        assert_ne!(transport_clock(hovered, 12.5, false), drawn);
+
+        let mut zoomed = view;
+        zoomed.transform.zoom /= 1.1;
+        assert_ne!(transport_clock(zoomed, 12.5, false), drawn);
     }
 
     #[test]
