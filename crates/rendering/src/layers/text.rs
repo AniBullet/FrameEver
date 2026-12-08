@@ -480,6 +480,7 @@ impl TextLayer {
         texts: &[PreparedText],
         force_segmented: bool,
     ) {
+        self.text_atlas.trim();
         self.previous_buffers = std::mem::take(&mut self.buffer_keys)
             .into_iter()
             .zip(self.buffers.drain(..))
@@ -1094,5 +1095,61 @@ mod gpu_tests {
             let [red, green, _, _] = pixel(&pixels, x, y);
             red > 200 && green > 200
         })));
+    }
+
+    fn animated_title(frame: u32) -> PreparedText {
+        PreparedText {
+            color: [0.1, 0.1, 0.1, 1.0],
+            background_color: None,
+            content: "Sphinx of black quartz, judge my vow".to_string(),
+            font_size: 14.0,
+            scale: 0.4 + frame as f32 * 0.004,
+            ..text([2.0, 2.0, 62.0, 62.0], [0.0; 4])
+        }
+    }
+
+    fn device_with_small_textures() -> Option<(Device, Queue)> {
+        let instance = create_wgpu_instance_sync();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: 512,
+                ..wgpu::Limits::downlevel_defaults()
+            },
+            ..Default::default()
+        }))
+        .ok()
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_title_scaled_through_hundreds_of_sizes_draws_like_a_fresh_one() {
+        let (device, queue) =
+            device_with_small_textures().expect("A working wgpu adapter is required for this test");
+        let mut layer = TextLayer::new(&device, &queue);
+        for frame in 0..400 {
+            layer.prepare(&device, &queue, (OUTPUT, OUTPUT), &[animated_title(frame)]);
+            if frame % 50 == 0 {
+                render_pixels(&device, &queue, &layer);
+            }
+        }
+        let last = [animated_title(250)];
+        layer.prepare(&device, &queue, (OUTPUT, OUTPUT), &last);
+        let animated = render_pixels(&device, &queue, &layer);
+        let mut fresh = TextLayer::new(&device, &queue);
+        fresh.prepare(&device, &queue, (OUTPUT, OUTPUT), &last);
+        let fresh = render_pixels(&device, &queue, &fresh);
+        let differing = animated
+            .chunks_exact(4)
+            .zip(fresh.chunks_exact(4))
+            .filter(|(left, right)| left != right)
+            .count();
+        assert_eq!(differing, 0, "pixels that differ from a fresh layer");
     }
 }

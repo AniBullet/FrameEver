@@ -306,6 +306,7 @@ impl KeyboardLayer {
     ) {
         self.has_content = false;
         self.background_scissor = None;
+        self.text_atlas.trim();
         self.output_size = (output_size.x, output_size.y);
 
         let Some(keyboard_data) = &uniforms.project.keyboard else {
