@@ -1001,6 +1001,22 @@ pub enum CursorAnimationStyle {
     Custom,
 }
 
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CursorFollow {
+    #[default]
+    OnPointer,
+    Trailing,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CursorPressAnimation {
+    #[default]
+    Quick,
+    Held,
+}
+
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct CursorSmoothingPreset {
     pub tension: f32,
@@ -1115,6 +1131,10 @@ pub struct CursorConfiguration {
     pub interaction_anchors: bool,
     #[serde(default)]
     pub hover_anchors: bool,
+    #[serde(default)]
+    pub follow: CursorFollow,
+    #[serde(default)]
+    pub press_animation: CursorPressAnimation,
 }
 
 impl Default for CursorConfiguration {
@@ -1142,6 +1162,8 @@ impl Default for CursorConfiguration {
             ripple: CursorRippleConfig::default(),
             interaction_anchors: true,
             hover_anchors: true,
+            follow: CursorFollow::OnPointer,
+            press_animation: CursorPressAnimation::Quick,
         };
 
         if let Some(preset) = animation_style.preset() {
@@ -1172,6 +1194,28 @@ impl CursorConfiguration {
 
     pub fn click_spring_config(&self) -> ClickSpringConfig {
         self.click_spring.unwrap_or_default()
+    }
+
+    pub const NEW_PROJECT_SIZE: u32 = 127;
+
+    pub const NEW_PROJECT_SPRING: CursorSmoothingPreset = CursorSmoothingPreset {
+        tension: 125.0,
+        mass: 1.5,
+        friction: 12.0,
+    };
+
+    pub fn for_new_project() -> Self {
+        let spring = Self::NEW_PROJECT_SPRING;
+        Self {
+            size: Self::NEW_PROJECT_SIZE,
+            animation_style: CursorAnimationStyle::Custom,
+            tension: spring.tension,
+            mass: spring.mass,
+            friction: spring.friction,
+            follow: CursorFollow::Trailing,
+            press_animation: CursorPressAnimation::Held,
+            ..Self::default()
+        }
     }
 
     pub fn follows_hover_highlights(&self) -> bool {
@@ -3216,6 +3260,7 @@ impl ProjectConfiguration {
             blur: 46.7,
         });
         config.screen_movement_spring = ScreenMovementSpring::NEW_PROJECT;
+        config.cursor = CursorConfiguration::for_new_project();
         config.auto_zoom_version = crate::auto_zoom::AUTO_ZOOM_VERSION;
         config.auto_zoom_pending = true;
         config.screen_motion_version = SCREEN_MOTION_VERSION;
@@ -3874,6 +3919,41 @@ mod tests {
     }
 
     #[test]
+    fn new_projects_get_the_larger_trailing_cursor_and_saved_ones_keep_theirs() {
+        let fresh = ProjectConfiguration::for_new_project().cursor;
+        assert_eq!(fresh.size, CursorConfiguration::NEW_PROJECT_SIZE);
+        assert_eq!(fresh.follow, CursorFollow::Trailing);
+        assert_eq!(fresh.press_animation, CursorPressAnimation::Held);
+        assert_eq!(fresh.animation_style, CursorAnimationStyle::Custom);
+        assert_eq!(
+            (fresh.tension, fresh.mass, fresh.friction),
+            (125.0, 1.5, 12.0)
+        );
+        assert!(fresh.interaction_anchors);
+
+        let defaults = CursorConfiguration::default();
+        assert_eq!(defaults.size, 100);
+        assert_eq!(defaults.follow, CursorFollow::OnPointer);
+        assert_eq!(defaults.press_animation, CursorPressAnimation::Quick);
+
+        let saved: ProjectConfiguration = serde_json::from_str(
+            r#"{"cursor":{"size":100,"animationStyle":"mellow","tension":470.0,"mass":3.0,"friction":70.0}}"#,
+        )
+        .unwrap();
+        assert_eq!(saved.cursor.size, 100);
+        assert_eq!(saved.cursor.follow, CursorFollow::OnPointer);
+        assert_eq!(saved.cursor.press_animation, CursorPressAnimation::Quick);
+
+        let written = serde_json::to_value(&fresh).unwrap();
+        assert_eq!(written["follow"], "trailing");
+        assert_eq!(written["pressAnimation"], "held");
+        let reloaded: CursorConfiguration = serde_json::from_value(written).unwrap();
+        assert_eq!(reloaded.follow, CursorFollow::Trailing);
+        assert_eq!(reloaded.press_animation, CursorPressAnimation::Held);
+        assert_eq!(reloaded.size, CursorConfiguration::NEW_PROJECT_SIZE);
+    }
+
+    #[test]
     fn interaction_anchors_are_on_for_new_projects_and_off_for_saved_ones() {
         assert!(ProjectConfiguration::default().cursor.interaction_anchors);
 
@@ -4046,7 +4126,7 @@ mod tests {
     }
 
     #[test]
-    fn new_projects_pad_evenly_and_differ_from_default_only_in_framing() {
+    fn new_projects_pad_evenly_and_differ_from_default_only_in_framing_and_motion() {
         let fresh = ProjectConfiguration::for_new_project();
         assert_eq!(fresh.background.padding_mode, PaddingMode::Even);
         assert_eq!(fresh.background.padding, 0.0);
@@ -4062,6 +4142,7 @@ mod tests {
             .unwrap()
             .remove("paddingMode");
         framing_reset["screenMovementSpring"] = default["screenMovementSpring"].clone();
+        framing_reset["cursor"] = default["cursor"].clone();
         framing_reset
             .as_object_mut()
             .unwrap()
@@ -5352,6 +5433,41 @@ mod tests {
             serde_json::to_string(&value).unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_project_saved_before_the_new_cursor_defaults_loads_with_its_cursor_unchanged() {
+        let mut saved = serde_json::to_value(ProjectConfiguration::default()).unwrap();
+        let cursor = saved["cursor"].as_object_mut().unwrap();
+        cursor.remove("follow");
+        cursor.remove("pressAnimation");
+        cursor.insert("size".into(), serde_json::json!(100));
+        cursor.insert("animationStyle".into(), serde_json::json!("mellow"));
+        cursor.insert("tension".into(), serde_json::json!(470.0));
+        cursor.insert("mass".into(), serde_json::json!(3.0));
+        cursor.insert("friction".into(), serde_json::json!(70.0));
+        let saved_cursor = saved["cursor"].clone();
+        saved.as_object_mut().unwrap().remove("screenMotionVersion");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("project-config.json"),
+            serde_json::to_string(&saved).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = ProjectConfiguration::load(dir.path()).unwrap();
+        assert_eq!(loaded.cursor.follow, CursorFollow::OnPointer);
+        assert_eq!(loaded.cursor.press_animation, CursorPressAnimation::Quick);
+        assert_eq!(loaded.screen_motion_version, 0);
+        let kept = serde_json::to_value(&loaded.cursor).unwrap();
+        for (key, value) in saved_cursor.as_object().unwrap() {
+            assert_eq!(&kept[key], value, "cursor.{key}");
+        }
+        assert_eq!(kept["follow"], "onPointer");
+        assert_eq!(kept["pressAnimation"], "quick");
+
+        let again = ProjectConfiguration::load(dir.path()).unwrap();
+        assert_eq!(serde_json::to_value(&again.cursor).unwrap(), kept);
     }
 
     #[test]

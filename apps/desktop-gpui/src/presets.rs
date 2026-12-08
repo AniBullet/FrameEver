@@ -166,7 +166,10 @@ pub fn apply_preset(
     config: &Value,
     current: &ProjectConfiguration,
 ) -> Option<ProjectConfiguration> {
-    let next = serde_json::from_value(config.clone()).ok()?;
+    let mut next: ProjectConfiguration = serde_json::from_value(config.clone()).ok()?;
+    if config.get("cursor").is_none() {
+        next.cursor = current.cursor.clone();
+    }
     Some(current.with_preset(next))
 }
 
@@ -324,6 +327,40 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_preset_without_cursor_settings_leaves_the_new_project_cursor_alone() {
+        let fresh = default_project_config(&ProjectConfiguration::default());
+        assert_eq!(
+            fresh.cursor.follow,
+            frameever_project::CursorFollow::Trailing
+        );
+        let mut config = preset_config(&ProjectConfiguration::default());
+        config.as_object_mut().unwrap().remove("cursor");
+        let applied = apply_preset(&config, &fresh).expect("preset deserializes");
+        assert_eq!(
+            serde_json::to_value(&applied.cursor).unwrap(),
+            serde_json::to_value(&fresh.cursor).unwrap()
+        );
+
+        let saved = preset_config(&ProjectConfiguration::default());
+        let applied = apply_preset(&saved, &fresh).expect("preset deserializes");
+        assert_eq!(
+            applied.cursor.follow,
+            frameever_project::CursorFollow::OnPointer
+        );
+        assert_eq!(applied.cursor.size, 100);
+    }
+
+    #[test]
+    fn a_preset_never_carries_the_screen_motion_version() {
+        let fresh = ProjectConfiguration::for_new_project();
+        assert_eq!(fresh.screen_motion_version, 1);
+        assert!(preset_config(&fresh).get("screenMotionVersion").is_none());
+        let saved = ProjectConfiguration::default();
+        let applied = apply_preset(&preset_config(&fresh), &saved).unwrap();
+        assert_eq!(applied.screen_motion_version, 0);
     }
 
     #[test]
