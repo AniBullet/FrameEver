@@ -1,33 +1,11 @@
-use std::{
-    io::IsTerminal,
-    path::{Path, PathBuf},
-};
+use std::{io::IsTerminal, path::PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
+use frameever_cli_install::agent_skill::{self, Agent, Change, Home};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
-use toml_edit::{Array, DocumentMut, Item, Table, value};
+use serde_json::json;
 
-use crate::{OutputFormat, atomic, resolve_format, write_json};
-
-const BUNDLED_SKILL: &str = include_str!("../skill/frameever/SKILL.md");
-
-// The cap-demo companion skill ships as a directory tree (scripts, cursor and
-// music assets) embedded into the binary alongside the main cap skill.
-static FRAMEEVER_DEMO_SKILL: include_dir::Dir<'static> =
-    include_dir::include_dir!("$CARGO_MANIFEST_DIR/skill/frameever-demo");
-
-// Flatten every embedded file (recursively) so each becomes its own install
-// change. include_dir gives direct files via `files()` and nested dirs via
-// `dirs()`; file paths are already relative to the embedded root.
-fn collect_demo_files<'a>(dir: &'a include_dir::Dir<'a>, out: &mut Vec<&'a include_dir::File<'a>>) {
-    for file in dir.files() {
-        out.push(file);
-    }
-    for sub in dir.dirs() {
-        collect_demo_files(sub, out);
-    }
-}
+use crate::{OutputFormat, resolve_format, write_json};
 
 #[derive(Args)]
 pub struct AgentsArgs {
@@ -37,7 +15,10 @@ pub struct AgentsArgs {
 
 #[derive(Subcommand)]
 enum AgentsCommands {
+    /// Install the FrameEver skill for one agent
     Install(InstallArgs),
+    /// Remove the FrameEver skill from one agent, or from every agent
+    Remove(RemoveArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -47,19 +28,32 @@ enum AgentTarget {
     Cursor,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum AgentComponent {
-    Skill,
-    Mcp,
-    All,
+impl AgentTarget {
+    fn agent(self) -> Agent {
+        match self {
+            AgentTarget::Codex => Agent::Codex,
+            AgentTarget::Claude => Agent::Claude,
+            AgentTarget::Cursor => Agent::Cursor,
+        }
+    }
 }
 
 #[derive(Args)]
 struct InstallArgs {
     #[arg(long, value_enum)]
     target: AgentTarget,
+    #[arg(long)]
+    dry_run: bool,
+    #[arg(long)]
+    yes: bool,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+#[derive(Args)]
+struct RemoveArgs {
     #[arg(long, value_enum)]
-    component: AgentComponent,
+    target: Option<AgentTarget>,
     #[arg(long)]
     dry_run: bool,
     #[arg(long)]
@@ -71,14 +65,8 @@ struct InstallArgs {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlannedChange {
-    component: &'static str,
     path: PathBuf,
     action: &'static str,
-    value: Value,
-    #[serde(skip)]
-    expected: Option<Vec<u8>>,
-    #[serde(skip)]
-    content: Option<Vec<u8>>,
 }
 
 #[derive(Serialize)]
@@ -90,161 +78,14 @@ struct InstallResult {
     changes: Vec<PlannedChange>,
 }
 
-fn home_dir() -> Result<PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| "Could not locate the home directory".to_string())
-}
-
-fn target_name(target: AgentTarget) -> &'static str {
-    match target {
-        AgentTarget::Codex => "codex",
-        AgentTarget::Claude => "claude",
-        AgentTarget::Cursor => "cursor",
-    }
-}
-
-fn skill_path(target: AgentTarget) -> Result<PathBuf, String> {
-    let home = home_dir()?;
-    Ok(match target {
-        AgentTarget::Codex => std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"))
-            .join("skills/frameever/SKILL.md"),
-        AgentTarget::Claude => home.join(".claude/skills/frameever/SKILL.md"),
-        AgentTarget::Cursor => home.join(".cursor/skills/frameever/SKILL.md"),
-    })
-}
-
-// The cap-demo skill installs as a directory sibling of the cap skill.
-fn cap_demo_skill_dir(target: AgentTarget) -> Result<PathBuf, String> {
-    let home = home_dir()?;
-    Ok(match target {
-        AgentTarget::Codex => std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"))
-            .join("skills/frameever-demo"),
-        AgentTarget::Claude => home.join(".claude/skills/frameever-demo"),
-        AgentTarget::Cursor => home.join(".cursor/skills/frameever-demo"),
-    })
-}
-
-fn mcp_path(target: AgentTarget) -> Result<PathBuf, String> {
-    let home = home_dir()?;
-    Ok(match target {
-        AgentTarget::Codex => std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"))
-            .join("config.toml"),
-        AgentTarget::Claude => home.join(".claude.json"),
-        AgentTarget::Cursor => home.join(".cursor/mcp.json"),
-    })
-}
-
-fn atomic_write(path: &Path, content: &[u8], private: bool) -> Result<(), String> {
-    #[cfg(not(unix))]
-    let _ = private;
-    let parent = path
-        .parent()
-        .ok_or_else(|| "Install path has no parent directory".to_string())?;
-    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, content).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let permissions = std::fs::metadata(path)
-            .map(|metadata| metadata.permissions())
-            .unwrap_or_else(|_| {
-                std::fs::Permissions::from_mode(if private { 0o600 } else { 0o644 })
-            });
-        std::fs::set_permissions(&temporary, permissions).map_err(|error| error.to_string())?;
-    }
-    if let Err(error) = atomic::replace(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error.to_string());
-    }
-    Ok(())
-}
-
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
-        Ok(content) => Ok(Some(content)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn print_changes(changes: &[PlannedChange]) -> Result<(), String> {
-    for change in changes {
-        println!(
-            "{} {}: {}",
-            change.action,
-            change.component,
-            change.path.display()
-        );
-        println!(
-            "  {}",
-            serde_json::to_string(&change.value).map_err(|error| error.to_string())?
-        );
-    }
-    Ok(())
-}
-
-fn mcp_value() -> Value {
-    json!({ "command": "frameever", "args": ["mcp", "serve"] })
-}
-
-fn merge_json_mcp(existing: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let mut document = match existing {
-        Some(bytes) => serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())?,
-        None => json!({}),
-    };
-    let object = document
-        .as_object_mut()
-        .ok_or_else(|| "MCP configuration must be a JSON object".to_string())?;
-    let servers = object
-        .entry("mcpServers")
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or_else(|| "mcpServers must be a JSON object".to_string())?;
-    if let Some(current) = servers.get("frameever")
-        && current != &mcp_value()
-    {
-        return Err("An incompatible MCP server named 'frameever' already exists".to_string());
-    }
-    servers.insert("frameever".to_string(), mcp_value());
-    serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())
-}
-
-fn merge_codex_mcp(existing: Option<&str>) -> Result<Vec<u8>, String> {
-    let mut document = existing
-        .unwrap_or_default()
-        .parse::<DocumentMut>()
-        .map_err(|error| error.to_string())?;
-    if !document.as_table().contains_key("mcp_servers") {
-        document["mcp_servers"] = Item::Table(Table::new());
-    }
-    let servers = document["mcp_servers"]
-        .as_table_mut()
-        .ok_or_else(|| "mcp_servers must be a TOML table".to_string())?;
-    if let Some(current) = servers.get("frameever") {
-        let command = current.get("command").and_then(Item::as_str);
-        let args = current.get("args").and_then(Item::as_array);
-        let compatible = command == Some("frameever")
-            && args.is_some_and(|args| {
-                args.len() == 2
-                    && args.get(0).and_then(toml_edit::Value::as_str) == Some("mcp")
-                    && args.get(1).and_then(toml_edit::Value::as_str) == Some("serve")
-            });
-        if !compatible {
-            return Err("An incompatible MCP server named 'frameever' already exists".to_string());
-        }
-    }
-    servers["frameever"]["command"] = value("frameever");
-    let mut args = Array::new();
-    args.push("mcp");
-    args.push("serve");
-    servers["frameever"]["args"] = value(args);
-    Ok(document.to_string().into_bytes())
+fn planned(changes: &[Change]) -> Vec<PlannedChange> {
+    changes
+        .iter()
+        .map(|change| PlannedChange {
+            path: change.path.clone(),
+            action: change.action.id(),
+        })
+        .collect()
 }
 
 fn confirm() -> Result<(), String> {
@@ -257,129 +98,71 @@ fn confirm() -> Result<(), String> {
         .read_line(&mut answer)
         .map_err(|error| error.to_string())?;
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-        return Err("Installation cancelled".to_string());
+        return Err("Cancelled".to_string());
     }
     Ok(())
 }
 
-impl InstallArgs {
-    fn includes_skill(&self) -> bool {
-        matches!(self.component, AgentComponent::Skill | AgentComponent::All)
-    }
+struct Job {
+    target: &'static str,
+    changes: Vec<Change>,
+    dry_run: bool,
+    yes: bool,
+    format: OutputFormat,
+    done: &'static str,
+}
 
-    fn includes_mcp(&self) -> bool {
-        matches!(self.component, AgentComponent::Mcp | AgentComponent::All)
-    }
-
-    fn plan(&self) -> Result<Vec<PlannedChange>, String> {
-        let mut changes = Vec::new();
-        if self.includes_skill() {
-            let path = skill_path(self.target)?;
-            let expected = read_optional(&path)?;
-            let action = if expected.as_deref() == Some(BUNDLED_SKILL.as_bytes()) {
-                "unchanged"
-            } else if expected.is_some() {
-                "replace"
-            } else {
-                "create"
+impl Job {
+    fn run(self, home: &Home) -> Result<(), String> {
+        let changes = planned(&self.changes);
+        let result = |applied: bool| InstallResult {
+            target: self.target,
+            dry_run: self.dry_run,
+            applied,
+            changes: planned(&self.changes),
+        };
+        if self.dry_run {
+            return match self.format {
+                OutputFormat::Json => write_json(&result(false)),
+                OutputFormat::Text => print_changes(&changes),
             };
-            let content = (action != "unchanged").then(|| BUNDLED_SKILL.as_bytes().to_vec());
-            changes.push(PlannedChange {
-                component: "skill",
-                path,
-                action,
-                value: json!({ "name": "frameever", "content": BUNDLED_SKILL }),
-                expected,
-                content,
-            });
-
-            // Ship the cap-demo companion skill as one change per embedded file.
-            let demo_dir = cap_demo_skill_dir(self.target)?;
-            let mut demo_files = Vec::new();
-            collect_demo_files(&FRAMEEVER_DEMO_SKILL, &mut demo_files);
-            demo_files.sort_by(|a, b| a.path().cmp(b.path()));
-            for file in demo_files {
-                let relative = file.path();
-                let dest = demo_dir.join(relative);
-                let expected = read_optional(&dest)?;
-                let bytes = file.contents();
-                let action = if expected.as_deref() == Some(bytes) {
-                    "unchanged"
-                } else if expected.is_some() {
-                    "replace"
-                } else {
-                    "create"
-                };
-                let content = (action != "unchanged").then(|| bytes.to_vec());
-                changes.push(PlannedChange {
-                    component: "skill",
-                    path: dest,
-                    action,
-                    value: json!({
-                        "name": "frameever-demo",
-                        "file": relative.to_string_lossy(),
-                    }),
-                    expected,
-                    content,
-                });
+        }
+        if self.format == OutputFormat::Text {
+            print_changes(&changes)?;
+        } else if !self.yes {
+            eprintln!(
+                "{}",
+                serde_json::to_string_pretty(&changes).map_err(|error| error.to_string())?
+            );
+        }
+        if !self.yes {
+            confirm()?;
+        }
+        home.apply(&self.changes)?;
+        match self.format {
+            OutputFormat::Json => write_json(&result(true)),
+            OutputFormat::Text => {
+                println!("{} for {}.", self.done, self.target);
+                Ok(())
             }
         }
-        if self.includes_mcp() {
-            let path = mcp_path(self.target)?;
-            let expected = read_optional(&path)?;
-            let merged = if matches!(self.target, AgentTarget::Codex) {
-                let text = expected
-                    .as_deref()
-                    .map(std::str::from_utf8)
-                    .transpose()
-                    .map_err(|error| error.to_string())?;
-                merge_codex_mcp(text)?
-            } else {
-                merge_json_mcp(expected.as_deref())?
-            };
-            let unchanged = expected.as_deref() == Some(merged.as_slice());
-            changes.push(PlannedChange {
-                component: "mcp",
-                action: if unchanged {
-                    "unchanged"
-                } else if expected.is_some() {
-                    "merge"
-                } else {
-                    "create"
-                },
-                path,
-                value: json!({ "name": "frameever", "command": "frameever", "args": ["mcp", "serve"] }),
-                expected,
-                content: (!unchanged).then_some(merged),
-            });
-        }
-        Ok(changes)
     }
+}
 
-    fn apply(&self, changes: &[PlannedChange]) -> Result<(), String> {
-        for change in changes {
-            if read_optional(&change.path)? != change.expected {
-                return Err(format!(
-                    "{} changed after the installation preview; review a new preview before applying",
-                    change.path.display()
-                ));
-            }
-        }
-        for change in changes {
-            if let Some(content) = &change.content {
-                atomic_write(&change.path, content, change.component == "mcp")?;
-            }
-        }
-        Ok(())
+fn print_changes(changes: &[PlannedChange]) -> Result<(), String> {
+    for change in changes {
+        println!("{}: {}", change.action, change.path.display());
     }
+    Ok(())
 }
 
 impl AgentsArgs {
     pub fn run(self, global_json: bool) -> Result<(), String> {
         let format = match &self.command {
             AgentsCommands::Install(args) => resolve_format(global_json, args.format),
+            AgentsCommands::Remove(args) => resolve_format(global_json, args.format),
         };
-        let result = self.run_inner(global_json);
+        let result = self.run_inner(format);
         if let Err(error) = &result
             && format == OutputFormat::Json
         {
@@ -388,88 +171,36 @@ impl AgentsArgs {
         result
     }
 
-    fn run_inner(self, global_json: bool) -> Result<(), String> {
+    fn run_inner(self, format: OutputFormat) -> Result<(), String> {
+        let home = Home::current()?;
         match self.command {
-            AgentsCommands::Install(args) => {
-                let format = resolve_format(global_json, args.format);
-                let changes = args.plan()?;
-                if args.dry_run {
-                    let result = InstallResult {
-                        target: target_name(args.target),
-                        dry_run: true,
-                        applied: false,
-                        changes,
-                    };
-                    return match format {
-                        OutputFormat::Json => write_json(&result),
-                        OutputFormat::Text => print_changes(&result.changes),
-                    };
-                }
-                if format == OutputFormat::Text {
-                    print_changes(&changes)?;
-                } else if !args.yes {
-                    eprintln!(
-                        "{}",
-                        serde_json::to_string_pretty(&changes).map_err(|error| error.to_string())?
-                    );
-                }
-                if !args.yes {
-                    confirm()?;
-                }
-                args.apply(&changes)?;
-                let result = InstallResult {
-                    target: target_name(args.target),
-                    dry_run: false,
-                    applied: true,
-                    changes,
+            AgentsCommands::Install(args) => Job {
+                target: args.target.agent().id(),
+                changes: home.plan_install(args.target.agent())?,
+                dry_run: args.dry_run,
+                yes: args.yes,
+                format,
+                done: "Installed the FrameEver skill",
+            }
+            .run(&home),
+            AgentsCommands::Remove(args) => {
+                let agents = match args.target {
+                    Some(target) => vec![target.agent()],
+                    None => agent_skill::Agent::ALL.to_vec(),
                 };
-                match format {
-                    OutputFormat::Json => write_json(&result),
-                    OutputFormat::Text => {
-                        println!(
-                            "Installed FrameEver agent components for {}.",
-                            result.target
-                        );
-                        Ok(())
-                    }
+                Job {
+                    target: args.target.map_or("all", |target| target.agent().id()),
+                    changes: agents
+                        .into_iter()
+                        .flat_map(|agent| home.plan_remove(agent))
+                        .collect(),
+                    dry_run: args.dry_run,
+                    yes: args.yes,
+                    format,
+                    done: "Removed the FrameEver skill",
                 }
+                .run(&home)
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_merge_preserves_unrelated_servers() {
-        let merged = merge_json_mcp(Some(
-            br#"{"mcpServers":{"other":{"command":"other"}},"setting":true}"#,
-        ))
-        .unwrap();
-        let value: Value = serde_json::from_slice(&merged).unwrap();
-        assert_eq!(value["setting"], true);
-        assert_eq!(value["mcpServers"]["other"]["command"], "other");
-        assert_eq!(value["mcpServers"]["frameever"], mcp_value());
-    }
-
-    #[test]
-    fn codex_merge_rejects_conflicting_server() {
-        let error = merge_codex_mcp(Some(
-            "[mcp_servers.frameever]\ncommand = \"different\"\nargs = []\n",
-        ))
-        .unwrap_err();
-        assert!(error.contains("incompatible"));
-    }
-
-    #[test]
-    fn codex_merge_is_stable() {
-        let original =
-            "[mcp_servers.frameever]\ncommand = \"frameever\"\nargs = [\"mcp\", \"serve\"]\n";
-        assert_eq!(
-            merge_codex_mcp(Some(original)).unwrap(),
-            original.as_bytes()
-        );
     }
 }

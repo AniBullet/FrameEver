@@ -2,11 +2,8 @@ use serde::Serialize;
 
 use crate::{OutputFormat, write_json};
 
-const GUIDE_SCHEMA_VERSION: u32 = 3;
+const GUIDE_SCHEMA_VERSION: u32 = 4;
 
-/// Machine-readable capability + schema manifest. `frameever guide --json` is the single document an agent
-/// can fetch to learn the output convention, env vars, exit codes, and the per-command output shape
-/// without reverse-engineering each command by running it. `schemaVersion` versions this contract.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Guide {
@@ -50,13 +47,9 @@ struct ExitCode {
 #[derive(Serialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 enum OutputMode {
-    /// A single JSON object on stdout when `--json`/`--format json` is set.
     SingleJson,
-    /// Newline-delimited JSON events streamed to stdout.
     Ndjson,
-    /// Always emits a single JSON object (no text mode).
     AlwaysJson,
-    /// Human text only; no JSON form.
     TextOnly,
 }
 
@@ -66,7 +59,6 @@ struct CommandDoc {
     command: &'static str,
     summary: &'static str,
     output_mode: OutputMode,
-    /// For NDJSON streams: the set of `type` tag values emitted.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     event_tags: &'static [&'static str],
     requires_tty: bool,
@@ -107,12 +99,20 @@ fn build() -> Guide {
                      string field. clap usage/parse errors exit 2.",
             streaming: "record and export emit newline-delimited JSON (NDJSON) events on stdout.",
         },
-        env: vec![EnvVar {
-            name: "FRAMEEVER_NO_MODIFY_PATH",
-            required: false,
-            used_by: "desktop install-cli",
-            description: "Set to skip editing shell profiles / user PATH during install.",
-        }],
+        env: vec![
+            EnvVar {
+                name: "FRAMEEVER_NO_MODIFY_PATH",
+                required: false,
+                used_by: "desktop install-cli",
+                description: "Set to skip editing shell profiles / user PATH during install.",
+            },
+            EnvVar {
+                name: "FRAMEEVER_AGENT_HOME",
+                required: false,
+                used_by: "agents install, agents remove",
+                description: "Folder to use in place of the home folder when finding each agent's skills folder.",
+            },
+        ],
         exit_codes: vec![
             ExitCode {
                 code: 0,
@@ -186,6 +186,12 @@ fn build() -> Guide {
                 )
             },
             cmd(
+                "export-preview",
+                "Render one frame of the export at --frame-time with --settings-json, to check how an export will look.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
                 "compress",
                 "Make a smaller HEVC copy of each Instant recording given, beside its original, as the library's Compress does. --keep-only-compressed removes the original afterwards. JSON streams progress, then compressed {project, savedBytes, savedPercent, keptOriginal} or skipped {project, reason} per recording.",
                 OutputMode::Ndjson,
@@ -204,14 +210,14 @@ fn build() -> Guide {
                 &[],
             ),
             cmd(
-                "mcp serve",
-                "Run the local stdio MCP server. Tools return only paths, ids, status and device names. Stdout is reserved for protocol traffic.",
-                OutputMode::TextOnly,
+                "agents install",
+                "Install the FrameEver skill for one agent (claude, codex or cursor). --dry-run previews; --yes skips the prompt.",
+                OutputMode::SingleJson,
                 &[],
             ),
             cmd(
-                "agents install",
-                "Preview and install the FrameEver skill, the local MCP configuration, or both for one explicit agent target.",
+                "agents remove",
+                "Remove the FrameEver skill from one agent, or from every agent when --target is left out.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -258,6 +264,12 @@ fn build() -> Guide {
                 &[],
             ),
             cmd(
+                "guide",
+                "Print this capability manifest: commands, output shapes, exit codes and environment variables.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
                 "completions",
                 "Print a shell completion script for bash/zsh/fish/powershell.",
                 OutputMode::TextOnly,
@@ -265,7 +277,7 @@ fn build() -> Guide {
             ),
         ],
         notes: vec![
-            "Wrapper JSON keys are camelCase. Shapes shared with the desktop (RecordingMeta, \
+            "Wrapper JSON keys are camelCase. Shapes the desktop app also uses (RecordingMeta, \
              ProjectConfiguration, export NDJSON) preserve their original field casing.",
             "`frameever completions <shell>` prints a shell completion script.",
             "Recording without --duration requires either --detach or an interactive terminal.",

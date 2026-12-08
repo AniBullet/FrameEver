@@ -10,16 +10,20 @@ CLI bundled with the app (`frameever-cli.exe` next to `FrameEver.exe`). Open a n
 
 ## For agents
 
-Install the FrameEver skill and the local MCP server for one agent:
+FrameEver ships one skill, `frameever`, in the open Agent Skills format. It tells an agent when to use the
+`frameever` command and sends it to `frameever guide --json` for the details. Install it in FrameEver under
+Settings → Advanced → Command line → AI agents, with the installer option, or by hand for one agent:
 
 ```sh
-frameever agents install --target <codex|claude|cursor> --component all --dry-run --json
-frameever agents install --target <codex|claude|cursor> --component all --yes --json
+frameever agents install --target <codex|claude|cursor> --dry-run --json
+frameever agents install --target <codex|claude|cursor> --yes --json
+frameever agents remove --target <codex|claude|cursor> --yes --json
 ```
 
-The skill installs as `frameever` (plus the `frameever-demo` companion skill), and the MCP server is
-registered as `frameever` running `frameever mcp serve`. Unrelated agent configuration is left alone.
-Restart the agent afterwards. The full machine-readable contract is always `frameever guide --json`.
+Each agent gets one copy, in the folder it reads (`~/.claude/skills`, `~/.codex/skills`, `~/.cursor/skills`).
+Cursor also reads the Claude and Codex folders, so it shares their copy instead of getting a second one.
+`frameever agents remove` without `--target` removes every copy FrameEver installed. Restart the agent afterwards.
+The full machine-readable contract is always `frameever guide --json`.
 
 Desktop agents that read Windows UI Automation can also drive the app's windows directly. Every
 button, tab, switch and dropdown has a role and a name in the interface language; the controls below
@@ -70,6 +74,7 @@ A `--timeout` replaces both waits and ends the recording process when it runs ou
 | Variable                   | Used by               | Notes                                                    |
 | -------------------------- | --------------------- | -------------------------------------------------------- |
 | `FRAMEEVER_NO_MODIFY_PATH` | `desktop install-cli` | Set to skip editing shell profiles / the user PATH.      |
+| `FRAMEEVER_AGENT_HOME`     | `agents`              | Folder used in place of the home folder for agent skills. |
 
 Run Command automations receive `FRAMEEVER_PROJECT_PATH`, `FRAMEEVER_IMAGE_PATH` and
 `FRAMEEVER_OUTPUT_PATH` when the trigger provides them. The older `CAP_*` names are no longer set;
@@ -100,7 +105,7 @@ frameever export <path.ever> --output out.mp4 --json   # H.264 by default; --cod
 - `doctor` / `version` / `guide`: diagnostics, version, and the agent capability manifest.
 - `automations list`: list the rules from Settings → Automations that the CLI runs.
 - `desktop status|install-cli|uninstall-cli`: manage the `frameever` command on PATH.
-- `mcp serve`: the local stdio MCP server; tools return only paths, ids, status and device names.
+- `agents install|remove`: install or remove the FrameEver skill for one agent.
 - `completions <shell>`: shell completion scripts.
 
 ## Automations

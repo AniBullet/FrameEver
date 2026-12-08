@@ -15,7 +15,7 @@ pub enum UploadLockError {
 impl std::fmt::Display for UploadLockError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy => formatter.write_str("Another upload owns this recording"),
+            Self::Busy => formatter.write_str("Another process has this recording open"),
             Self::Io(error) => error.fmt(formatter),
         }
     }

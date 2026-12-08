@@ -1,8 +1,3 @@
-//! Runs Cap automation rules from the CLI, sharing the exact rule model and engine the desktop app
-//! uses (`frameever_automation`). Rules are authored in FrameEver and persisted to its tauri-plugin-store
-//! file; the CLI reads that file directly (same approach as `credentials.rs`) so a rule like
-//! "on screenshot, save to ~/Shots" is honored whether the capture came from the app or `cap`.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +23,6 @@ pub fn load_store() -> Option<AutomationsStore> {
     frameever_automation::load_store_from_json(&load_desktop_store_value()?)
 }
 
-/// `(total_rules, enabled_rules)` configured in FrameEver, for `frameever doctor`.
 pub fn rule_counts() -> (usize, usize) {
     let store = load_store().unwrap_or_default();
     let enabled = store.rules.iter().filter(|r| r.enabled).count();
@@ -420,7 +414,6 @@ fn recording_finished_context(
     ctx
 }
 
-/// `frameever automations list` — print the automation rules shared with FrameEver.
 pub fn list(format: crate::OutputFormat) -> Result<(), String> {
     let store = load_store().unwrap_or_default();
 

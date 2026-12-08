@@ -1,12 +1,10 @@
 mod agents;
-mod atomic;
 mod automation;
 mod compress;
 mod doctor;
 mod export;
 mod file_identity;
 mod guide;
-mod mcp;
 mod project;
 mod record;
 mod recordings;
@@ -181,9 +179,7 @@ enum Commands {
     Recordings(RecordingsArgs),
     /// Ask the desktop app to check for, verify and install an update
     Update(FormatArgs),
-    /// Run the local Model Context Protocol server for AI agents
-    Mcp(mcp::McpArgs),
-    /// Install FrameEver integrations for one explicitly selected agent
+    /// Install or remove the FrameEver skill for an AI agent
     Agents(agents::AgentsArgs),
     /// List available capture targets and devices
     Targets(TargetsArgs),
@@ -193,11 +189,11 @@ enum Commands {
     Selftest(selftest::SelftestArgs),
     /// Print CLI version and execution context
     Version(FormatArgs),
-    /// Inspect or manage the desktop-installed `cap` shim
+    /// Inspect or manage the `frameever` command on your PATH
     Desktop(DesktopArgs),
     /// Print the machine-readable capability & JSON-schema manifest for agents
     Guide(FormatArgs),
-    /// List automation rules shared with FrameEver
+    /// List the automation rules from FrameEver Settings
     Automations(AutomationsArgs),
     /// Generate shell completion scripts
     Completions(CompletionsArgs),
@@ -362,11 +358,11 @@ struct DesktopArgs {
 
 #[derive(Subcommand)]
 enum DesktopCommands {
-    /// Show whether the `cap` shim is installed and on PATH
+    /// Show whether the `frameever` command is installed and on PATH
     Status(FormatArgs),
-    /// Install the `cap` shim onto your PATH
+    /// Install the `frameever` command onto your PATH
     InstallCli(FormatArgs),
-    /// Remove the `cap` shim from your PATH
+    /// Remove the `frameever` command from your PATH
     UninstallCli(FormatArgs),
 }
 
@@ -575,7 +571,6 @@ async fn run(cli: Cli) -> Result<(), String> {
             let format = resolve_format(json, args.format);
             finish_json(format, update::run(format))
         }
-        Commands::Mcp(args) => args.run().await,
         Commands::Agents(args) => args.run(json),
         Commands::Targets(args) => args.run(json),
         Commands::Doctor(args) => doctor::run_doctor(resolve_format(json, args.format)).await,

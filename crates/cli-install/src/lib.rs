@@ -5,6 +5,8 @@
 //! diverge. The shim points at the `cap-cli` binary that sits next to the
 //! current executable, which is the bundled CLI for both callers.
 
+pub mod agent_skill;
+
 use serde::Serialize;
 #[cfg(unix)]
 use std::ffi::OsStr;

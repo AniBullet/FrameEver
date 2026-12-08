@@ -370,9 +370,6 @@ enum ExportProgressMessage<'a> {
     Completed {
         path: &'a std::path::Path,
     },
-    // Field is named `error` (not `message`) so a single `"error" in obj` predicate detects failure
-    // across every JSON-emitting command. The desktop sidecar only parses Progress/Completed, so the
-    // PascalCase `type` tag stays for back-compat while this terminal field is free to standardize.
     Error {
         error: &'a str,
     },
@@ -419,9 +416,6 @@ impl Export {
     }
 
     pub async fn run(self, json: bool) -> Result<(), String> {
-        // The global --json flag is the agent-facing way to ask for machine-readable output; it
-        // implies both NDJSON streams so export matches the rest of the CLI's --json convention.
-        // --progress-json / --completion-json remain for the desktop sidecar, which passes them.
         let progress_json = self.progress_json || json;
         let completion_json = self.completion_json || json;
         let stdout = Arc::new(Mutex::new(stdout()));
@@ -432,8 +426,6 @@ impl Export {
         {
             Ok(()) => Ok(()),
             Err(error) => {
-                // Without this an agent streaming the NDJSON feed sees the stream stop with no
-                // terminal marker; mirror record's Error event so failures stay machine-readable.
                 if progress_json || completion_json {
                     let _ = emit_export_message(
                         &stdout,
@@ -521,9 +513,6 @@ impl Export {
             let count = (frame_index + 1).min(total_frames);
             progress_rendered.store(count, Ordering::Relaxed);
             if progress_json {
-                // Progress I/O must never cancel the render. Every exporter treats a `false`
-                // return as cancellation, so a transient stdout failure (closed pipe, poisoned
-                // lock) is swallowed here rather than aborting the export.
                 let _ = emit_export_message(
                     &progress_stdout,
                     &ExportProgressMessage::Progress {
@@ -537,9 +526,6 @@ impl Export {
 
         let output_path = exporter.export(on_progress).await?;
 
-        // Defense in depth: an export that renders no frames writes an empty (~few hundred byte) file
-        // but otherwise "succeeds". An agent must never silently get/upload that, so fail loudly and
-        // remove the empty artifact instead of reporting completion.
         if total_frames > 0 && rendered.load(Ordering::Relaxed) == 0 {
             let _ = std::fs::remove_file(&output_path);
             return Err(format!(
@@ -553,8 +539,6 @@ impl Export {
                 &ExportProgressMessage::Completed { path: &output_path },
             )?;
         } else {
-            // Default callers pass no JSON flag; the resolved path is otherwise invisible (the
-            // tracing log below is gated behind --log-level), so emit it to stdout unconditionally.
             println!("Exported video to {}", output_path.display());
         }
 
@@ -784,11 +768,6 @@ fn parse_tracks(
     Ok(tracks)
 }
 
-/// Remux a recording left as fragments (status `NeedsRemux`) into a progressive `display.mp4` before
-/// export, reusing the shared `RecoveryManager`. A graceful `frameever record` stop already remuxes in
-/// `finalize`, so this only fires for recordings interrupted before that (e.g. a killed worker);
-/// without it the exporter fails trying to open a fragment directory as a video. No-op for recordings
-/// that are already progressive.
 async fn hold_project_for_reading(
     project_path: PathBuf,
 ) -> Result<Option<frameever_recording::upload_resume::UploadLock>, String> {
@@ -819,7 +798,7 @@ async fn prepare_instant_output(project_path: PathBuf) -> Result<PathBuf, String
         let ownership = frameever_recording::upload_resume::UploadLock::acquire(&project_path).map_err(
             |error| {
                 format!(
-                    "Instant output needs repair, but upload ownership is unavailable: {error}; local recording retained"
+                    "Instant output needs repair, but the recording is in use: {error}; local recording retained"
                 )
             },
         )?;
@@ -863,11 +842,11 @@ fn completed_instant_output(project_path: &Path) -> Result<Option<PathBuf>, Stri
         let path = project_path.join(name);
         if let Some(metadata) = instant_input_metadata(&path)? {
             if !metadata.is_file() || metadata.len() > 65536 {
-                return Err("Invalid Instant upload intent; local recording retained".into());
+                return Err("Invalid Instant audio request file; local recording retained".into());
             }
             let intent: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&path).map_err(|error| error.to_string())?)
-                    .map_err(|error| format!("Invalid Instant upload intent: {error}"))?;
+                    .map_err(|error| format!("Invalid Instant audio request file: {error}"))?;
             if let Some(value) = intent.get(field).filter(|value| !value.is_null()) {
                 required_audio |= value
                     .as_bool()
@@ -1071,8 +1050,6 @@ fn export_project_config(project_path: &Path, meta: &RecordingMeta) -> ProjectCo
     }
 }
 
-/// Render a project to its default output path with default settings (mp4, 1080p60, Maximum). Used by
-/// `cap upload --export` to glue record -> export -> upload into one step.
 pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, String> {
     let settings = settings_from_flags(&ExportFlags::default())?;
     ensure_remuxed(project_path.clone()).await?;
@@ -1103,9 +1080,6 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
 
     let output_path = exporter.export(on_progress).await?;
 
-    // Same 0-frame guard as Export::run_inner: a recording with missing media renders an empty,
-    // unplayable file that otherwise "succeeds", and `cap upload --export` would sign + upload it and
-    // hand back a valid-looking link. Fail loudly and remove the artifact instead.
     if total_frames > 0 && rendered.load(Ordering::Relaxed) == 0 {
         let _ = std::fs::remove_file(&output_path);
         return Err(format!(
@@ -1578,7 +1552,7 @@ mod tests {
         let error = prepare_instant_output(project.path().to_path_buf())
             .await
             .unwrap_err();
-        assert!(error.contains("Another upload owns this recording"));
+        assert!(error.contains("Another process has this recording open"));
         assert_eq!(std::fs::read(&output).unwrap(), before);
         assert!(!project.path().join(".recovery.lock").exists());
     }

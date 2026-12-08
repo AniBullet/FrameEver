@@ -1,10 +1,6 @@
 use std::{
-    io::{BufRead, BufReader, Write},
     path::Path,
     process::{Command, Output, Stdio},
-    sync::mpsc,
-    thread,
-    time::Duration,
 };
 
 use serde_json::Value;
@@ -77,7 +73,6 @@ fn help_succeeds_and_lists_commands() {
         "screenshot",
         "recordings",
         "update",
-        "mcp",
         "agents",
         "targets",
         "doctor",
@@ -124,7 +119,6 @@ fn subcommand_help_succeeds() {
         "screenshot",
         "recordings",
         "update",
-        "mcp",
         "agents",
         "targets",
         "doctor",
@@ -893,7 +887,7 @@ fn guide_json_is_parseable_and_self_describing() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let json = parse_json(&output);
     assert_eq!(json["binary"], "frameever");
-    assert_eq!(json["schemaVersion"], 3);
+    assert_eq!(json["schemaVersion"], 4);
     assert!(json["commands"].is_array());
     assert!(json["env"].is_array());
     assert!(json["outputConvention"].is_object());
@@ -903,8 +897,8 @@ fn guide_json_is_parseable_and_self_describing() {
         "record stop",
         "export",
         "screenshot",
-        "mcp serve",
         "agents install",
+        "agents remove",
         "recordings list",
         "project validate",
         "automations list",
@@ -932,58 +926,69 @@ fn guide_json_is_parseable_and_self_describing() {
 #[test]
 fn agent_installer_dry_run_is_machine_readable() {
     let home = tempfile::tempdir().unwrap();
-    let codex_home = home.path().join(".codex");
     let output = frameever()
         .args([
             "agents",
             "install",
             "--target",
-            "codex",
-            "--component",
-            "all",
+            "claude",
             "--dry-run",
-            "--yes",
             "--format",
             "json",
         ])
-        .env("CODEX_HOME", &codex_home)
+        .env("FRAMEEVER_AGENT_HOME", home.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let json = parse_json(&output);
-    assert_eq!(json["target"], "codex");
+    assert_eq!(json["target"], "claude");
     assert_eq!(json["dryRun"], true);
     assert_eq!(json["applied"], false);
     let changes = json["changes"].as_array().unwrap();
-    let count = |component: &str| {
-        changes
-            .iter()
-            .filter(|change| change["component"] == component)
-            .count()
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["action"], "create");
+    assert!(
+        changes[0]["path"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .ends_with(".claude/skills/frameever/SKILL.md")
+    );
+    assert!(!home.path().join(".claude").exists());
+}
+
+#[test]
+fn agent_installer_installs_and_removes_one_skill_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let skill = home.path().join(".claude/skills/frameever/SKILL.md");
+    let agents = |command: &str| {
+        frameever()
+            .args(["agents", command, "--target", "claude", "--yes", "--json"])
+            .env("FRAMEEVER_AGENT_HOME", home.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
     };
-    assert_eq!(count("mcp"), 1);
-    assert!(count("skill") >= 1);
-    assert_eq!(count("mcp") + count("skill"), changes.len());
-    assert!(!codex_home.exists());
+    let installed = agents("install");
+    assert!(installed.status.success(), "stderr: {}", stderr(&installed));
+    assert_eq!(parse_json(&installed)["applied"], true);
+    assert!(
+        std::fs::read_to_string(&skill)
+            .unwrap()
+            .starts_with("---\nname: frameever\n")
+    );
+    let removed = agents("remove");
+    assert!(removed.status.success(), "stderr: {}", stderr(&removed));
+    assert!(!skill.exists());
 }
 
 #[test]
 fn agent_installer_emits_json_error_without_confirmation() {
     let home = tempfile::tempdir().unwrap();
     let installer_output = frameever()
-        .args([
-            "agents",
-            "install",
-            "--target",
-            "codex",
-            "--component",
-            "skill",
-            "--format",
-            "json",
-        ])
-        .env("HOME", home.path())
-        .env("CODEX_HOME", home.path().join(".codex"))
+        .args(["agents", "install", "--target", "codex", "--format", "json"])
+        .env("FRAMEEVER_AGENT_HOME", home.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -992,81 +997,157 @@ fn agent_installer_emits_json_error_without_confirmation() {
 }
 
 #[test]
-fn mcp_stdout_is_protocol_only_and_exposes_expected_tools() {
-    let mut child = frameever()
-        .args(["mcp", "serve"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("failed to start MCP server");
-    let stdout = child.stdout.take().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            if sender.send(line).is_err() {
-                break;
+fn mcp_is_gone_from_the_cli() {
+    let output = run(&["mcp", "serve"]);
+    assert_eq!(output.status.code(), Some(2));
+    let component = run(&[
+        "agents",
+        "install",
+        "--target",
+        "claude",
+        "--component",
+        "skill",
+    ]);
+    assert_eq!(component.status.code(), Some(2));
+    let guide = stdout(&run(&["guide", "--json"])).to_lowercase();
+    let help = stdout(&run(&["--help"])).to_lowercase();
+    assert!(!guide.contains("mcp") && !help.contains("mcp"));
+}
+
+fn help_text(words: &[&str]) -> Option<String> {
+    let mut arguments = words.to_vec();
+    arguments.push("--help");
+    let output = run(&arguments);
+    output
+        .status
+        .success()
+        .then(|| format!("{}{}", stdout(&output), stderr(&output)))
+}
+
+fn all_help_texts() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut pending: Vec<Vec<String>> = vec![Vec::new()];
+    while let Some(words) = pending.pop() {
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        let text = help_text(&refs).expect("help renders");
+        let mut in_commands = false;
+        for line in text.lines() {
+            if line.starts_with("Commands:") {
+                in_commands = true;
+                continue;
+            }
+            if in_commands && !line.starts_with("  ") {
+                in_commands = false;
+            }
+            if in_commands
+                && let Some(name) = line.split_whitespace().next()
+                && name != "help"
+            {
+                let mut next = words.clone();
+                next.push(name.to_string());
+                pending.push(next);
             }
         }
-    });
-    let mut stdin = child.stdin.take().unwrap();
-    for message in [
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": { "name": "frameever-test", "version": "1" }
-            }
-        }),
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized",
-            "params": {}
-        }),
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/list",
-            "params": {}
-        }),
-    ] {
-        writeln!(stdin, "{message}").unwrap();
+        found.push((format!("frameever {}", words.join(" ")), text));
     }
-    stdin.flush().unwrap();
-    let initialize = receiver.recv_timeout(Duration::from_secs(10));
-    let tools = receiver.recv_timeout(Duration::from_secs(10));
-    let _ = child.kill();
-    let _ = child.wait();
+    found
+}
 
-    let initialize: Value = serde_json::from_str(&initialize.unwrap().unwrap()).unwrap();
-    assert_eq!(initialize["id"], 1);
-    assert_eq!(initialize["result"]["serverInfo"]["name"], "frameever");
-    let tools: Value = serde_json::from_str(&tools.unwrap().unwrap()).unwrap();
-    assert_eq!(tools["id"], 2);
-    let mut names: Vec<&str> = tools["result"]["tools"]
+fn guide_commands() -> Vec<String> {
+    let guide = parse_json(&run(&["guide", "--json"]));
+    guide["commands"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "doctor",
-            "export",
-            "project_validate",
-            "record_start",
-            "record_status",
-            "record_stop",
-            "recordings_list",
-            "screenshot",
-            "targets",
-        ]
-    );
+        .flat_map(|entry| {
+            let command = entry["command"].as_str().unwrap();
+            let mut words: Vec<&str> = command.split(' ').collect();
+            let last = words.pop().unwrap();
+            last.split('|')
+                .map(|alternative| {
+                    let mut all = words.clone();
+                    all.push(alternative);
+                    all.join(" ")
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn skill_names_only_commands_and_flags_the_cli_has() {
+    let skill = include_str!("../skill/frameever/SKILL.md");
+    let listed = guide_commands();
+    let mut checked = 0;
+    for line in skill.lines() {
+        let Some(start) = line.find("frameever ") else {
+            continue;
+        };
+        let tokens: Vec<&str> = line[start..]
+            .split(|c: char| c.is_whitespace() || c == '`')
+            .filter(|token| !token.is_empty())
+            .collect();
+        let words: Vec<&str> = tokens[1..]
+            .iter()
+            .copied()
+            .take_while(|token| {
+                token.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !token.starts_with('-')
+            })
+            .collect();
+        if words.is_empty() {
+            continue;
+        }
+        let joined = words.join(" ");
+        let named = format!("frameever {joined}");
+        let in_guide = listed
+            .iter()
+            .any(|command| *command == joined || command.starts_with(&format!("{joined} ")));
+        assert!(
+            in_guide,
+            "skill names `{named}` which `frameever guide` does not list"
+        );
+        let help = help_text(&words).unwrap_or_else(|| panic!("`{named} --help` failed"));
+        for flag in tokens.iter().filter(|token| token.starts_with("--")) {
+            let flag = flag.trim_end_matches([',', '.', ';', ')']);
+            assert!(
+                help.contains(flag),
+                "skill names {flag} which `{named}` lacks"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked >= 8, "checked only {checked} commands");
+    let everything: String = all_help_texts().into_iter().map(|(_, text)| text).collect();
+    for span in skill.split('`').skip(1).step_by(2) {
+        for flag in span
+            .split_whitespace()
+            .filter(|part| part.starts_with("--"))
+        {
+            assert!(
+                everything.contains(flag),
+                "skill names {flag} which no command has"
+            );
+        }
+    }
+}
+
+#[test]
+fn cli_text_has_no_cap_upload_or_sharing_wording() {
+    let guide = stdout(&run(&["guide", "--json"]));
+    let mut texts = vec![("guide --json".to_string(), guide)];
+    texts.extend(all_help_texts());
+    for (name, text) in texts {
+        let lower = text.to_lowercase();
+        for word in lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
+            let banned = word == "cap"
+                || word.starts_with("cap-")
+                || word.contains("upload")
+                || word == "share"
+                || word == "shared"
+                || word == "sharing";
+            assert!(!banned, "`{name}` contains \"{word}\"");
+        }
+    }
 }
 
 #[test]

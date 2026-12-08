@@ -5,14 +5,6 @@ SetCompressorDictSize 128
 
 SetFont /LANG=2052 "Microsoft YaHei UI" 9
 
-!macro EndFrameEverMcpServers
-  Push $0
-  System::Call 'kernel32::SetEnvironmentVariable(t "FRAMEEVER_INSTALL_DIR", t "$INSTDIR")i'
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$cli = Join-Path $$env:FRAMEEVER_INSTALL_DIR 'frameever-cli.exe'; Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq 'frameever-cli.exe' -and $$_.ExecutablePath -eq $$cli -and $$_.CommandLine -match '\smcp\s+serve(\s|$$)' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $$_.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }"`
-  Pop $0
-  Pop $0
-!macroend
-
 LangString FrameEverToolsRunning 1033 "FrameEver's command line tool is still running, for example a recording started with frameever record or an export. Stop it, then click Retry."
 LangString FrameEverToolsRunning 2052 "帧刻的命令行工具仍在运行，例如用 frameever record 开始的录制或导出。请先停止它，然后点击“重试”。"
 LangString FrameEverNotUpdated 1033 "FrameEver was not updated because its command line tool is still running."
@@ -51,12 +43,10 @@ LangString FrameEverNotUninstalled 2052 "命令行工具仍在运行，帧刻未
 ; the shared FFmpeg DLLs locked and stop the update with a file-in-use error.
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro CheckIfAppIsRunning "cap-gpui.exe" "${PRODUCTNAME}"
-  !insertmacro EndFrameEverMcpServers
   !insertmacro WaitForFrameEverCommandLineTools "$(FrameEverNotUpdated)"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro EndFrameEverMcpServers
   !insertmacro WaitForFrameEverCommandLineTools "$(FrameEverNotUninstalled)"
 !macroend
 
