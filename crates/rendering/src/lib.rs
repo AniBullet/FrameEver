@@ -584,6 +584,10 @@ pub struct SegmentVideoPaths {
 }
 
 impl RecordingSegmentDecoders {
+    pub fn has_camera(&self) -> bool {
+        self.camera.is_some()
+    }
+
     pub async fn new(
         _recording_meta: &RecordingMeta,
         meta: &StudioRecordingMeta,
@@ -1142,6 +1146,10 @@ pub async fn render_video_to_channel(
                 &segment.cursor,
                 duration,
                 constants.options.screen_size,
+                constants
+                    .options
+                    .camera_size
+                    .filter(|_| segment.decoders.has_camera()),
                 recording_clip as u32,
             )
         })
@@ -1160,6 +1168,10 @@ pub async fn render_video_to_channel(
                         &segment.cursor,
                         duration,
                         constants.options.screen_size,
+                        constants
+                            .options
+                            .camera_size
+                            .filter(|_| segment.decoders.has_camera()),
                         recording_clip as u32,
                     )
                 })
@@ -1710,6 +1722,10 @@ pub async fn render_video_to_channel_nv12(
                 &segment.cursor,
                 duration,
                 constants.options.screen_size,
+                constants
+                    .options
+                    .camera_size
+                    .filter(|_| segment.decoders.has_camera()),
                 recording_clip as u32,
             )
         })
@@ -1728,6 +1744,10 @@ pub async fn render_video_to_channel_nv12(
                         &segment.cursor,
                         duration,
                         constants.options.screen_size,
+                        constants
+                            .options
+                            .camera_size
+                            .filter(|_| segment.decoders.has_camera()),
                         recording_clip as u32,
                     )
                 })
@@ -3166,6 +3186,41 @@ fn inset_crop_bounds(bounds: [f32; 4], frame_size: [f32; 2], inset: f32) -> [f32
 
 /// Top-left of the camera rect in output px. `manual_position` (normalized
 /// center, clamped fully in-frame) overrides the corner/edge `position` enum.
+fn camera_bubble_size(
+    shape: CameraShape,
+    aspect: f32,
+    min_axis: f32,
+    scale: f32,
+    camera_padding: f32,
+) -> [f32; 2] {
+    match shape {
+        CameraShape::Source => {
+            if aspect >= 1.0 {
+                [
+                    (min_axis * scale + camera_padding) * aspect,
+                    min_axis * scale + camera_padding,
+                ]
+            } else {
+                [
+                    min_axis * scale + camera_padding,
+                    (min_axis * scale + camera_padding) / aspect,
+                ]
+            }
+        }
+        CameraShape::Square => [
+            min_axis * scale + camera_padding,
+            min_axis * scale + camera_padding,
+        ],
+    }
+}
+
+fn camera_source_aspect(camera: &Camera, frame_size: [f32; 2]) -> f32 {
+    camera
+        .aspect_ratio
+        .filter(|aspect| aspect.is_finite() && *aspect > 0.)
+        .map_or(frame_size[0] / frame_size[1], |aspect| aspect as f32)
+}
+
 fn compute_camera_position(
     camera: &Camera,
     output_size: [f32; 2],
@@ -4078,6 +4133,24 @@ impl ProjectUniforms {
         Self::display_layout_in_box(options, project, output_size, base)
     }
 
+    fn styled_or_base_display_layout(
+        options: &RenderOptions,
+        base: &ProjectConfiguration,
+        styled: &ProjectConfiguration,
+        output_size: (u32, u32),
+        resolution_base: XY<u32>,
+    ) -> DisplayLayout {
+        let has_layout_override = Self::get_crop(options, base).size
+            != Self::get_crop(options, styled).size
+            || base.background.padding != styled.background.padding
+            || base.background.padding_mode != styled.background.padding_mode;
+        if has_layout_override {
+            Self::styled_display_layout(options, styled, output_size, resolution_base)
+        } else {
+            Self::display_layout(options, styled, resolution_base)
+        }
+    }
+
     fn styled_display_layout(
         options: &RenderOptions,
         project: &ProjectConfiguration,
@@ -4597,20 +4670,15 @@ impl ProjectUniforms {
         let frame_time = timeline_time as f32;
         let cursor_clip_visibility = project.cursor_visibility_at(timeline_time) as f32;
         let camera_only_padding = project.camera_only_padding_at(timeline_time);
-        let base_crop = Self::get_crop(options, project);
-        let base_padding = project.background.padding;
-        let base_padding_mode = project.background.padding_mode;
         let styled_project = project.style_at(timeline_time);
+        let display_layout = Self::styled_or_base_display_layout(
+            options,
+            project,
+            styled_project.as_ref(),
+            output_size,
+            resolution_base,
+        );
         let project = styled_project.as_ref();
-        let styled_crop = Self::get_crop(options, project);
-        let has_layout_override = base_crop.size != styled_crop.size
-            || base_padding != project.background.padding
-            || base_padding_mode != project.background.padding_mode;
-        let display_layout = if has_layout_override {
-            Self::styled_display_layout(options, project, output_size, resolution_base)
-        } else {
-            Self::display_layout(options, project, resolution_base)
-        };
         let prev_frame_time = if frame_number == 0 {
             0.0
         } else {
@@ -5369,29 +5437,15 @@ impl ProjectUniforms {
                 let prev_zoomed_size =
                     Self::camera_zoom_factor(&prev_zoom, &prev_scene, base_size, scale_during_zoom);
 
-                let aspect = project
-                    .camera
-                    .aspect_ratio
-                    .filter(|aspect| aspect.is_finite() && *aspect > 0.)
-                    .map_or(frame_size[0] / frame_size[1], |aspect| aspect as f32);
-                let camera_size_for = |scale: f32| match project.camera.shape {
-                    CameraShape::Source => {
-                        if aspect >= 1.0 {
-                            [
-                                (min_axis * scale + camera_padding) * aspect,
-                                min_axis * scale + camera_padding,
-                            ]
-                        } else {
-                            [
-                                min_axis * scale + camera_padding,
-                                (min_axis * scale + camera_padding) / aspect,
-                            ]
-                        }
-                    }
-                    CameraShape::Square => [
-                        min_axis * scale + camera_padding,
-                        min_axis * scale + camera_padding,
-                    ],
+                let aspect = camera_source_aspect(&project.camera, frame_size);
+                let camera_size_for = |scale: f32| {
+                    camera_bubble_size(
+                        project.camera.shape,
+                        aspect,
+                        min_axis,
+                        scale,
+                        camera_padding,
+                    )
                 };
 
                 let size = camera_size_for(zoomed_size);

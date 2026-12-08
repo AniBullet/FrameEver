@@ -405,6 +405,10 @@ async fn render_source_frame(
         segment_media.cursor,
         total_duration,
         render_constants.options.screen_size,
+        render_constants
+            .options
+            .camera_size
+            .filter(|_| segment_media.decoders.has_camera()),
         segment.recording_clip,
     );
     zoom_timeline.ensure_precomputed_until((frame_number as f32 + 1.0) / fps as f32);
@@ -466,6 +470,10 @@ async fn render_source_frame(
             outgoing_media.cursor,
             total_duration,
             render_constants.options.screen_size,
+            render_constants
+                .options
+                .camera_size
+                .filter(|_| outgoing_media.decoders.has_camera()),
             outgoing.segment.recording_clip,
         );
         outgoing_zoom.ensure_precomputed_until((frame_number as f32 + 1.0) / fps as f32);
