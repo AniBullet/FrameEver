@@ -4,14 +4,16 @@ use std::{
 };
 
 use frameever_project::{
-    ClickSpringConfig, CursorClickEvent, CursorConfiguration, CursorEvents, CursorMoveEvent,
-    ProjectConfiguration, XY,
+    ClickSpringConfig, CursorClickEvent, CursorConfiguration, CursorEvents, CursorFollow,
+    CursorMoveEvent, ProjectConfiguration, XY,
 };
 
 use crate::{
     Coord, RawDisplayUVSpace,
     spring_mass_damper::{SpringMassDamperSimulation, SpringMassDamperSimulationConfig},
 };
+
+mod trailing;
 
 const CLICK_LOOKAHEAD_TARGET_MS: f64 = 500.0;
 const CLICK_SPRING_WINDOW_MS: f64 = 175.0;
@@ -21,6 +23,39 @@ const DECIMATE_FPS: f64 = 60.0;
 const DECIMATE_MIN_DIST_UV: f64 = 1.0 / 1920.0;
 const SIMULATION_STEP_MS: f64 = 1000.0 / 60.0;
 const SPRING_SETTLE_EXTRA_MS: f64 = 300.0;
+const MAX_CURSOR_EVENT_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+
+fn plausible_cursor_time(time_ms: f64) -> bool {
+    time_ms.is_finite() && time_ms.abs() <= MAX_CURSOR_EVENT_MS
+}
+
+fn bounded_cursor_events(cursor: &CursorEvents) -> Cow<'_, CursorEvents> {
+    if cursor
+        .moves
+        .iter()
+        .all(|event| plausible_cursor_time(event.time_ms))
+        && cursor
+            .clicks
+            .iter()
+            .all(|event| plausible_cursor_time(event.time_ms))
+    {
+        return Cow::Borrowed(cursor);
+    }
+    Cow::Owned(CursorEvents {
+        moves: cursor
+            .moves
+            .iter()
+            .filter(|event| plausible_cursor_time(event.time_ms))
+            .cloned()
+            .collect(),
+        clicks: cursor
+            .clicks
+            .iter()
+            .filter(|event| plausible_cursor_time(event.time_ms))
+            .cloned()
+            .collect(),
+    })
+}
 /// Per-step one-pole coefficient for adapting the phase lead when the active
 /// spring profile changes; ~130ms time constant at the 60Hz simulation step,
 /// so profile switches ease in without popping the target.
@@ -266,6 +301,11 @@ pub fn interpolate_cursor_with_click_spring(
     let time_ms = (time_secs * 1000.0) as f64;
 
     if let Some(smoothing_config) = smoothing {
+        let bounded = bounded_cursor_events(cursor);
+        let cursor = bounded.as_ref();
+        if cursor.moves.is_empty() {
+            return None;
+        }
         let filtered_moves = filter_cursor_shake(&cursor.moves);
         let prepared_moves = decimate_cursor_moves(filtered_moves.as_ref());
         let timeline = build_smoothed_timeline(
@@ -340,7 +380,7 @@ fn interpolate_raw_cursor(
 const CURSOR_VARIANT_CACHE_CAPACITY: usize = 2;
 
 struct CursorTimelineVariant {
-    settings: [u32; 7],
+    settings: [u32; 9],
     timeline: Arc<PrecomputedCursorTimeline>,
 }
 
@@ -374,21 +414,41 @@ impl CursorEventOrder {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CursorAnchors {
-    Off,
-    Interactions,
-    InteractionsAndHover,
+pub struct CursorAnchors {
+    pub interaction: bool,
+    pub hover: bool,
+    pub follow: CursorFollow,
 }
 
 impl CursorAnchors {
+    pub const OFF: Self = Self {
+        interaction: false,
+        hover: false,
+        follow: CursorFollow::OnPointer,
+    };
+    pub const INTERACTIONS: Self = Self {
+        interaction: true,
+        ..Self::OFF
+    };
+    pub const INTERACTIONS_AND_HOVER: Self = Self {
+        hover: true,
+        ..Self::INTERACTIONS
+    };
+
     pub fn of(cursor: &CursorConfiguration) -> Self {
-        if cursor.follows_hover_highlights() {
-            Self::InteractionsAndHover
-        } else if cursor.interaction_anchors {
-            Self::Interactions
-        } else {
-            Self::Off
+        Self {
+            interaction: cursor.interaction_anchors,
+            hover: cursor.follows_hover_highlights(),
+            follow: cursor.follow,
         }
+    }
+
+    pub fn key(self) -> [u32; 3] {
+        [
+            u32::from(self.interaction),
+            u32::from(self.hover),
+            u32::from(self.follow == CursorFollow::Trailing),
+        ]
     }
 }
 
@@ -411,7 +471,7 @@ impl PrecomputedCursorTimeline {
             cursor,
             smoothing,
             click_spring,
-            CursorAnchors::Off,
+            CursorAnchors::OFF,
             Arc::default(),
         )
     }
@@ -443,7 +503,8 @@ impl PrecomputedCursorTimeline {
         hover_changes_ms: Arc<[f64]>,
     ) -> Self {
         let event_order = CursorEventOrder::new(cursor);
-        if cursor.moves.is_empty() || smoothing.is_none() {
+        let bounded = bounded_cursor_events(cursor);
+        if bounded.moves.is_empty() || smoothing.is_none() {
             return Self {
                 timeline: vec![],
                 raw_cursor: cursor.clone(),
@@ -455,13 +516,35 @@ impl PrecomputedCursorTimeline {
         }
 
         let smoothing_config = smoothing.unwrap();
+        let cursor = bounded.as_ref();
+        let hover_changes_ms = if hover_changes_ms
+            .iter()
+            .all(|&time| plausible_cursor_time(time))
+        {
+            hover_changes_ms
+        } else {
+            hover_changes_ms
+                .iter()
+                .copied()
+                .filter(|&time| plausible_cursor_time(time))
+                .collect()
+        };
         let filtered_moves = filter_cursor_shake(&cursor.moves);
         let prepared_moves = decimate_cursor_moves(filtered_moves.as_ref());
-        let followed_hover_changes_ms: &[f64] = match anchors {
-            CursorAnchors::InteractionsAndHover => &hover_changes_ms,
-            CursorAnchors::Off | CursorAnchors::Interactions => &[],
+        let followed_hover_changes_ms: &[f64] = if anchors.hover {
+            &hover_changes_ms
+        } else {
+            &[]
         };
-        let timeline = if anchors != CursorAnchors::Off {
+        let timeline = if anchors.follow == CursorFollow::Trailing {
+            trailing::build_trailing_timeline(
+                cursor,
+                &cursor.moves,
+                smoothing_config,
+                anchors.interaction,
+                followed_hover_changes_ms,
+            )
+        } else if anchors.interaction {
             let with_drag_samples = keep_drag_samples(&cursor.moves, &cursor.clicks);
             build_anchored_timeline(
                 cursor,
@@ -505,7 +588,9 @@ impl PrecomputedCursorTimeline {
             click_spring.tension.to_bits(),
             click_spring.mass.to_bits(),
             click_spring.friction.to_bits(),
-            anchors as u32,
+            anchors.key()[0],
+            anchors.key()[1],
+            anchors.key()[2],
         ];
         let mut variants = self.variants.lock().unwrap();
         if let Some(index) = variants.iter().position(|entry| entry.settings == settings) {
@@ -1417,6 +1502,183 @@ mod tests {
     }
 
     #[test]
+    fn a_trailing_cursor_reaches_every_click_position_at_the_click_time() {
+        let targets = [
+            (0.12, 0.2),
+            (0.88, 0.25),
+            (0.5, 0.5),
+            (0.992, 0.5),
+            (0.02, 0.02),
+            (0.3, 0.9),
+            (0.7, 0.8),
+            (0.45, 0.15),
+            (0.46, 0.17),
+            (0.9, 0.95),
+        ];
+        let mut moves = vec![cursor_move(0.0, 0.5, 0.5)];
+        let mut clicks = Vec::new();
+        let mut presses = Vec::new();
+        let mut at = (0.5, 0.5);
+        let mut time = 0.0;
+        for (index, &target) in targets.iter().enumerate() {
+            time += 250.0 + index as f64 * 40.0;
+            let glide_ms = 120.0 + 70.0 * (index % 4) as f64;
+            let steps = (glide_ms / 8.0).ceil() as usize;
+            for step in 1..=steps {
+                let u = step as f64 / steps as f64;
+                moves.push(cursor_move(
+                    time + glide_ms * u,
+                    at.0 + (target.0 - at.0) * u,
+                    at.1 + (target.1 - at.1) * u,
+                ));
+            }
+            time += glide_ms + 30.0 + 25.0 * index as f64;
+            clicks.push(click_event(time, true));
+            clicks.push(click_event(time + 70.0, false));
+            presses.push((time, target));
+            presses.push((time + 70.0, target));
+            at = target;
+            time += 200.0;
+        }
+        let cursor = CursorEvents { moves, clicks };
+        let timeline = PrecomputedCursorTimeline::new_with_anchors(
+            &cursor,
+            Some(SpringMassDamperSimulationConfig {
+                tension: 125.0,
+                mass: 1.5,
+                friction: 12.0,
+            }),
+            None,
+            CursorAnchors {
+                follow: CursorFollow::Trailing,
+                ..CursorAnchors::INTERACTIONS
+            },
+            Arc::default(),
+        );
+        for (time_ms, target) in presses {
+            let drawn = timeline.interpolate((time_ms / 1000.0) as f32).unwrap();
+            let error_pt = ((drawn.position.coord.x - target.0) * 1512.0)
+                .hypot((drawn.position.coord.y - target.1) * 982.0);
+            assert!(
+                error_pt < 0.1,
+                "{error_pt} pt off the click at {time_ms} ms on {target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cursor_time_far_past_any_recording_stays_cheap_and_changes_nothing() {
+        let cursor = CursorEvents {
+            moves: (0..200)
+                .map(|index| cursor_move(index as f64 * 25.0, 0.2 + index as f64 * 0.003, 0.4))
+                .collect(),
+            clicks: vec![click_event(2000.0, true), click_event(2080.0, false)],
+        };
+        let mut absurd = cursor.clone();
+        absurd.moves.push(cursor_move(1e15, 0.9, 0.9));
+        absurd.moves.push(cursor_move(-1e15, 0.1, 0.1));
+        absurd.clicks.push(click_event(1e11, true));
+        let smoothing = Some(SpringMassDamperSimulationConfig {
+            tension: 125.0,
+            mass: 1.5,
+            friction: 12.0,
+        });
+        for follow in [CursorFollow::OnPointer, CursorFollow::Trailing] {
+            for interaction in [false, true] {
+                let anchors = CursorAnchors {
+                    interaction,
+                    hover: interaction,
+                    follow,
+                };
+                let started = std::time::Instant::now();
+                let built = PrecomputedCursorTimeline::new_with_anchors(
+                    &absurd,
+                    smoothing,
+                    None,
+                    anchors,
+                    Arc::from(vec![1e12, 1500.0]),
+                );
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(2),
+                    "{follow:?} {interaction}"
+                );
+                let plain = PrecomputedCursorTimeline::new_with_anchors(
+                    &cursor,
+                    smoothing,
+                    None,
+                    anchors,
+                    Arc::from(vec![1500.0]),
+                );
+                assert_eq!(built.timeline.len(), plain.timeline.len());
+                for (a, b) in built.timeline.iter().zip(&plain.timeline) {
+                    assert_eq!(a.time.to_bits(), b.time.to_bits());
+                    assert_eq!(a.position.x.to_bits(), b.position.x.to_bits());
+                    assert_eq!(a.position.y.to_bits(), b.position.y.to_bits());
+                }
+            }
+        }
+        let started = std::time::Instant::now();
+        assert!(interpolate_cursor(&absurd, 1.0, smoothing).is_some());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    #[ignore = "benchmark; run with --optimized --ignored --nocapture"]
+    fn benchmark_trailing_timeline_build() {
+        for minutes in [10.0, 60.0] {
+            let mut moves = Vec::new();
+            let mut clicks = Vec::new();
+            let mut time = 0.0;
+            let mut index = 0u32;
+            while time < minutes * 60_000.0 {
+                let from = (
+                    0.1 + 0.8 * f64::from((index * 37) % 100) / 100.0,
+                    0.1 + 0.8 * f64::from((index * 53) % 100) / 100.0,
+                );
+                let to = (
+                    0.1 + 0.8 * f64::from(((index + 1) * 37) % 100) / 100.0,
+                    0.1 + 0.8 * f64::from(((index + 1) * 53) % 100) / 100.0,
+                );
+                for step in 0..60 {
+                    let u = f64::from(step) / 59.0;
+                    moves.push(cursor_move(
+                        time + f64::from(step) * 8.0,
+                        from.0 + (to.0 - from.0) * u,
+                        from.1 + (to.1 - from.1) * u,
+                    ));
+                }
+                time += 480.0 + 700.0;
+                clicks.push(click_event(time, true));
+                clicks.push(click_event(time + 80.0, false));
+                time += 1500.0;
+                index += 1;
+            }
+            let cursor = CursorEvents { moves, clicks };
+            let started = std::time::Instant::now();
+            let timeline = PrecomputedCursorTimeline::new_with_anchors(
+                &cursor,
+                Some(SpringMassDamperSimulationConfig {
+                    tension: 125.0,
+                    mass: 1.5,
+                    friction: 12.0,
+                }),
+                None,
+                CursorAnchors {
+                    follow: CursorFollow::Trailing,
+                    ..CursorAnchors::INTERACTIONS
+                },
+                Arc::default(),
+            );
+            println!(
+                "{minutes} min, {} clicks: {} events in {:?}",
+                cursor.clicks.len() / 2,
+                timeline.timeline.len(),
+                started.elapsed()
+            );
+        }
+    }
+
+    #[test]
     fn decimate_thins_burst_moves() {
         let moves: Vec<_> = (0..20)
             .map(|i| cursor_move(i as f64 * 2.0, 0.5 + i as f64 * 1e-6, 0.5))
@@ -2117,7 +2379,7 @@ mod tests {
                 4 => click.mass += 0.5,
                 _ => click.friction += 10.0,
             }
-            let variant = base.cached_variant(&cursor, smoothing, click, CursorAnchors::Off);
+            let variant = base.cached_variant(&cursor, smoothing, click, CursorAnchors::OFF);
             for time in [-0.1, 0.0, 0.175, 0.5, 1.0, 1.5, 2.9, 3.5] {
                 assert_position_bits(
                     interpolate_cursor_with_click_spring(
@@ -2129,7 +2391,7 @@ mod tests {
                     variant.interpolate(time),
                 );
             }
-            let reused = base.cached_variant(&cursor, smoothing, click, CursorAnchors::Off);
+            let reused = base.cached_variant(&cursor, smoothing, click, CursorAnchors::OFF);
             assert!(Arc::ptr_eq(&variant, &reused));
         }
         assert!(base.raw_cursor.moves.is_empty());
@@ -2151,15 +2413,15 @@ mod tests {
             tension: 1100.0,
             ..a
         };
-        let first = base.cached_variant(&cursor, a, click, CursorAnchors::Off);
-        let second = base.cached_variant(&cursor, b, click, CursorAnchors::Off);
+        let first = base.cached_variant(&cursor, a, click, CursorAnchors::OFF);
+        let second = base.cached_variant(&cursor, b, click, CursorAnchors::OFF);
         let old_second = Arc::downgrade(&second);
         drop(second);
         assert!(Arc::ptr_eq(
             &first,
-            &base.cached_variant(&cursor, a, click, CursorAnchors::Off)
+            &base.cached_variant(&cursor, a, click, CursorAnchors::OFF)
         ));
-        let third = base.cached_variant(&cursor, c, click, CursorAnchors::Off);
+        let third = base.cached_variant(&cursor, c, click, CursorAnchors::OFF);
         assert!(old_second.upgrade().is_none());
         assert_eq!(
             base.variants.lock().unwrap().len(),
@@ -2167,12 +2429,12 @@ mod tests {
         );
         assert!(Arc::ptr_eq(
             &third,
-            &base.cached_variant(&cursor, c, click, CursorAnchors::Off)
+            &base.cached_variant(&cursor, c, click, CursorAnchors::OFF)
         ));
         assert_position_bits(original, base.interpolate(0.8));
         let first_output = first.interpolate(0.8);
         let weak_first = Arc::downgrade(&first);
-        drop(base.cached_variant(&cursor, b, click, CursorAnchors::Off));
+        drop(base.cached_variant(&cursor, b, click, CursorAnchors::OFF));
         assert_eq!(Arc::strong_count(&first), 1);
         assert_position_bits(first_output, first.interpolate(0.8));
         drop(first);
@@ -2195,8 +2457,8 @@ mod tests {
             ..DEFAULT_CLICK_SPRING
         };
         let click = ClickSpringConfig::default();
-        let av = a.cached_variant(&first, smoothing, click, CursorAnchors::Off);
-        let bv = b.cached_variant(&second, smoothing, click, CursorAnchors::Off);
+        let av = a.cached_variant(&first, smoothing, click, CursorAnchors::OFF);
+        let bv = b.cached_variant(&second, smoothing, click, CursorAnchors::OFF);
         assert!(!Arc::ptr_eq(&av, &bv));
         for time in [0.0, 0.2, 1.0, 1.9] {
             assert_position_bits(
@@ -2224,7 +2486,7 @@ mod tests {
                             &cursor,
                             DEFAULT_CLICK_SPRING,
                             ClickSpringConfig::default(),
-                            CursorAnchors::Off,
+                            CursorAnchors::OFF,
                         )
                     })
                 })
@@ -2765,9 +3027,9 @@ mod tests {
 
         fn timeline(cursor: &CursorEvents, anchors: bool) -> PrecomputedCursorTimeline {
             let anchors = if anchors {
-                CursorAnchors::Interactions
+                CursorAnchors::INTERACTIONS
             } else {
-                CursorAnchors::Off
+                CursorAnchors::OFF
             };
             timeline_with_hover(cursor, anchors, &[])
         }
@@ -2875,9 +3137,9 @@ mod tests {
                 ("flick", 600.0),
             ] {
                 let cursor = scenario(name);
-                let without = timeline_with_hover(&cursor, CursorAnchors::Interactions, &[time_ms]);
+                let without = timeline_with_hover(&cursor, CursorAnchors::INTERACTIONS, &[time_ms]);
                 let following =
-                    timeline_with_hover(&cursor, CursorAnchors::InteractionsAndHover, &[time_ms]);
+                    timeline_with_hover(&cursor, CursorAnchors::INTERACTIONS_AND_HOVER, &[time_ms]);
                 let missed = error(&cursor, &without, time_ms);
                 let met = error(&cursor, &following, time_ms);
                 assert!(missed > 4.0, "{name}: nothing to fix, {missed}");
@@ -2891,7 +3153,7 @@ mod tests {
         #[test]
         fn highlights_change_nothing_unless_the_cursor_follows_them() {
             let cursor = scenario("flick");
-            for anchors in [CursorAnchors::Off, CursorAnchors::Interactions] {
+            for anchors in [CursorAnchors::OFF, CursorAnchors::INTERACTIONS] {
                 let expected = timeline_with_hover(&cursor, anchors, &[]);
                 let actual = timeline_with_hover(&cursor, anchors, &[475.0, 900.0]);
                 for time in 0..=240 {
@@ -2908,7 +3170,7 @@ mod tests {
         #[test]
         fn highlights_outside_the_recorded_moves_are_ignored() {
             let cursor = scenario("flick");
-            let anchors = CursorAnchors::InteractionsAndHover;
+            let anchors = CursorAnchors::INTERACTIONS_AND_HOVER;
             let expected = timeline_with_hover(&cursor, anchors, &[]);
             let actual = timeline_with_hover(&cursor, anchors, &[-100.0, 99_000.0]);
             for time in 0..=240 {
@@ -2923,22 +3185,22 @@ mod tests {
             let smoothing = spring();
             let click = ClickSpringConfig::default();
             for base in [
-                timeline_with_hover(&cursor, CursorAnchors::Interactions, &[475.0]),
+                timeline_with_hover(&cursor, CursorAnchors::INTERACTIONS, &[475.0]),
                 PrecomputedCursorTimeline::new_with_anchors(
                     &cursor,
                     None,
                     None,
-                    CursorAnchors::Interactions,
+                    CursorAnchors::INTERACTIONS,
                     [475.0].as_slice().into(),
                 ),
             ] {
                 let plain =
-                    base.cached_variant(&cursor, smoothing, click, CursorAnchors::Interactions);
+                    base.cached_variant(&cursor, smoothing, click, CursorAnchors::INTERACTIONS);
                 let following = base.cached_variant(
                     &cursor,
                     smoothing,
                     click,
-                    CursorAnchors::InteractionsAndHover,
+                    CursorAnchors::INTERACTIONS_AND_HOVER,
                 );
                 assert!(error(&cursor, &plain, 475.0) > 4.0);
                 assert!(error(&cursor, &following, 475.0) <= 4.0);
@@ -2953,10 +3215,10 @@ mod tests {
                 cursor.hover_anchors = hover_anchors;
                 CursorAnchors::of(&cursor)
             };
-            assert_eq!(anchors(false, false), CursorAnchors::Off);
-            assert_eq!(anchors(false, true), CursorAnchors::Off);
-            assert_eq!(anchors(true, false), CursorAnchors::Interactions);
-            assert_eq!(anchors(true, true), CursorAnchors::InteractionsAndHover);
+            assert_eq!(anchors(false, false), CursorAnchors::OFF);
+            assert_eq!(anchors(false, true), CursorAnchors::OFF);
+            assert_eq!(anchors(true, false), CursorAnchors::INTERACTIONS);
+            assert_eq!(anchors(true, true), CursorAnchors::INTERACTIONS_AND_HOVER);
         }
 
         #[test]

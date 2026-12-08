@@ -81,8 +81,9 @@ async fn still_interrupted(
 
 pub(super) fn cursor_timeline_settings(
     cursor: &frameever_project::CursorConfiguration,
-) -> [u32; 8] {
+) -> [u32; 10] {
     let click_spring = cursor.click_spring_config();
+    let anchors = CursorAnchors::of(cursor).key();
     [
         u32::from(cursor.raw),
         cursor.tension.to_bits(),
@@ -91,7 +92,9 @@ pub(super) fn cursor_timeline_settings(
         click_spring.tension.to_bits(),
         click_spring.mass.to_bits(),
         click_spring.friction.to_bits(),
-        CursorAnchors::of(cursor) as u32,
+        anchors[0],
+        anchors[1],
+        anchors[2],
     ]
 }
 
@@ -110,7 +113,7 @@ struct PreviewCursorCacheEntry {
     recording_clip: u32,
     cursor: Arc<CursorEvents>,
     hover_changes_ms: Arc<[f64]>,
-    settings: [u32; 8],
+    settings: [u32; 10],
     timeline: Arc<PrecomputedCursorTimeline>,
 }
 
@@ -2255,6 +2258,14 @@ mod tests {
     use frameever_project::{
         AudioGapSummary, CursorClickEvent, CursorConfiguration, CursorMoveEvent,
     };
+
+    #[test]
+    fn changing_how_the_cursor_follows_rebuilds_its_timeline() {
+        let mut cursor = CursorConfiguration::default();
+        let on_pointer = cursor_timeline_settings(&cursor);
+        cursor.follow = frameever_project::CursorFollow::Trailing;
+        assert_ne!(cursor_timeline_settings(&cursor), on_pointer);
+    }
 
     fn scrub_request(frame: u32) -> PreviewRequest {
         Some((frame, 60, XY::new(960, 540)))
