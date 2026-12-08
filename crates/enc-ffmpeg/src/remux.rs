@@ -559,8 +559,17 @@ pub fn probe_video_seek_points(path: &Path, sample_count: usize) -> Result<(), S
     result
 }
 
+pub fn open_input_without_rate_analysis(
+    path: &Path,
+) -> Result<avformat::context::Input, ffmpeg::Error> {
+    let mut options = ffmpeg::Dictionary::new();
+    options.set("fpsprobesize", "0");
+    avformat::input_with_dictionary(path, options)
+}
+
 fn probe_video_can_decode_inner(path: &Path) -> Result<bool, String> {
-    let mut input = avformat::input(path).map_err(|e| format!("Failed to open file: {e}"))?;
+    let mut input =
+        open_input_without_rate_analysis(path).map_err(|e| format!("Failed to open file: {e}"))?;
 
     let input_stream = input
         .streams()
@@ -631,7 +640,7 @@ fn probe_video_can_decode_inner(path: &Path) -> Result<bool, String> {
 }
 
 fn probe_video_seek_points_inner(path: &Path, sample_count: usize) -> Result<(), String> {
-    let duration_us = avformat::input(path)
+    let duration_us = open_input_without_rate_analysis(path)
         .map_err(|e| format!("Failed to open file: {e}"))?
         .duration();
     let probe_points = build_seek_probe_positions(duration_us, sample_count);
@@ -704,7 +713,8 @@ fn seek_probe_worker_count(probes: usize) -> usize {
 }
 
 fn probe_video_seek_point_batch(path: &Path, probe_points: &[i64]) -> Result<(), String> {
-    let mut input = avformat::input(path).map_err(|e| format!("Failed to open file: {e}"))?;
+    let mut input =
+        open_input_without_rate_analysis(path).map_err(|e| format!("Failed to open file: {e}"))?;
 
     let (stream_index, decoder_ctx) = {
         let input_stream = input
@@ -857,7 +867,7 @@ pub fn get_media_duration(path: &Path) -> Option<Duration> {
 }
 
 fn get_media_duration_inner(path: &Path) -> Option<Duration> {
-    let input = avformat::input(path).ok()?;
+    let input = open_input_without_rate_analysis(path).ok()?;
     let duration_ts = input.duration();
     if duration_ts <= 0 {
         return None;
@@ -2195,6 +2205,35 @@ mod tests {
     }
 
     /// Up to `max` seconds either side of a frame's slot, uniformly.
+    #[test]
+    fn opening_without_rate_analysis_keeps_duration_and_stream_parameters() {
+        let dir = tempfile::tempdir().unwrap();
+        let timestamps: Vec<Duration> = (0..240u64)
+            .map(|i| {
+                let gap = if i % 37 == 3 { 0.012 } else { 0.0 };
+                Duration::from_secs_f64(i as f64 / 60.0 + gap + jitter(i, 0.003).abs())
+            })
+            .collect();
+        let path = encode_test_mp4(dir.path(), &timestamps);
+
+        let default = ffmpeg::format::input(&path).unwrap();
+        let fast = super::open_input_without_rate_analysis(&path).unwrap();
+        assert_eq!(fast.duration(), default.duration());
+        assert_eq!(fast.nb_streams(), default.nb_streams());
+        let (a, b) = (
+            default.streams().best(ffmpeg::media::Type::Video).unwrap(),
+            fast.streams().best(ffmpeg::media::Type::Video).unwrap(),
+        );
+        assert_eq!(b.duration(), a.duration());
+        assert_eq!(b.frames(), a.frames());
+        assert_eq!(b.avg_frame_rate(), a.avg_frame_rate());
+        assert_eq!(b.parameters().id(), a.parameters().id());
+        assert_eq!(
+            super::get_media_duration(&path),
+            Some(Duration::from_micros(default.duration() as u64))
+        );
+    }
+
     fn jitter(index: u64, max: f64) -> f64 {
         let mut x = index.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         x ^= x << 13;
