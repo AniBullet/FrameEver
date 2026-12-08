@@ -3126,6 +3126,8 @@ pub struct ProjectConfiguration {
     pub auto_zoom_version: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_zoom_pending: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub screen_motion_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_visuals: Option<Box<crate::AudioVisualsConfiguration>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3192,11 +3194,14 @@ impl Default for ProjectConfiguration {
             text_anim_version: TEXT_ANIM_VERSION,
             auto_zoom_version: 0,
             auto_zoom_pending: false,
+            screen_motion_version: 0,
             audio_visuals: None,
             camera_picture: None,
         }
     }
 }
+
+pub const SCREEN_MOTION_VERSION: u32 = 1;
 
 pub const NEW_PROJECT_ROUNDING: f64 = 5.5;
 
@@ -3213,6 +3218,7 @@ impl ProjectConfiguration {
         config.screen_movement_spring = ScreenMovementSpring::NEW_PROJECT;
         config.auto_zoom_version = crate::auto_zoom::AUTO_ZOOM_VERSION;
         config.auto_zoom_pending = true;
+        config.screen_motion_version = SCREEN_MOTION_VERSION;
         config
     }
 
@@ -3242,6 +3248,7 @@ impl ProjectConfiguration {
         preset.text_anim_version = self.text_anim_version;
         preset.auto_zoom_version = self.auto_zoom_version;
         preset.auto_zoom_pending = self.auto_zoom_pending;
+        preset.screen_motion_version = self.screen_motion_version;
         preset.overlay_order = self.overlay_order.clone();
         preset.input_display = self.input_display.clone();
         preset.enhance_quality = self.enhance_quality;
@@ -3811,6 +3818,24 @@ mod tests {
     }
 
     #[test]
+    fn new_projects_use_the_newer_screen_motion_and_saved_ones_keep_theirs() {
+        assert_eq!(
+            ProjectConfiguration::for_new_project().screen_motion_version,
+            SCREEN_MOTION_VERSION
+        );
+        let saved: ProjectConfiguration = serde_json::from_str("{}").unwrap();
+        assert_eq!(saved.screen_motion_version, 0);
+        let written = serde_json::to_value(&saved).unwrap();
+        assert!(written.get("screenMotionVersion").is_none());
+        let fresh = serde_json::to_value(ProjectConfiguration::for_new_project()).unwrap();
+        assert_eq!(fresh["screenMotionVersion"], 1);
+        let reloaded: ProjectConfiguration = serde_json::from_value(fresh).unwrap();
+        assert_eq!(reloaded.screen_motion_version, 1);
+        let styled = saved.with_preset(ProjectConfiguration::for_new_project());
+        assert_eq!(styled.screen_motion_version, 0);
+    }
+
+    #[test]
     fn new_projects_use_the_newer_auto_zoom_rules_and_saved_ones_keep_theirs() {
         assert_eq!(
             ProjectConfiguration::for_new_project().auto_zoom_version,
@@ -4045,6 +4070,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("autoZoomPending");
+        framing_reset
+            .as_object_mut()
+            .unwrap()
+            .remove("screenMotionVersion");
         assert_eq!(framing_reset, default);
     }
 
