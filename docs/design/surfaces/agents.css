@@ -1,0 +1,219 @@
+.stage {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	align-items: flex-start;
+}
+
+.stage figure {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.stage figcaption,
+.marker-row figcaption {
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+}
+
+.marker-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 24px;
+}
+
+.marker-row figure {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.opts-card {
+	width: 360px;
+	padding: 16px;
+	border-radius: var(--radius-lg);
+	background: var(--card);
+	border: 1px solid var(--border);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.opts-card .opt.locked {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.opt-wrap {
+	position: relative;
+}
+
+.opt-wrap .tooltip {
+	position: absolute;
+	left: 26px;
+	top: 100%;
+	margin-top: 4px;
+	white-space: nowrap;
+	z-index: 2;
+}
+
+.group-card {
+	width: 520px;
+	padding: 4px 16px 16px;
+	border-radius: var(--radius-lg);
+	background: var(--card);
+	border: 1px solid var(--border);
+}
+
+.group-card h3 {
+	margin: 12px 0 8px;
+	font-size: var(--text-small);
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+
+.set-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 0;
+	border-top: 1px solid var(--border);
+}
+
+.set-row:first-of-type {
+	border-top: 0;
+}
+
+.set-row .label {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.set-row small {
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+	line-height: var(--line-small);
+}
+
+.set-row .ctl {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+}
+
+.agent-line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 6px 0;
+}
+
+.agent-lines {
+	padding-bottom: 8px;
+}
+
+.status {
+	position: relative;
+	display: inline-flex;
+	color: var(--muted-foreground);
+}
+
+.status.on {
+	color: var(--success-text);
+}
+
+.status .tooltip {
+	position: absolute;
+	right: 0;
+	bottom: 100%;
+	margin-bottom: 6px;
+	white-space: nowrap;
+	z-index: 2;
+}
+
+.title-bar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+	border-radius: var(--radius-md);
+	background: var(--card);
+	border: 1px solid var(--border);
+}
+
+.title-bar .title-icon {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: var(--radius-md);
+	color: var(--muted-foreground);
+}
+
+.title-bar .title-icon:hover {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.title-bar .dot {
+	position: absolute;
+	top: 5px;
+	right: 5px;
+	width: 6px;
+	height: 6px;
+	border-radius: var(--radius-full);
+	background: var(--primary);
+}
+
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	margin-bottom: 12px;
+}
+
+.tool {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: var(--text-small);
+	color: var(--muted-foreground);
+}
+
+.inv-wrap {
+	overflow-x: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+}
+
+.inv {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--text-small);
+}
+
+.inv th,
+.inv td {
+	padding: 8px 12px;
+	text-align: left;
+	vertical-align: top;
+}
+
+.inv tr + tr th,
+.inv tr + tr td {
+	border-top: 1px solid var(--border);
+}
+
+.inv thead th {
+	color: var(--muted-foreground);
+	font-weight: 500;
+}

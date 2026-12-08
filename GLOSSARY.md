@@ -156,6 +156,16 @@ _Avoid_: Output folder
 FrameEver Converter, the separate program that brings older data (Cap-aniBullet 2.x or official Cap settings, projects, loose videos, screenshots and rules) into the storage folder as FrameEver projects; the only FrameEver code that understands older layouts.
 _Avoid_: 2.x import, migration, legacy scan
 
+## Agents
+
+**Agent**:
+An AI program such as Claude Code, Codex or Cursor that runs commands on the user's computer for them. FrameEver supports an agent through its skill and the `frameever` command, and no other way. The word stays English in Chinese text: AI agent.
+_Avoid_: AI assistant, AI 助手, AI 代理, bot
+
+**Skill**:
+The one file, SKILL.md in the open Agent Skills format, that tells an agent when to use the `frameever` command and sends it to `frameever guide --json`. Each agent gets one copy in the folder it reads; Settings › Advanced › Command line installs and removes it, and the installer's option (Let AI agents use FrameEver) asks the app to install it. The word stays English in Chinese text: skill.
+_Avoid_: Plugin, extension, MCP server (FrameEver has none), integration
+
 ## Codebase lineage
 
 **Upstream**:

@@ -23,6 +23,7 @@ window.FE = (() => {
 		["result-card", "Result card", "结果卡片", true],
 		["compression", "Compression", "压缩", true],
 		["updates", "Updates", "更新", true],
+		["agents", "AI agents", "AI agent", true],
 	];
 	const state = { ...defaults, at: "" };
 

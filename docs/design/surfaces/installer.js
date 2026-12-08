@@ -50,6 +50,7 @@ const s = {
 	desktop: true,
 	start: true,
 	path: true,
+	agents: true,
 	delSettings: false,
 	timer: null,
 	location: "C:\\Users\\you\\AppData\\Local\\FrameEver",
@@ -116,10 +117,12 @@ const logo = (size) =>
 	`<svg width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10.8" fill="#1F3FD8"/><rect x="9" y="25" width="30" height="7" rx="3.5" fill="#FFFDED"/><rect x="9" y="34" width="17" height="7" rx="3.5" fill="#87BFFF"/><circle cx="30.5" cy="13.5" r="9.5" fill="#fff"/><circle cx="30.5" cy="13.5" r="7.6" fill="#000F5C"/><circle cx="30.5" cy="13.5" r="6.1" fill="#FF3B30"/></svg>`;
 const check = (on) =>
 	`<span class="check ${on ? "on" : ""}">${icon("check", "sm")}</span>`;
-const option = (key, en, zh, noteEn, noteZh) =>
-	`<label class="opt" data-toggle="${key}" tabindex="0">${check(s[key])}<span>${L(en, zh)}${noteEn ? `<small>${L(noteEn, noteZh)}</small>` : ""}</span></label>`;
+const option = (key, en, zh, noteEn, noteZh) => {
+	const locked = key === "path" && s.agents;
+	return `<label class="opt${locked ? " locked" : ""}" data-toggle="${key}" tabindex="0" style="${locked ? "opacity:.6;cursor:default" : ""}">${check(s[key] || locked)}<span>${L(en, zh)}${noteEn ? `<small>${L(noteEn, noteZh)}</small>` : ""}</span></label>`;
+};
 const optionsBody = () =>
-	`<div class="opts"><div><div class="label">${L("Install location", "安装位置")}</div><div class="path"><label class="input${locationError() ? " invalid" : ""}"><input id="install-path" value="${escapeAttr(s.location)}" aria-label="Install location" spellcheck="false"></label><button class="btn">${L("Change…", "更改…")}</button></div><small id="install-path-line" style="margin-top:4px" class="tnum${locationError() ? " danger" : ""}">${locationLine()}</small></div>${option("desktop", "Desktop shortcut", "桌面快捷方式")}${option("start", "Start menu shortcut", "开始菜单快捷方式")}${option("path", "Add frameever to PATH", "把 frameever 加入 PATH", "Run the CLI from any terminal.", "在任意终端里运行 CLI。")}</div>`;
+	`<div class="opts"><div><div class="label">${L("Install location", "安装位置")}</div><div class="path"><label class="input${locationError() ? " invalid" : ""}"><input id="install-path" value="${escapeAttr(s.location)}" aria-label="Install location" spellcheck="false"></label><button class="btn">${L("Change…", "更改…")}</button></div><small id="install-path-line" style="margin-top:4px" class="tnum${locationError() ? " danger" : ""}">${locationLine()}</small></div>${option("desktop", "Desktop shortcut", "桌面快捷方式")}${option("start", "Start menu shortcut", "开始菜单快捷方式")}${option("path", "Add frameever to PATH", "把 frameever 加入 PATH", "Run the CLI from any terminal.", "在任意终端里运行 CLI。")}<span title="${pick("Installs the FrameEver skill; remove it in Settings", "安装 frameever skill，可在设置中移除")}">${option("agents", "Let AI agents use FrameEver", "让 AI agent 使用帧刻")}</span></div>`;
 const details = () =>
 	s.details
 		? '<div class="err fade">NSIS exit code 2 · %TEMP%\\frameever-setup\\install.log</div>'
@@ -319,8 +322,8 @@ const narrate = {
 		"按 Enter 就用默认值安装。选项在一次点击之内。没有许可页，也不问语言。",
 	],
 	options: [
-		"The window grows to fit the options and they fade in. Checkboxes, not switches: nothing happens until Install. The location can be typed or picked with Change…; space needed updates as it changes, and a path that can't be used says why in place of the space line and disables Install.",
-		"窗口长高到放下选项，选项淡入。用复选框而不是开关：按安装之前什么都不会发生。安装位置可以直接输入，也可以用“更改…”选；改位置时重新计算所需空间，用不了的路径会在空间那一行说明原因，并让安装按钮不可用。",
+		"The window grows to fit the options and they fade in. Checkboxes, not switches: nothing happens until Install. Let AI agents use FrameEver is on by default, has a tooltip, and keeps the PATH checkbox on and dimmed while it is on; the installer only records it and the app installs the skill on its next start (agents.html). The location can be typed or picked with Change…; space needed updates as it changes, and a path that can't be used says why in place of the space line and disables Install.",
+		"窗口长高到放下选项，选项淡入。用复选框而不是开关：按安装之前什么都不会发生。“让 AI agent 使用帧刻”默认勾选并带提示，勾选时 PATH 保持开启并变暗；安装器只记录选择，应用下次启动时安装 skill（agents.html）。安装位置可以直接输入，也可以用“更改…”选；改位置时重新计算所需空间，用不了的路径会在空间那一行说明原因，并让安装按钮不可用。",
 	],
 	installing: [
 		"The bar takes the button's place. Real percentage, one bar that never moves back. Close is off while files copy. At 100% FrameEver opens and this window goes.",
@@ -935,6 +938,7 @@ document.addEventListener("click", (event) => {
 	const toggleEl = event.target.closest("[data-toggle]");
 	if (toggleEl) {
 		event.preventDefault();
+		if (toggleEl.dataset.toggle === "path" && s.agents) return;
 		s[toggleEl.dataset.toggle] = !s[toggleEl.dataset.toggle];
 		draw();
 		return;

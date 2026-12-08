@@ -95,6 +95,7 @@ const DESIGN_PAGES = [
   { key: 'design-result-card', label: '结果卡片', path: 'docs\\design\\surfaces\\result-card.html' },
   { key: 'design-compression', label: '压缩', path: 'docs\\design\\surfaces\\compression.html' },
   { key: 'design-updates', label: '更新', path: 'docs\\design\\surfaces\\updates.html' },
+  { key: 'design-agents', label: 'AI agent', path: 'docs\\design\\surfaces\\agents.html' },
 ]
 
 const LANGUAGES: { value: AppLanguage; label: string }[] = [

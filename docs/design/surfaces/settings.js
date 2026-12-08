@@ -992,9 +992,20 @@ const sections = [
 						en: "frameever command",
 						zh: "frameever 命令",
 						den: "For terminals, scripts and AI agents.",
-						dzh: "用于终端、脚本和 AI 代理。",
+						dzh: "用于终端、脚本和 AI agent。",
 						c: "cli",
 						was: ["CLI", "CLI"],
+						kit: "setting + button",
+					},
+					{
+						k: "agents",
+						en: "AI agents",
+						zh: "AI agent",
+						den: "Installs the FrameEver skill so agents can use frameever.",
+						dzh: "安装 frameever skill，agent 就能使用 frameever。",
+						c: "agents",
+						stack: true,
+						was: ["Not in Cap", "Cap 里没有"],
 						kit: "setting + button",
 					},
 				],
@@ -1238,6 +1249,17 @@ const controls = {
 		`<div class="row-control"><button class="btn">${L("Export logs", "导出日志")}</button><button class="btn ghost">${L("Open folder", "打开文件夹")}</button></div>`,
 	cli: () =>
 		`<div class="row-control"><span class="badge pass">${L("On PATH", "已在 PATH")}</span><button class="btn ghost">${L("Uninstall", "卸载")}</button></div>`,
+	agents: () =>
+		`<div class="chips" style="flex-direction:column;align-items:stretch;gap:8px">${[
+			["Claude Code", true],
+			["Codex", false],
+			["Cursor", null],
+		]
+			.map(
+				([name, on]) =>
+					`<div class="preset-line"><span class="grow">${name}</span><span class="hint" title="${on === null ? pick("Installed through Claude Code", "已通过 Claude Code 安装") : on ? pick("Installed", "已安装") : pick("Not installed", "未安装")}">${icon(on === false ? "circle" : "circle-check")}</span>${on === null ? "" : `<button class="btn${on ? "" : " primary"}">${on ? L("Remove", "移除") : L("Install", "安装")}</button>`}</div>`,
+			)
+			.join("")}</div>`,
 	hotkey: (row) => {
 		const listening = ui.listening === row.k;
 		const keys = v.hotkeys[row.k];
