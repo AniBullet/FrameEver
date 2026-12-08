@@ -202,6 +202,7 @@ fn with_overlay(kind: &str, path: &str) -> ProjectConfiguration {
             project.keyboard = Some(frameever_project::KeyboardData {
                 settings: frameever_project::KeyboardSettings {
                     enabled: true,
+                    style: "classic".to_string(),
                     ..Default::default()
                 },
             });

@@ -8,6 +8,7 @@ use log::warn;
 use wgpu::{Device, Queue, include_wgsl, util::DeviceExt};
 
 use super::captions::{CaptionOverlayLayout, CaptionPosition};
+use super::keycaps::{self, Keycap, KeycapKind, KeycapStyle, KeycapTheme};
 use crate::{DecodedSegmentFrames, ProjectUniforms, RenderVideoConstants, parse_color_component};
 
 #[repr(C)]
@@ -20,6 +21,45 @@ struct KeyboardBackgroundUniforms {
     _padding2: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable, Debug, Default)]
+struct KeycapUniform {
+    rect: [f32; 4],
+    top_a: [f32; 4],
+    top_b: [f32; 4],
+    side_a: [f32; 4],
+    side_b: [f32; 4],
+    border: [f32; 4],
+    highlight: [f32; 4],
+    shape: [f32; 4],
+    finish: [f32; 4],
+    motion: [f32; 4],
+}
+
+const MAX_KEYCAPS: usize = 16;
+
+const RISING_SLOT: usize = MAX_KEYCAPS * 6;
+
+const LETTER_RISE: f64 = 0.16;
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable, Debug)]
+struct KeycapUniforms {
+    caps: [KeycapUniform; MAX_KEYCAPS],
+    info: [f32; 4],
+}
+
+struct PlacedLabel {
+    slot: usize,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    color: Color,
+
+    travel: [f32; 2],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum KeyboardPosition {
     AboveCaptions,
@@ -29,6 +69,10 @@ pub enum KeyboardPosition {
     BottomLeft,
     BottomCenter,
     BottomRight,
+
+    MiddleLeft,
+    Center,
+    MiddleRight,
 }
 
 impl KeyboardPosition {
@@ -40,6 +84,9 @@ impl KeyboardPosition {
             "bottom-left" => Self::BottomLeft,
             "bottom-right" => Self::BottomRight,
             "bottom-center" | "bottom" => Self::BottomCenter,
+            "middle-left" => Self::MiddleLeft,
+            "center" | "middle-center" => Self::Center,
+            "middle-right" => Self::MiddleRight,
             _ => Self::AboveCaptions,
         }
     }
@@ -48,6 +95,7 @@ impl KeyboardPosition {
         match self {
             Self::TopLeft | Self::TopCenter | Self::TopRight => 0.08,
             Self::AboveCaptions => 0.75,
+            Self::MiddleLeft | Self::Center | Self::MiddleRight => 0.5,
             Self::BottomLeft | Self::BottomCenter | Self::BottomRight => 0.85,
         }
     }
@@ -55,6 +103,14 @@ impl KeyboardPosition {
 
 const BOUNCE_OFFSET_PIXELS: f32 = 6.0;
 const MIN_OVERLAY_GAP: f32 = 15.0;
+
+const KEYCAP_HEIGHT_PER_SIZE: f32 = 2.15;
+
+const KEYCAP_SHADOW_REACH: f32 = 0.6;
+
+fn keycap_caption_gap(frame_height: f32) -> f32 {
+    (frame_height * 0.035).max(MIN_OVERLAY_GAP)
+}
 
 fn shares_caption_lane(
     caption_layout: CaptionOverlayLayout,
@@ -112,6 +168,7 @@ fn resolve_background_top(
     frame_height: f32,
     keyboard_position: KeyboardPosition,
     caption_layout: Option<CaptionOverlayLayout>,
+    gap: f32,
 ) -> f32 {
     let [left, current_top, width, box_height] = keyboard;
     let Some(caption_layout) = caption_layout else {
@@ -127,14 +184,12 @@ fn resolve_background_top(
     let caption_bottom = caption_layout.rect[1] + caption_layout.rect[3];
     let current_bottom = current_top + box_height;
 
-    if current_bottom + MIN_OVERLAY_GAP <= caption_top
-        || current_top >= caption_bottom + MIN_OVERLAY_GAP
-    {
+    if current_bottom + gap <= caption_top || current_top >= caption_bottom + gap {
         return current_top.clamp(0.0, max_top);
     }
 
-    let above_candidate = caption_top - MIN_OVERLAY_GAP - box_height;
-    let below_candidate = caption_bottom + MIN_OVERLAY_GAP;
+    let above_candidate = caption_top - gap - box_height;
+    let below_candidate = caption_bottom + gap;
     let above_valid = above_candidate >= 0.0;
     let below_valid = below_candidate <= max_top;
 
@@ -180,6 +235,13 @@ pub struct KeyboardLayer {
     background_scissor: Option<[u32; 4]>,
     output_size: (u32, u32),
     has_content: bool,
+    keycap_pipeline: wgpu::RenderPipeline,
+    keycap_bind_group: wgpu::BindGroup,
+    keycap_uniform_buffer: wgpu::Buffer,
+
+    keycap_buffers: Vec<Option<(ShapedKeyboardText, Buffer)>>,
+    keycap_labels: Vec<PlacedLabel>,
+    keycap_mode: bool,
 }
 
 impl KeyboardLayer {
@@ -279,6 +341,9 @@ impl KeyboardLayer {
             cache: None,
         });
 
+        let (keycap_pipeline, keycap_bind_group, keycap_uniform_buffer) =
+            create_keycap_pipeline(device);
+
         Self {
             font_system,
             swash_cache,
@@ -293,6 +358,12 @@ impl KeyboardLayer {
             background_scissor: None,
             output_size: (0, 0),
             has_content: false,
+            keycap_pipeline,
+            keycap_bind_group,
+            keycap_uniform_buffer,
+            keycap_buffers: Vec::new(),
+            keycap_labels: Vec::new(),
+            keycap_mode: false,
         }
     }
 
@@ -305,6 +376,7 @@ impl KeyboardLayer {
         caption_layout: Option<CaptionOverlayLayout>,
     ) {
         self.has_content = false;
+        self.keycap_mode = false;
         self.background_scissor = None;
         self.text_atlas.trim();
         self.output_size = (output_size.x, output_size.y);
@@ -424,19 +496,117 @@ impl KeyboardLayer {
         };
         let wrap_width = (width as f32 - margin * 2.0).max(font_size);
 
-        let font_family = match settings.font.as_str() {
-            "System Serif" => Family::Serif,
-            "System Monospace" => Family::Monospace,
-            _ => Family::SansSerif,
-        };
+        let (font_family, weight) =
+            super::captions::overlay_face(&settings.font, settings.font_weight);
 
-        let weight = if settings.font_weight >= 700 {
-            Weight::BOLD
-        } else if settings.font_weight >= 500 {
-            Weight::MEDIUM
-        } else {
-            Weight::NORMAL
-        };
+        let platform = constants.recording_meta.platform.as_ref();
+        let style = KeycapStyle::from_setting_for(&settings.style, platform);
+        if style != KeycapStyle::Classic {
+            let case = |text: String| {
+                if should_uppercase {
+                    text.to_uppercase()
+                } else {
+                    text
+                }
+            };
+            let pace = keycap_pace(segment_fade);
+            let struck = last_struck_at(active.segment, current_time);
+
+            let first_key = active
+                .segment
+                .keys
+                .iter()
+                .map(|key| key.time_offset)
+                .reduce(f64::min)
+                .map_or(active.segment.start, |offset| {
+                    active.segment.start + offset / 1000.0
+                });
+            let since_press = current_time - first_key;
+
+            let typed = |segment: &frameever_project::KeyboardTrackSegment| {
+                let manual = frameever_project::is_manual_keyboard_segment(segment);
+                (settings.show_typing || manual)
+                    && !is_shortcut(segment)
+                    && !(manual && segment.display_text == "␣")
+            };
+
+            let before_strike = (struck > first_key + 1e-6)
+                .then(|| case(build_visible_text(active.segment, struck - 1e-4)))
+                .filter(|before| *before != visible_text);
+
+            let repeat =
+                before_strike.is_none() && is_shortcut(active.segment) && struck > first_key + 1e-6;
+
+            let typing = frameever_project::is_manual_keyboard_segment(active.segment)
+                && typed(active.segment)
+                && before_strike.is_some();
+            let manual_shortcut = frameever_project::is_manual_shortcut_segment(active.segment);
+            let (change, from_manual_shortcut) = match before_strike {
+                Some(before) if since_press >= (KEYCAP_MOVE + KEYCAP_ENTER) * pace => (
+                    KeyChange {
+                        from: Some((before, typed(active.segment))),
+                        by_identity: false,
+                        since: current_time - struck,
+                    },
+                    manual_shortcut,
+                ),
+
+                _ => {
+                    let previous =
+                        handed_from(active.segment, &timeline.keyboard_segments, settings);
+                    (
+                        KeyChange {
+                            from: previous
+                                .map(|previous| {
+                                    (
+                                        case(build_visible_text(
+                                            previous,
+                                            active.segment.start - 1e-4,
+                                        )),
+                                        typed(previous),
+                                    )
+                                })
+                                .filter(|(text, _)| !text.is_empty()),
+                            by_identity: true,
+                            since: since_press,
+                        },
+                        previous.is_some_and(frameever_project::is_manual_shortcut_segment),
+                    )
+                }
+            };
+
+            let leaving = (current_time >= active.segment.end
+                && !handed_over(active.segment, &timeline.keyboard_segments, segment_fade))
+            .then_some(current_time - active.segment.end);
+            self.prepare_keycaps(
+                KeycapFrame {
+                    text: &visible_text,
+                    typed: typed(active.segment),
+                    manual_shortcut,
+                    from_manual_shortcut,
+                    style,
+                    theme: KeycapTheme::from_setting(&settings.theme),
+                    font_size,
+                    opacity: uniforms.takeover_overlay_fade(),
+                    change,
+                    leaving,
+                    pace,
+                    fade: segment_fade,
+                    since_struck: if repeat || typing {
+                        current_time - struck
+                    } else {
+                        f64::INFINITY
+                    },
+                    fresh: typing.then_some(current_time - struck),
+                    position,
+                    margin,
+                },
+                (width, height),
+                caption_layout,
+                constants,
+            );
+            return;
+        }
 
         let text_alpha = fade_opacity.clamp(0.0, 1.0);
         let color = Color::rgba(
@@ -491,10 +661,12 @@ impl KeyboardLayer {
         let resolved_position = resolve_keyboard_position(position, caption_layout);
 
         let background_left = match resolved_position {
-            KeyboardPosition::TopLeft | KeyboardPosition::BottomLeft => margin,
-            KeyboardPosition::TopRight | KeyboardPosition::BottomRight => {
-                (width as f32 - margin - box_width).max(0.0)
-            }
+            KeyboardPosition::TopLeft
+            | KeyboardPosition::MiddleLeft
+            | KeyboardPosition::BottomLeft => margin,
+            KeyboardPosition::TopRight
+            | KeyboardPosition::MiddleRight
+            | KeyboardPosition::BottomRight => (width as f32 - margin - box_width).max(0.0),
             _ => ((width as f32 - box_width) / 2.0).max(0.0),
         };
 
@@ -511,6 +683,7 @@ impl KeyboardLayer {
             height as f32,
             position,
             caption_layout,
+            MIN_OVERLAY_GAP,
         );
 
         let text_left = background_left + padding;
@@ -610,6 +783,25 @@ impl KeyboardLayer {
             return;
         }
 
+        if self.keycap_mode {
+            if let Some([x, y, width, height]) = self.background_scissor {
+                pass.set_scissor_rect(x, y, width, height);
+                pass.set_pipeline(&self.keycap_pipeline);
+                pass.set_bind_group(0, &self.keycap_bind_group, &[]);
+                pass.draw(0..6, 0..1);
+            }
+            if let Err(e) = self
+                .text_renderer
+                .render(&self.text_atlas, &self.viewport, pass)
+            {
+                warn!("Error rendering keycap labels: {e:?}");
+            }
+            if self.output_size.0 > 0 && self.output_size.1 > 0 {
+                pass.set_scissor_rect(0, 0, self.output_size.0, self.output_size.1);
+            }
+            return;
+        }
+
         if let Some([x, y, width, height]) = self.background_scissor {
             pass.set_scissor_rect(x, y, width, height);
             pass.set_pipeline(&self.background_pipeline);
@@ -634,8 +826,841 @@ impl KeyboardLayer {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct LabelMetrics {
+    width: f32,
+    height: f32,
+    baseline: f32,
+    size: f32,
+}
+
+struct KeycapFrame<'a> {
+    text: &'a str,
+
+    typed: bool,
+
+    manual_shortcut: bool,
+    from_manual_shortcut: bool,
+    style: KeycapStyle,
+    theme: KeycapTheme,
+    font_size: f32,
+    opacity: f32,
+
+    change: KeyChange,
+
+    leaving: Option<f64>,
+
+    pace: f64,
+    fade: f64,
+
+    since_struck: f64,
+
+    fresh: Option<f64>,
+    position: KeyboardPosition,
+    margin: f32,
+}
+
+type DrawnKey<'a> = (
+    &'a Keycap,
+    &'a (LabelMetrics, LabelMetrics, f32),
+    usize,
+    KeyMotion,
+    [f32; 2],
+);
+
+struct KeyChange {
+    from: Option<(String, bool)>,
+
+    by_identity: bool,
+    since: f64,
+}
+
+#[derive(Clone, Copy)]
+struct KeyMotion {
+    x: f32,
+    width: f32,
+    drop: f32,
+    opacity: f32,
+}
+
+const KEYCAP_ENTER: f64 = 0.18;
+const KEYCAP_STAGGER: f64 = 0.065;
+const KEYCAP_RISE: f64 = 0.2;
+const KEYCAP_MOVE: f64 = 0.09;
+const KEYCAP_AFTER_MOVE: f64 = 0.07;
+const KEYCAP_GROW: f64 = 0.08;
+const KEYCAP_EXIT: f64 = 0.12;
+
+const KEYCAP_SHUTTER: f64 = 0.022;
+
+fn ease_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_out_quint(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(5)
+}
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+fn progress(elapsed: f64, duration: f64) -> f64 {
+    if duration <= 0.0 {
+        1.0
+    } else {
+        (elapsed / duration).clamp(0.0, 1.0)
+    }
+}
+
+fn keycap_pace(fade: f64) -> f64 {
+    (fade / 0.15).clamp(0.0, 4.0)
+}
+
+fn match_keys(from: &[Keycap], to: &[Keycap], by_identity: bool) -> Vec<Option<usize>> {
+    let mut used = vec![false; from.len()];
+    to.iter()
+        .enumerate()
+        .map(|(index, cap)| {
+            let found = if by_identity {
+                from.iter().enumerate().position(|(at, old)| {
+                    !used[at]
+                        && (old == cap
+                            || (old.kind == KeycapKind::Wide && cap.kind == KeycapKind::Wide))
+                })
+            } else {
+                from.get(index)
+                    .filter(|old| old.kind == cap.kind && !used[index])
+                    .map(|_| index)
+            };
+            if let Some(at) = found {
+                used[at] = true;
+            }
+            found
+        })
+        .collect()
+}
+
+fn key_motions(
+    to: (&[Keycap], &[(f32, f32)]),
+    from: (&[Keycap], &[(f32, f32)]),
+    change: &KeyChange,
+    pace: f64,
+    frameever_height: f32,
+) -> (Vec<KeyMotion>, Vec<(usize, KeyMotion)>) {
+    let matches = match_keys(from.0, to.0, change.by_identity);
+    let carry = if change.by_identity {
+        ease_in_out_cubic(progress(change.since, KEYCAP_MOVE * pace))
+    } else {
+        ease_out_cubic(progress(change.since, KEYCAP_GROW * pace))
+    } as f32;
+
+    let delay = if matches.iter().any(Option::is_some) {
+        KEYCAP_AFTER_MOVE * pace
+    } else if !from.0.is_empty() {
+        KEYCAP_EXIT * 0.7 * pace
+    } else {
+        0.0
+    };
+    let mut entering = 0;
+    let current =
+        to.1.iter()
+            .zip(&matches)
+            .map(|(&(x, width), found)| match found {
+                Some(at) => {
+                    let (old_x, old_width) = from.1[*at];
+                    KeyMotion {
+                        x: old_x + (x - old_x) * carry,
+                        width: old_width + (width - old_width) * carry,
+                        drop: 0.0,
+                        opacity: 1.0,
+                    }
+                }
+                None => {
+                    let local = change.since - delay - entering as f64 * KEYCAP_STAGGER * pace;
+                    entering += 1;
+                    KeyMotion {
+                        x,
+                        width,
+                        drop: (1.0 - ease_out_quint(progress(local, KEYCAP_RISE * pace))) as f32
+                            * frameever_height
+                            * 0.1,
+                        opacity: ease_out_cubic(progress(local, KEYCAP_ENTER * pace)) as f32,
+                    }
+                }
+            })
+            .collect();
+    let gone = ease_out_cubic(progress(change.since, KEYCAP_EXIT * pace)) as f32;
+    let leaving = from
+        .1
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !matches.contains(&Some(*at)))
+        .filter(|_| gone < 1.0)
+        .map(|(at, &(x, width))| {
+            (
+                at,
+                KeyMotion {
+                    x,
+                    width,
+                    drop: gone * frameever_height * 0.06,
+                    opacity: 1.0 - gone,
+                },
+            )
+        })
+        .collect();
+    (current, leaving)
+}
+
+impl KeyboardLayer {
+    fn shape_keycap_label(
+        &mut self,
+        slot: usize,
+        text: &str,
+        size: f32,
+        family: Family<'static>,
+        weight: Weight,
+    ) -> LabelMetrics {
+        if self.keycap_buffers.len() <= slot {
+            self.keycap_buffers.resize_with(slot + 1, || None);
+        }
+        let shaped = ShapedKeyboardText {
+            text: text.to_string(),
+            font_size: size.to_bits(),
+            wrap_width: 0,
+            family,
+            weight,
+        };
+        let fresh = !matches!(&self.keycap_buffers[slot], Some((held, _)) if *held == shaped);
+        if fresh {
+            let metrics = Metrics::new(size, size * 1.2);
+            let mut buffer = Buffer::new(&mut self.font_system, metrics);
+            buffer.set_size(None, None);
+
+            let attrs = Attrs::new().family(family).weight(weight);
+            let symbol_attrs = Attrs::new()
+                .family(Family::Name(keycaps::KEY_SYMBOL_FONT))
+                .weight(Weight(500));
+            buffer.set_rich_text(
+                keycaps::symbol_runs(text).into_iter().map(|(run, symbol)| {
+                    (
+                        run,
+                        if symbol {
+                            symbol_attrs.clone()
+                        } else {
+                            attrs.clone()
+                        },
+                    )
+                }),
+                &attrs,
+                Shaping::Advanced,
+                None,
+            );
+            buffer.shape_until_scroll(&mut self.font_system, false);
+            self.keycap_buffers[slot] = Some((shaped, buffer));
+        }
+        let Some((_, buffer)) = &self.keycap_buffers[slot] else {
+            return LabelMetrics::default();
+        };
+        let mut metrics = LabelMetrics {
+            size,
+            ..LabelMetrics::default()
+        };
+        for (index, run) in glyphon::cosmic_text::LayoutRunIter::new(buffer).enumerate() {
+            metrics.width = metrics.width.max(run.line_w);
+            metrics.height = metrics.height.max(run.line_top + run.line_height);
+            if index == 0 {
+                metrics.baseline = run.line_y;
+            }
+        }
+        metrics.height = metrics.height.max(size * 1.2);
+        if metrics.baseline <= 0. {
+            metrics.baseline = size;
+        }
+        metrics
+    }
+
+    fn layout_keycap_row(
+        &mut self,
+        caps: &[Keycap],
+        frameever_height: f32,
+        style: KeycapStyle,
+        (family, weight): (Family<'static>, Weight),
+        slot_base: usize,
+    ) -> Vec<(LabelMetrics, LabelMetrics, f32)> {
+        caps.iter()
+            .enumerate()
+            .map(|(index, cap)| {
+                let label = self.shape_keycap_label(
+                    slot_base + index * 2,
+                    &cap.label,
+                    keycaps::label_size(cap, frameever_height, style),
+                    family,
+                    weight,
+                );
+                let legend = match &cap.legend {
+                    Some(legend) => self.shape_keycap_label(
+                        slot_base + index * 2 + 1,
+                        legend,
+                        keycaps::legend_size(frameever_height),
+                        family,
+                        weight,
+                    ),
+                    None => LabelMetrics::default(),
+                };
+                let frameever_width =
+                    keycaps::frameever_width(cap, frameever_height, label.width, legend.width);
+                (label, legend, frameever_width)
+            })
+            .collect()
+    }
+
+    fn prepare_keycaps(
+        &mut self,
+        frame: KeycapFrame<'_>,
+        (width, height): (u32, u32),
+        caption_layout: Option<CaptionOverlayLayout>,
+        constants: &RenderVideoConstants,
+    ) {
+        let newest = |mut caps: Vec<Keycap>| {
+            if caps.len() > MAX_KEYCAPS {
+                caps.drain(..caps.len() - MAX_KEYCAPS);
+            }
+            caps
+        };
+        let keys_for = |text: &str, typed: bool, manual_shortcut: bool| {
+            newest(if typed {
+                keycaps::typed_keycaps(text, frame.style)
+            } else if manual_shortcut {
+                keycaps::shortcut_keycaps(text, frame.style)
+            } else {
+                keycaps::keycaps_for(text, frame.style)
+            })
+        };
+        let caps = keys_for(frame.text, frame.typed, frame.manual_shortcut);
+        if caps.is_empty() {
+            return;
+        }
+        let from_caps = frame
+            .change
+            .from
+            .as_ref()
+            .map(|(text, typed)| keys_for(text, *typed, frame.from_manual_shortcut))
+            .unwrap_or_default();
+        let available = (width as f32 - frame.margin * 2.0).max(1.0);
+        let geometry = frame.style.geometry();
+        let (face, face_weight) = keycaps::keycap_font(frame.style, frame.theme);
+        let face = (Family::Name(face), Weight(face_weight));
+
+        let row_width = |sizes: &[(LabelMetrics, LabelMetrics, f32)], frameever_height: f32| {
+            sizes.iter().map(|size| size.2).sum::<f32>()
+                + keycaps::frameever_gap(frameever_height) * sizes.len().saturating_sub(1) as f32
+        };
+
+        let mut frameever_height = frame.font_size * KEYCAP_HEIGHT_PER_SIZE;
+        let measured =
+            self.layout_keycap_row(&caps, frameever_height, frame.style, face, MAX_KEYCAPS * 4);
+        let total = row_width(&measured, frameever_height);
+        if total > available {
+            frameever_height *= available / total;
+        }
+        let sizes = self.layout_keycap_row(&caps, frameever_height, frame.style, face, 0);
+        let from_sizes = if from_caps.is_empty() {
+            Vec::new()
+        } else {
+            self.layout_keycap_row(
+                &from_caps,
+                frameever_height,
+                frame.style,
+                face,
+                MAX_KEYCAPS * 2,
+            )
+        };
+
+        let radius = geometry.radius * frameever_height;
+        let depth = (geometry.depth * frameever_height).max(2.0);
+        let inset = geometry.inset * frameever_height;
+        let gap = keycaps::frameever_gap(frameever_height);
+        let resolved_position = resolve_keyboard_position(frame.position, caption_layout);
+
+        let place_row = |sizes: &[(LabelMetrics, LabelMetrics, f32)]| {
+            let total = row_width(sizes, frameever_height);
+            let squeeze = (available / total.max(1.0)).min(1.0);
+            let total = total * squeeze;
+            let left = match resolved_position {
+                KeyboardPosition::TopLeft
+                | KeyboardPosition::MiddleLeft
+                | KeyboardPosition::BottomLeft => frame.margin,
+                KeyboardPosition::TopRight
+                | KeyboardPosition::MiddleRight
+                | KeyboardPosition::BottomRight => (width as f32 - frame.margin - total).max(0.0),
+                _ => ((width as f32 - total) / 2.0).max(0.0),
+            };
+            let mut x = left;
+            let placed: Vec<(f32, f32)> = sizes
+                .iter()
+                .map(|size| {
+                    let at = (x, size.2 * squeeze);
+                    x += (size.2 + gap) * squeeze;
+                    at
+                })
+                .collect();
+            (left, total, placed)
+        };
+        let (left, total, rest) = place_row(&sizes);
+        let (_, _, from_rest) = place_row(&from_sizes);
+        let center_y = height as f32 * resolved_position.y_factor();
+        let max_top = (height as f32 - frameever_height).max(0.0);
+        let base_top = (center_y - frameever_height / 2.0).clamp(0.0, max_top);
+        let top = resolve_background_top(
+            [left, base_top, total, frameever_height],
+            height as f32,
+            frame.position,
+            caption_layout,
+            keycap_caption_gap(height as f32),
+        );
+
+        let motions_at = |before: f64| {
+            let (mut current, leaving_from) = key_motions(
+                (&caps, &rest),
+                (&from_caps, &from_rest),
+                &KeyChange {
+                    from: None,
+                    by_identity: frame.change.by_identity,
+                    since: frame.change.since - before,
+                },
+                frame.pace,
+                frameever_height,
+            );
+
+            if let Some(elapsed) = frame.leaving {
+                let out = ease_in_out_cubic(progress(elapsed - before, frame.fade)) as f32;
+                for motion in &mut current {
+                    motion.opacity *= 1.0 - out;
+                    motion.drop += out * frameever_height * 0.08;
+                }
+            }
+            (current, leaving_from)
+        };
+        let (current, leaving_from) = motions_at(0.0);
+        let (earlier, earlier_leaving) = motions_at(KEYCAP_SHUTTER * frame.pace.min(1.0));
+        let travel = |now: &KeyMotion, then: Option<&KeyMotion>| {
+            then.map_or([0.0, 0.0], |then| [now.x - then.x, now.drop - then.drop])
+        };
+        let current: Vec<(KeyMotion, [f32; 2])> = current
+            .iter()
+            .zip(&earlier)
+            .map(|(now, then)| (*now, travel(now, Some(then))))
+            .collect();
+        let leaving_from: Vec<(usize, KeyMotion, [f32; 2])> = leaving_from
+            .iter()
+            .map(|(at, now)| {
+                let then = earlier_leaving
+                    .iter()
+                    .find(|(earlier_at, _)| earlier_at == at)
+                    .map(|(_, motion)| motion);
+                (*at, *now, travel(now, then))
+            })
+            .collect();
+
+        let mut drawn: Vec<DrawnKey> = leaving_from
+            .iter()
+            .map(|&(at, motion, travel)| {
+                (
+                    &from_caps[at],
+                    &from_sizes[at],
+                    MAX_KEYCAPS * 2 + at * 2,
+                    motion,
+                    travel,
+                )
+            })
+            .collect();
+        drawn.truncate(MAX_KEYCAPS - caps.len());
+        drawn.extend(caps.iter().zip(&sizes).zip(&current).enumerate().map(
+            |(index, ((cap, size), (motion, travel)))| (cap, size, index * 2, *motion, *travel),
+        ));
+
+        let press = keycaps::press_depth(frame.since_struck);
+        let mut uniforms = KeycapUniforms {
+            caps: [KeycapUniform::default(); MAX_KEYCAPS],
+            info: [drawn.len() as f32, 1.0, 0.0, 0.0],
+        };
+        self.keycap_labels.clear();
+        let pad = frameever_height * 0.13;
+        let (mut reach_left, mut reach_right) = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut reach_bottom = top + frameever_height;
+        for (index, (cap, (label, legend, _), slot, motion, travel)) in drawn.iter().enumerate() {
+            let press = if frame.fresh.is_some() && index + 1 != drawn.len() {
+                0.0
+            } else {
+                press
+            };
+            let opacity = (motion.opacity * frame.opacity).clamp(0.0, 1.0);
+            let x = motion.x;
+            let frameever_top = top + motion.drop;
+            let frameever_width = motion.width;
+            reach_left = reach_left.min(x);
+            reach_right = reach_right.max(x + frameever_width);
+            reach_bottom = reach_bottom.max(frameever_top + frameever_height);
+            let palette = frame.theme.palette_for(frame.style, cap);
+            uniforms.info[2] = uniforms.info[2].max(palette.shadow);
+            uniforms.caps[index] = KeycapUniform {
+                rect: [x, frameever_top, frameever_width, frameever_height],
+                top_a: palette.top[0],
+                top_b: palette.top[1],
+                side_a: palette.side[0],
+                side_b: palette.side[1],
+                border: palette.border,
+                highlight: palette.highlight,
+                shape: [radius, depth, inset, press],
+                finish: [geometry.dish, palette.grain, palette.gloss, opacity],
+                motion: [travel[0], travel[1], geometry.sculpt, 0.0],
+            };
+            let sink = depth * press;
+            let face_x = x + inset;
+            let face_y = frameever_top + sink + inset * 0.4;
+            let face_w = frameever_width - inset * 2.0;
+            let face_h = frameever_height - depth - inset * 0.85;
+            let color = |c: [f32; 4]| {
+                Color::rgba(
+                    (c[0] * 255.0) as u8,
+                    (c[1] * 255.0) as u8,
+                    (c[2] * 255.0) as u8,
+                    (c[3] * opacity * 255.0) as u8,
+                )
+            };
+
+            let place = |metrics: &LabelMetrics, left: f32, ink_top: f32, ink: f32| {
+                (left, ink_top + metrics.size * ink - metrics.baseline)
+            };
+            if cap.legend.is_some() {
+                let right = cap.align == keycaps::LegendAlign::Right;
+                let along = |width: f32| {
+                    if right {
+                        face_x + face_w - pad - width
+                    } else {
+                        face_x + pad
+                    }
+                };
+                if !cap.label.is_empty() {
+                    let (left, top) = place(label, along(label.width), face_y + pad * 0.75, 0.71);
+                    self.keycap_labels.push(PlacedLabel {
+                        slot: *slot,
+                        left,
+                        top,
+                        width: label.width,
+                        height: label.height,
+                        color: color(palette.label),
+                        travel: *travel,
+                    });
+                }
+                let legend_ink = legend.size * 0.71;
+                let (left, top) = place(
+                    legend,
+                    along(legend.width),
+                    face_y + face_h - pad * 0.7 - legend_ink,
+                    0.71,
+                );
+                self.keycap_labels.push(PlacedLabel {
+                    slot: *slot + 1,
+                    left,
+                    top,
+                    width: legend.width,
+                    height: legend.height,
+                    color: color(palette.legend),
+                    travel: *travel,
+                });
+            } else if !cap.label.is_empty() {
+                let ink = keycaps::ink_height(cap);
+                let (left, top) = place(
+                    label,
+                    face_x + (face_w - label.width) / 2.0,
+                    face_y + (face_h - label.size * ink) / 2.0,
+                    ink,
+                );
+
+                let rise_for = LETTER_RISE * frame.pace;
+                let rising = frame.fresh.filter(|age| {
+                    *age < rise_for && index + 1 == drawn.len() && cap.kind == KeycapKind::Wide
+                });
+                if let Some(age) = rising {
+                    let newest_len = frameever_project::typed_characters(&cap.label)
+                        .last()
+                        .map_or(0, String::len);
+                    let split = cap.label.len() - newest_len;
+                    let (settled, newest) = cap.label.split_at(split);
+                    let whole = self
+                        .keycap_buffers
+                        .get(*slot)
+                        .and_then(Option::as_ref)
+                        .map(|(_, buffer)| split_offsets(buffer, split));
+                    let settled_width = if settled.is_empty() {
+                        0.0
+                    } else {
+                        let metrics = self.shape_keycap_label(
+                            RISING_SLOT,
+                            settled,
+                            label.size,
+                            face.0,
+                            face.1,
+                        );
+                        self.keycap_labels.push(PlacedLabel {
+                            slot: RISING_SLOT,
+                            left: left + whole.and_then(|(settled, _)| settled).unwrap_or(0.0),
+                            top,
+                            width: metrics.width,
+                            height: metrics.height,
+                            color: color(palette.label),
+                            travel: *travel,
+                        });
+                        metrics.width
+                    };
+                    let newest_metrics = self.shape_keycap_label(
+                        RISING_SLOT + 1,
+                        newest,
+                        label.size,
+                        face.0,
+                        face.1,
+                    );
+                    let rise = |age: f64| {
+                        (1.0 - ease_out_cubic(progress(age, rise_for))) as f32 * label.size * 0.45
+                    };
+                    let shown = ease_out_cubic(progress(age, rise_for * 0.7)) as f32;
+                    let mut ink_color = palette.label;
+                    ink_color[3] *= shown;
+                    let shutter = KEYCAP_SHUTTER * frame.pace.min(1.0);
+                    self.keycap_labels.push(PlacedLabel {
+                        slot: RISING_SLOT + 1,
+                        left: left
+                            + whole
+                                .and_then(|(_, newest)| newest)
+                                .unwrap_or(settled_width),
+                        top: top + rise(age),
+                        width: newest_metrics.width,
+                        height: newest_metrics.height,
+                        color: color(ink_color),
+                        travel: [travel[0], travel[1] + rise(age) - rise(age - shutter)],
+                    });
+                } else {
+                    self.keycap_labels.push(PlacedLabel {
+                        slot: *slot,
+                        left,
+                        top,
+                        width: label.width,
+                        height: label.height,
+                        color: color(palette.label),
+                        travel: *travel,
+                    });
+                }
+            }
+        }
+
+        let device = &constants.device;
+        let queue = &constants.queue;
+        queue.write_buffer(
+            &self.keycap_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&uniforms),
+        );
+        self.viewport.update(queue, Resolution { width, height });
+
+        let text_areas: Vec<TextArea> = self
+            .keycap_labels
+            .iter()
+            .filter_map(|placed| {
+                let (_, buffer) = self.keycap_buffers.get(placed.slot)?.as_ref()?;
+                let distance = placed.travel[0].hypot(placed.travel[1]);
+                let copies = distance.ceil().clamp(1.0, 24.0) as usize;
+                let mut color = placed.color;
+                if copies > 1 {
+                    let alpha = color.a() as f32 / 255.0;
+                    let share = (alpha * 1.6 / copies as f32).min(alpha);
+                    color = Color::rgba(color.r(), color.g(), color.b(), (share * 255.0) as u8);
+                }
+                Some((0..copies).map(move |copy| {
+                    let along = if copies > 1 {
+                        copy as f32 / (copies - 1) as f32 - 0.5
+                    } else {
+                        0.0
+                    };
+                    let left = placed.left + placed.travel[0] * along;
+                    let top = placed.top + placed.travel[1] * along;
+                    TextArea {
+                        buffer,
+                        left,
+                        top,
+                        scale: 1.0,
+                        bounds: TextBounds {
+                            left: (left - 2.0).floor() as i32,
+                            top: (top - 2.0).floor() as i32,
+                            right: (left + placed.width + 2.0).ceil() as i32,
+                            bottom: (top + placed.height + 2.0).ceil() as i32,
+                        },
+                        default_color: color,
+                        custom_glyphs: &[],
+                    }
+                }))
+            })
+            .flatten()
+            .collect();
+        if let Err(e) = self.text_renderer.prepare(
+            device,
+            queue,
+            &mut self.font_system,
+            &mut self.text_atlas,
+            &self.viewport,
+            text_areas,
+            &mut self.swash_cache,
+        ) {
+            warn!("Error preparing keycap labels: {e:?}");
+        }
+
+        let reach = frameever_height * KEYCAP_SHADOW_REACH + depth * 2.0 + 4.0;
+        let scissor_x = (reach_left - reach).max(0.0).floor() as u32;
+        let scissor_y = (top - reach).max(0.0).floor() as u32;
+        let scissor_w = ((reach_right - reach_left + reach * 2.0).ceil() as u32)
+            .min(width.saturating_sub(scissor_x));
+        let scissor_h = ((reach_bottom - top + reach * 2.0).ceil() as u32)
+            .min(height.saturating_sub(scissor_y));
+        if scissor_w == 0 || scissor_h == 0 {
+            return;
+        }
+        self.background_scissor = Some([scissor_x, scissor_y, scissor_w, scissor_h]);
+        self.keycap_mode = true;
+        self.has_content = true;
+    }
+}
+
+fn split_offsets(buffer: &Buffer, split: usize) -> (Option<f32>, Option<f32>) {
+    let mut offsets: (Option<f32>, Option<f32>) = (None, None);
+    for glyph in buffer.layout_runs().flat_map(|run| run.glyphs.iter()) {
+        let part = if glyph.start < split {
+            &mut offsets.0
+        } else {
+            &mut offsets.1
+        };
+        *part = Some(part.map_or(glyph.x, |x| x.min(glyph.x)));
+    }
+    offsets
+}
+
+fn last_struck_at(segment: &frameever_project::KeyboardTrackSegment, current_time: f64) -> f64 {
+    let elapsed_ms = (current_time - segment.start) * 1000.0;
+    segment
+        .keys
+        .iter()
+        .map(|key| key.time_offset)
+        .filter(|offset| *offset <= elapsed_ms)
+        .fold(0.0_f64, f64::max)
+        / 1000.0
+        + segment.start
+}
+
+fn create_keycap_pipeline(
+    device: &Device,
+) -> (wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer) {
+    let uniforms = KeycapUniforms {
+        caps: [KeycapUniform::default(); MAX_KEYCAPS],
+        info: [0.0; 4],
+    };
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Keycap Uniform Buffer"),
+        contents: bytemuck::bytes_of(&uniforms),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Keycap Bind Group Layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Keycap Bind Group"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    let shader = device.create_shader_module(include_wgsl!("../shaders/keycap.wgsl"));
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Keycap Pipeline Layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Keycap Pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, bind_group, buffer)
+}
+
 struct ActiveKeyboardSegment<'a> {
     segment: &'a frameever_project::KeyboardTrackSegment,
+}
+
+fn handed_from<'a>(
+    segment: &frameever_project::KeyboardTrackSegment,
+    segments: &'a [frameever_project::KeyboardTrackSegment],
+    settings: &frameever_project::KeyboardSettings,
+) -> Option<&'a frameever_project::KeyboardTrackSegment> {
+    segments
+        .iter()
+        .filter(|other| {
+            let fade = other
+                .fade_duration_override
+                .unwrap_or(settings.fade_duration) as f64;
+            other.start < segment.start && other.end + fade > segment.start
+        })
+        .max_by(|a, b| a.start.total_cmp(&b.start))
+}
+
+fn handed_over(
+    segment: &frameever_project::KeyboardTrackSegment,
+    segments: &[frameever_project::KeyboardTrackSegment],
+    fade: f64,
+) -> bool {
+    segments.iter().any(|next| {
+        next.start > segment.start && next.start >= segment.end && next.start < segment.end + fade
+    })
 }
 
 fn find_active_keyboard_segment<'a>(
@@ -665,7 +1690,7 @@ fn build_visible_text(
     segment: &frameever_project::KeyboardTrackSegment,
     current_time: f64,
 ) -> String {
-    if segment.keys.is_empty() {
+    if segment.keys.is_empty() || is_shortcut(segment) {
         return segment.display_text.clone();
     }
 
@@ -684,19 +1709,46 @@ fn build_visible_text(
         return String::new();
     }
 
-    let mut visible = String::new();
+    let shown = segment
+        .keys
+        .iter()
+        .take(chars.len())
+        .filter(|key| time_offset_from_start >= key.time_offset)
+        .count()
+        .max(1);
 
-    for (i, key) in segment.keys.iter().enumerate() {
-        if time_offset_from_start >= key.time_offset && i < chars.len() {
-            visible.push(chars[i]);
+    let mut covered = 0;
+    for piece in frameever_project::typed_characters(&segment.display_text) {
+        if covered >= shown {
+            break;
         }
+        covered += piece.chars().count();
+    }
+    chars[..covered.max(shown).min(chars.len())]
+        .iter()
+        .collect()
+}
+
+fn is_shortcut(segment: &frameever_project::KeyboardTrackSegment) -> bool {
+    if segment.display_text.contains(['⌃', '⌥', '⌘'])
+        || frameever_project::is_manual_shortcut_segment(segment)
+    {
+        return true;
     }
 
-    if visible.is_empty() && !segment.display_text.is_empty() {
-        visible.push(chars[0]);
+    let repeated = segment.keys.len() > 1
+        && segment
+            .keys
+            .iter()
+            .all(|key| key.key == segment.keys[0].key);
+    if !repeated {
+        return false;
     }
-
-    visible
+    let mut chars = segment.display_text.chars();
+    let first = chars.next();
+    let typed = segment.display_text.chars().count() == segment.keys.len()
+        && chars.all(|c| Some(c) == first);
+    !typed
 }
 
 fn calculate_fade(current_time: f64, start: f64, end: f64, fade_duration: f64) -> f32 {
@@ -747,10 +1799,154 @@ fn calculate_keyboard_bounce(current_time: f64, start: f64, end: f64, fade_durat
 #[cfg(test)]
 mod tests {
     use super::{
-        KeyboardPosition, build_visible_text, find_active_keyboard_segment, resolve_background_top,
-        resolve_keyboard_position,
+        KeyboardPosition, MIN_OVERLAY_GAP, build_visible_text, find_active_keyboard_segment,
+        resolve_background_top, resolve_keyboard_position,
     };
     use crate::layers::{CaptionOverlayLayout, CaptionPosition};
+
+    #[test]
+    fn a_shortcut_handing_over_keeps_its_shared_keys_and_brings_new_ones_in_turn() {
+        use super::{KeyChange, key_motions};
+        use crate::layers::keycaps::{KeycapStyle, keycaps_for};
+        let from = keycaps_for("⌘C", KeycapStyle::MacOs);
+        let to = keycaps_for("⇧⌘P", KeycapStyle::MacOs);
+        let from_rest = [(100.0, 140.0), (250.0, 100.0)];
+        let to_rest = [(60.0, 140.0), (210.0, 140.0), (360.0, 100.0)];
+        let at = |since: f64| {
+            key_motions(
+                (&to, &to_rest),
+                (&from, &from_rest),
+                &KeyChange {
+                    from: Some(("⌘C".into(), false)),
+                    by_identity: true,
+                    since,
+                },
+                1.0,
+                100.0,
+            )
+        };
+
+        let (keys, leaving) = at(0.0);
+        assert_eq!(keys[0].x, 100.0);
+        assert_eq!(keys[0].opacity, 1.0);
+        assert_eq!(keys[1].opacity, 0.0);
+        assert!(keys[1].drop > 5.0);
+        assert_eq!(leaving.len(), 1);
+        assert_eq!(leaving[0].1.opacity, 1.0);
+
+        let (keys, leaving) = at(0.05);
+        assert!(keys[0].x < 100.0 && keys[0].x > 60.0);
+        assert!(leaving[0].1.opacity < 1.0);
+        assert_eq!(keys[1].opacity, 0.0);
+
+        let (keys, _) = at(0.15);
+        assert!(keys[1].opacity > keys[2].opacity && keys[2].opacity > 0.0);
+
+        let (keys, leaving) = at(1.0);
+        for (key, rest) in keys.iter().zip(to_rest) {
+            assert_eq!(
+                (key.x, key.width, key.drop, key.opacity),
+                (rest.0, rest.1, 0.0, 1.0)
+            );
+        }
+        assert!(leaving.is_empty());
+
+        let (keys, leaving) = key_motions(
+            (&to, &to_rest),
+            (&from, &from_rest),
+            &KeyChange {
+                from: Some(("⌘C".into(), false)),
+                by_identity: true,
+                since: 0.0,
+            },
+            0.0,
+            100.0,
+        );
+        assert!(keys.iter().all(|key| key.opacity == 1.0 && key.drop == 0.0));
+        assert!(leaving.is_empty());
+    }
+
+    #[test]
+    fn typed_text_grows_in_place_rather_than_appearing_again() {
+        use super::{KeyChange, key_motions};
+        use crate::layers::keycaps::{KeycapStyle, keycaps_for};
+        let from = keycaps_for("he", KeycapStyle::MacOs);
+        let to = keycaps_for("hey", KeycapStyle::MacOs);
+        let (keys, leaving) = key_motions(
+            (&to, &[(90.0, 120.0)]),
+            (&from, &[(100.0, 100.0)]),
+            &KeyChange {
+                from: Some(("he".into(), true)),
+                by_identity: false,
+                since: 0.0,
+            },
+            1.0,
+            100.0,
+        );
+        assert_eq!(
+            (keys[0].x, keys[0].width, keys[0].opacity),
+            (100.0, 100.0, 1.0)
+        );
+        assert!(leaving.is_empty());
+    }
+
+    #[test]
+    fn a_shortcut_struck_as_often_as_it_has_characters_shows_whole() {
+        let segment: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "s", "start": 1.0, "end": 3.0, "displayText": "⌘C",
+                "keys": [{"key": "c", "timeOffset": 100.0}, {"key": "c", "timeOffset": 600.0}]
+            }))
+            .unwrap();
+        assert_eq!(build_visible_text(&segment, 1.0), "⌘C");
+        assert_eq!(build_visible_text(&segment, 1.2), "⌘C");
+        let typed: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "t", "start": 1.0, "end": 3.0, "displayText": "hi",
+                "keys": [{"key": "h", "timeOffset": 0.0}, {"key": "i", "timeOffset": 500.0}]
+            }))
+            .unwrap();
+        assert_eq!(build_visible_text(&typed, 1.2), "h");
+
+        let doubled: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "d", "start": 1.0, "end": 3.0, "displayText": "aa",
+                "keys": [{"key": "a", "timeOffset": 0.0}, {"key": "a", "timeOffset": 500.0}]
+            }))
+            .unwrap();
+        assert_eq!(build_visible_text(&doubled, 1.2), "a");
+        assert_eq!(build_visible_text(&doubled, 1.6), "aa");
+
+        let repeated: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "r", "start": 1.0, "end": 3.0, "displayText": "⇧⇥",
+                "keys": [{"key": "Tab", "timeOffset": 0.0}, {"key": "Tab", "timeOffset": 500.0}]
+            }))
+            .unwrap();
+        assert_eq!(build_visible_text(&repeated, 1.2), "⇧⇥");
+        let escaped: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "e", "start": 1.0, "end": 3.0, "displayText": "⎋",
+                "keys": [{"key": "Escape", "timeOffset": 0.0}, {"key": "Escape", "timeOffset": 500.0}]
+            }))
+            .unwrap();
+        assert_eq!(build_visible_text(&escaped, 1.2), "⎋");
+    }
+
+    #[test]
+    fn a_joined_character_types_out_whole() {
+        let mut segment: frameever_project::KeyboardTrackSegment =
+            serde_json::from_value(serde_json::json!({
+                "id": "j", "start": 1.0, "end": 3.0, "displayText": "a👍🏽b", "keys": []
+            }))
+            .unwrap();
+        segment.keys = frameever_project::manual_key_presses("a👍🏽b");
+        assert_eq!(segment.keys.len(), 4);
+        assert_eq!(build_visible_text(&segment, 1.05), "a");
+        assert_eq!(build_visible_text(&segment, 1.12), "a👍🏽");
+        assert_eq!(build_visible_text(&segment, 1.23), "a👍🏽");
+        assert_eq!(build_visible_text(&segment, 1.34), "a👍🏽b");
+    }
 
     #[test]
     fn new_typing_is_not_hidden_by_the_previous_words_linger() {
@@ -795,6 +1991,32 @@ mod tests {
     }
 
     #[test]
+    fn a_shift_shortcut_made_by_hand_shows_whole_from_its_start() {
+        let segment = |id: String, text: &str| -> frameever_project::KeyboardTrackSegment {
+            serde_json::from_value(
+                serde_json::json!({"id": id, "start": 1.0, "end": 3.0, "displayText": text}),
+            )
+            .unwrap()
+        };
+        for text in ["⌘B", "⇧⇥", "⇧F5", "⇧A"] {
+            let mut manual = segment(
+                format!("{}1", frameever_project::MANUAL_KEYBOARD_PREFIX),
+                text,
+            );
+            manual.keys = frameever_project::manual_key_presses(text);
+            assert_eq!(build_visible_text(&manual, 1.0), text);
+        }
+
+        let mut recorded = segment("kb-1".into(), "⇧A");
+        recorded.keys = vec![frameever_project::KeyPressDisplay {
+            key: "a".to_string(),
+            time_offset: 400.0,
+        }];
+        assert_eq!(build_visible_text(&recorded, 1.2), "");
+        assert_eq!(build_visible_text(&recorded, 1.5), "⇧A");
+    }
+
+    #[test]
     fn above_captions_falls_back_to_bottom_center_without_caption_layout() {
         assert_eq!(
             resolve_keyboard_position(KeyboardPosition::AboveCaptions, None),
@@ -814,6 +2036,7 @@ mod tests {
             1080.0,
             KeyboardPosition::AboveCaptions,
             Some(caption_layout),
+            MIN_OVERLAY_GAP,
         );
 
         assert_eq!(resolved_top, 625.0);
@@ -831,6 +2054,7 @@ mod tests {
             1080.0,
             KeyboardPosition::TopCenter,
             Some(caption_layout),
+            MIN_OVERLAY_GAP,
         );
 
         assert_eq!(resolved_top, 175.0);
@@ -848,6 +2072,7 @@ mod tests {
             1080.0,
             KeyboardPosition::BottomRight,
             Some(caption_layout),
+            MIN_OVERLAY_GAP,
         );
 
         assert_eq!(resolved_top, 720.0);
@@ -862,8 +2087,9 @@ mod tests {
                 position: CaptionPosition::Manual,
             })
         };
-        let resolve =
-            |position, caption| resolve_background_top(keyboard, 1080.0, position, caption);
+        let resolve = |position, caption| {
+            resolve_background_top(keyboard, 1080.0, position, caption, MIN_OVERLAY_GAP)
+        };
 
         let overlapping = manual([700.0, 780.0, 520.0, 60.0]);
         assert_eq!(resolve(KeyboardPosition::AboveCaptions, overlapping), 665.0);
@@ -958,6 +2184,7 @@ mod gpu_tests {
         uniforms.project.keyboard = Some(KeyboardData {
             settings: KeyboardSettings {
                 enabled: true,
+                style: "classic".to_string(),
                 ..Default::default()
             },
         });
@@ -995,6 +2222,14 @@ mod gpu_tests {
         constants: &RenderVideoConstants,
         layer: &KeyboardLayer,
         size: XY<u32>,
+    ) -> Vec<u8> {
+        render_with(constants, size, |pass| layer.render(pass))
+    }
+
+    fn render_with(
+        constants: &RenderVideoConstants,
+        size: XY<u32>,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> Vec<u8> {
         let device = &constants.device;
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -1036,7 +2271,7 @@ mod gpu_tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            layer.render(&mut pass);
+            draw(&mut pass);
         }
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -1065,6 +2300,32 @@ mod gpu_tests {
         let pixels = readback.slice(..).get_mapped_range().unwrap().to_vec();
         readback.unmap();
         pixels
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_zero_size_keyboard_overlay_draws_nothing() {
+        let size = XY::new(512, 288);
+        let constants = constants(size);
+        let frames = frames(size);
+        let mut overridden = typed_segment("typed", 0.2, "git push", 90.0);
+        overridden.font_size_override = Some(0);
+        for (settings_size, segment, drawn) in [
+            (
+                KeyboardSettings::default().size,
+                typed_segment("typed", 0.2, "git push", 90.0),
+                true,
+            ),
+            (0, typed_segment("typed", 0.2, "git push", 90.0), false),
+            (KeyboardSettings::default().size, overridden, false),
+        ] {
+            let mut uniforms = uniforms(&constants, std::slice::from_ref(&segment), size);
+            uniforms.project.keyboard.as_mut().unwrap().settings.size = settings_size;
+            uniforms.frame_number = FPS;
+            let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+            layer.prepare(&uniforms, &frames, size, &constants, None);
+            assert_eq!(layer.has_content(), drawn, "size {settings_size}");
+        }
     }
 
     #[test]
@@ -1149,6 +2410,645 @@ mod gpu_tests {
         }
     }
 
+    fn shortcut_segment(id: &str, start: f64, text: &str) -> KeyboardTrackSegment {
+        KeyboardTrackSegment {
+            keys: vec![KeyPressDisplay {
+                key: "P".to_string(),
+                time_offset: 0.0,
+            }],
+            ..typed_segment(id, start, text, 0.0)
+        }
+    }
+
+    fn with_keycaps(uniforms: &mut ProjectUniforms, style: &str, theme: &str) {
+        let settings = &mut uniforms.project.keyboard.as_mut().unwrap().settings;
+        settings.style = style.to_string();
+        settings.theme = theme.to_string();
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn every_frame_of_a_keycap_segment_renders_like_a_fresh_layer() {
+        let size = XY::new(512, 288);
+        let constants = constants(size);
+        let segments = [
+            shortcut_segment("shortcut", 0.2, "⇧⌘P"),
+            typed_segment("typed", 1.4, "git push", 90.0),
+        ];
+        let frames = frames(size);
+        for style in ["macos", "windows", "mechanical"] {
+            let mut uniforms = uniforms(&constants, &segments, size);
+            with_keycaps(&mut uniforms, style, "dark");
+            let mut reused = KeyboardLayer::new(&constants.device, &constants.queue);
+            let mut drawn_frames = 0;
+            for frame in 0..((segments[1].end + 0.2) * FPS as f64) as u32 {
+                uniforms.frame_number = frame;
+                reused.prepare(&uniforms, &frames, size, &constants, None);
+                let mut fresh = KeyboardLayer::new(&constants.device, &constants.queue);
+                fresh.prepare(&uniforms, &frames, size, &constants, None);
+                assert_eq!(reused.has_content(), fresh.has_content(), "{style} {frame}");
+                let pixels = render_pixels(&constants, &reused, size);
+                assert_eq!(
+                    pixels,
+                    render_pixels(&constants, &fresh, size),
+                    "{style} frame {frame}"
+                );
+                drawn_frames += usize::from(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
+            }
+            assert!(drawn_frames > 60, "{style}: {drawn_frames}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_rising_letter_lands_where_the_whole_word_sets_it() {
+        let size = XY::new(1920, 1080);
+        let constants = constants(size);
+        let frames = frames(size);
+        for word in ["To", "Yo", "AV", "שלום"] {
+            let segment = KeyboardTrackSegment {
+                id: format!("{}t", frameever_project::MANUAL_KEYBOARD_PREFIX),
+                ..typed_segment("t", 0.2, word, 500.0 / (word.chars().count() - 1) as f64)
+            };
+            let mut uniforms = uniforms(&constants, std::slice::from_ref(&segment), size);
+            with_keycaps(&mut uniforms, "macos", "dark");
+            let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+
+            let struck = 0.2 + 0.5;
+            let last_rising = ((struck + super::LETTER_RISE) * FPS as f64).ceil() as u32 - 1;
+            let mut ink_span = |frame: u32, layer: &mut KeyboardLayer| {
+                uniforms.frame_number = frame;
+                layer.prepare(&uniforms, &frames, size, &constants, None);
+                assert!(layer.has_content());
+                let pixels = render_pixels(&constants, layer, size);
+                let columns = pixels
+                    .chunks_exact(4)
+                    .enumerate()
+                    .filter(|(_, pixel)| pixel[0] > 200 && pixel[3] > 200)
+                    .map(|(index, _)| index as u32 % size.x);
+                (columns.clone().min().unwrap(), columns.max().unwrap())
+            };
+            let rising = ink_span(last_rising, &mut layer);
+            let whole = ink_span(last_rising + 1, &mut layer);
+            assert_eq!(
+                rising, whole,
+                "{word}: the letter moved when its rise ended"
+            );
+        }
+    }
+
+    fn placed_labels(
+        constants: &RenderVideoConstants,
+        segment: &KeyboardTrackSegment,
+        frame: u32,
+        show_typing: bool,
+    ) -> Vec<(String, f32, f32)> {
+        placed_labels_among(constants, std::slice::from_ref(segment), frame, show_typing)
+    }
+
+    fn placed_labels_among(
+        constants: &RenderVideoConstants,
+        segments: &[KeyboardTrackSegment],
+        frame: u32,
+        show_typing: bool,
+    ) -> Vec<(String, f32, f32)> {
+        let size = XY::new(1920, 1080);
+        let mut uniforms = uniforms(constants, segments, size);
+        with_keycaps(&mut uniforms, "macos", "dark");
+        uniforms
+            .project
+            .keyboard
+            .as_mut()
+            .unwrap()
+            .settings
+            .show_typing = show_typing;
+        uniforms.frame_number = frame;
+        let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+        layer.prepare(&uniforms, &frames(size), size, constants, None);
+        layer
+            .keycap_labels
+            .iter()
+            .map(|label| {
+                let (shaped, _) = layer.keycap_buffers[label.slot].as_ref().unwrap();
+                (shaped.text.clone(), label.left, label.top)
+            })
+            .collect()
+    }
+
+    fn label_texts(labels: Vec<(String, f32, f32)>) -> Vec<String> {
+        labels.into_iter().map(|label| label.0).collect()
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_shift_shortcut_made_by_hand_draws_shift_and_its_key() {
+        let constants = constants(XY::new(1920, 1080));
+
+        let first = FPS / 5 + 1;
+        for (text, labels) in [
+            ("⌘B", vec!["⌘", "command", "B"]),
+            ("⇧F5", vec!["⇧", "shift", "F5"]),
+            ("⇧⇥", vec!["⇧", "shift", "⇥", "tab"]),
+            ("⇧A", vec!["⇧", "shift", "A"]),
+        ] {
+            let keys = frameever_project::manual_key_presses(text);
+            let segment = KeyboardTrackSegment {
+                id: format!("{}1", frameever_project::MANUAL_KEYBOARD_PREFIX),
+                end: 0.2 + frameever_project::manual_key_length(&keys),
+                keys,
+                ..typed_segment("", 0.2, text, 0.0)
+            };
+            for show_typing in [false, true] {
+                for frame in [first, first + FPS / 2] {
+                    assert_eq!(
+                        label_texts(placed_labels(&constants, &segment, frame, show_typing)),
+                        labels,
+                        "{text} at frame {frame}, typing shown: {show_typing}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn recorded_shift_keys_draw_as_before() {
+        let constants = constants(XY::new(1920, 1080));
+        let recorded = |text: &str, key: &str| KeyboardTrackSegment {
+            keys: vec![KeyPressDisplay {
+                key: key.to_string(),
+                time_offset: 80.0,
+            }],
+            end: 2.0,
+            ..typed_segment("kb-1", 0.2, text, 0.0)
+        };
+        for show_typing in [false, true] {
+            for (text, key, labels) in [
+                ("⇧A", "a", vec!["A"]),
+                ("⇧F5", "F5", vec!["F5"]),
+                ("⇧⇥", "Tab", vec!["⇧", "shift", "⇥", "tab"]),
+            ] {
+                assert_eq!(
+                    label_texts(placed_labels(
+                        &constants,
+                        &recorded(text, key),
+                        FPS,
+                        show_typing
+                    )),
+                    labels,
+                    "{text}, typing shown: {show_typing}"
+                );
+            }
+        }
+        assert_eq!(
+            placed_labels(&constants, &recorded("⇧A", "a"), FPS, false),
+            placed_labels(&constants, &recorded("A", "a"), FPS, false)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_shortcut_made_by_hand_hands_over_as_its_own_keys() {
+        let constants = constants(XY::new(1920, 1080));
+        let by_hand = |start: f64, text: &str| {
+            let keys = frameever_project::manual_key_presses(text);
+            KeyboardTrackSegment {
+                id: format!("{}1", frameever_project::MANUAL_KEYBOARD_PREFIX),
+                end: start + frameever_project::manual_key_length(&keys),
+                keys,
+                ..typed_segment("", start, text, 0.0)
+            }
+        };
+        let recorded = |text: &str| KeyboardTrackSegment {
+            keys: vec![KeyPressDisplay {
+                key: "a".to_string(),
+                time_offset: 80.0,
+            }],
+            end: 2.0,
+            ..typed_segment("kb-1", 0.2, text, 0.0)
+        };
+
+        let first_frame_of =
+            |segment: &KeyboardTrackSegment| (segment.start * f64::from(FPS)).round() as u32 + 1;
+        for show_typing in [false, true] {
+            let leaving = by_hand(0.2, "⇧A");
+            let next = shortcut_segment("kb-2", leaving.end, "⌘P");
+            let frame = first_frame_of(&next);
+            assert_eq!(
+                label_texts(placed_labels_among(
+                    &constants,
+                    &[leaving, next],
+                    frame,
+                    show_typing
+                )),
+                ["⇧", "shift", "A", "⌘", "command", "P"],
+                "typing shown: {show_typing}"
+            );
+
+            let arriving = by_hand(2.0, "⇧F5");
+            let frame = first_frame_of(&arriving);
+            let over_shift_typing = placed_labels_among(
+                &constants,
+                &[recorded("⇧A"), arriving.clone()],
+                frame,
+                show_typing,
+            );
+            assert_eq!(
+                label_texts(over_shift_typing.clone()),
+                ["A", "⇧", "shift", "F5"],
+                "typing shown: {show_typing}"
+            );
+            assert_eq!(
+                over_shift_typing,
+                placed_labels_among(&constants, &[recorded("A"), arriving], frame, show_typing),
+                "typing shown: {show_typing}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark; requires a working wgpu adapter"]
+    fn keycap_atlas_while_a_long_sentence_shrinks() {
+        let size = XY::new(3840, 2160);
+        let constants = constants(size);
+        let frames = frames(size);
+        let text: String = "The quick brown fox jumps over the lazy dog, then packs my box with \
+            five dozen liquor jugs while sphinx of black quartz judges my vow. "
+            .repeat(4);
+        let segment = KeyboardTrackSegment {
+            id: format!("{}t", frameever_project::MANUAL_KEYBOARD_PREFIX),
+            ..typed_segment("t", 0.0, &text, 50.0)
+        };
+        let mut uniforms = uniforms(&constants, std::slice::from_ref(&segment), size);
+        with_keycaps(&mut uniforms, "macos", "dark");
+        let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+        let mut samples = Vec::new();
+        for frame in 0..(segment.end * FPS as f64) as u32 {
+            uniforms.frame_number = frame;
+            let started = std::time::Instant::now();
+            layer.prepare(&uniforms, &frames, size, &constants, None);
+            samples.push(started.elapsed().as_secs_f64() * 1e3);
+            constants.queue.submit([]);
+        }
+        let footprint = std::process::Command::new("/usr/bin/footprint")
+            .args(["-p", &std::process::id().to_string()])
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        println!(
+            "keycap atlas: {} frames, prepare p50 {:.2} ms, p99 {:.2} ms, max {:.2} ms, frames over 8 ms {}",
+            samples.len(),
+            sorted[sorted.len() / 2],
+            sorted[sorted.len() * 99 / 100],
+            sorted[sorted.len() - 1],
+            samples.iter().filter(|ms| **ms > 8.0).count(),
+        );
+        for line in footprint
+            .lines()
+            .filter(|line| line.contains("Footprint") || line.contains("IOAccelerator"))
+        {
+            println!("{line}");
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark; requires a working wgpu adapter"]
+    fn keycap_gpu_cost() {
+        let size = XY::new(3840, 2160);
+        let constants = constants(size);
+        let frames = frames(size);
+        let device = &constants.device;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Keycap Bench Target"),
+            size: wgpu::Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let segments = [
+            shortcut_segment("a", 0.0, "⌘C"),
+            shortcut_segment("b", 0.6, "⌃⌥⇧⌘P"),
+        ];
+        for style in ["macos", "windows", "mechanical"] {
+            let mut uniforms = uniforms(&constants, &segments, size);
+            with_keycaps(&mut uniforms, style, "dark");
+            for (moment, frame) in [("rest", 30), ("glide", 39)] {
+                uniforms.frame_number = frame;
+                let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+                layer.prepare(&uniforms, &frames, size, &constants, None);
+                assert!(layer.has_content());
+                let run = |count: usize| {
+                    let started = std::time::Instant::now();
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    for _ in 0..count {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: None,
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        layer.render(&mut pass);
+                    }
+                    constants.queue.submit([encoder.finish()]);
+                    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    started.elapsed().as_secs_f64() * 1e6 / count as f64
+                };
+                run(20);
+                let mut samples: Vec<f64> = (0..7).map(|_| run(100)).collect();
+                samples.sort_by(f64::total_cmp);
+                println!(
+                    "keycap gpu {style:<10} {moment:<5} {:>7.1} us/frame",
+                    samples[3]
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes images; requires a working wgpu adapter"]
+    fn keycap_gallery() {
+        let Some(dir) = std::env::var_os("CAP_KEYCAP_GALLERY") else {
+            return;
+        };
+        let size = XY::new(1920, 1080);
+        let constants = constants(size);
+        let frames = frames(size);
+        for (name, segment, frame) in [
+            ("shortcut", shortcut_segment("s", 0.0, "⌃⌥⇧⌘P"), 30),
+            ("pressed", shortcut_segment("s", 0.0, "⇧⌘P"), 4),
+            ("named", shortcut_segment("s", 0.0, "⏎"), 30),
+            ("typed", typed_segment("t", 0.0, "hello world", 30.0), 50),
+            ("arrow", shortcut_segment("s", 0.0, "⇧⌘←"), 30),
+            ("delete", shortcut_segment("s", 0.0, "⌥⌫"), 30),
+            ("escape", shortcut_segment("s", 0.0, "⌃⎋"), 30),
+            ("tab", shortcut_segment("s", 0.0, "⇧⇥"), 30),
+        ] {
+            for style in ["macos", "windows", "mechanical"] {
+                for theme in ["light", "dark", "retro"] {
+                    let mut uniforms = uniforms(&constants, std::slice::from_ref(&segment), size);
+                    with_keycaps(&mut uniforms, style, theme);
+                    uniforms
+                        .project
+                        .keyboard
+                        .as_mut()
+                        .unwrap()
+                        .settings
+                        .position = "top-center".to_string();
+                    uniforms.frame_number = frame;
+                    let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+                    layer.prepare(&uniforms, &frames, size, &constants, None);
+                    let pixels = render_pixels(&constants, &layer, size);
+                    let mut image = image::RgbaImage::from_pixel(
+                        size.x,
+                        size.y,
+                        image::Rgba([126, 132, 148, 255]),
+                    );
+                    for (pixel, src) in image.pixels_mut().zip(pixels.chunks_exact(4)) {
+                        let a = src[3] as f32 / 255.0;
+                        for c in 0..3 {
+                            pixel[c] = (src[c] as f32 * a + pixel[c] as f32 * (1.0 - a)) as u8;
+                        }
+                    }
+                    image
+                        .save(
+                            std::path::Path::new(&dir).join(format!("{name}-{style}-{theme}.png")),
+                        )
+                        .unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes images; requires a working wgpu adapter"]
+    fn key_track_frames() {
+        let Some(dir) = std::env::var_os("CAP_KEY_FRAMES") else {
+            return;
+        };
+        let range: Vec<f64> = std::env::var("CAP_KEY_RANGE")
+            .unwrap_or_else(|_| "11.5,20".into())
+            .split(',')
+            .map(|value| value.parse().unwrap())
+            .collect();
+        let size = XY::new(1920, 1080);
+        let constants = constants(size);
+        let frames = frames(size);
+
+        let (segments, keyboard) = match std::env::var_os("CAP_KEY_PROJECT") {
+            Some(config) => {
+                let saved: ProjectConfiguration =
+                    serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+                (
+                    saved.timeline.as_ref().unwrap().keyboard_segments.clone(),
+                    saved.keyboard.clone(),
+                )
+            }
+            None => {
+                let event =
+                    |key: &str, time_ms: f64, down: bool| frameever_project::KeyPressEvent {
+                        key: key.to_string(),
+                        key_code: key.to_string(),
+                        time_ms,
+                        down,
+                    };
+                let mut presses = Vec::new();
+                for (modifiers, key, at) in [
+                    (&["LMeta"][..], "c", 200.0),
+                    (&["LShift", "LMeta"][..], "p", 1100.0),
+                    (&["LMeta"][..], "z", 2000.0),
+                    (&["LMeta"][..], "z", 2300.0),
+                    (&["LControl", "LAlt", "LMeta"][..], "Enter", 3000.0),
+                ] {
+                    presses.extend(modifiers.iter().map(|m| event(m, at - 20.0, true)));
+                    presses.push(event(key, at, true));
+                    presses.push(event(key, at + 90.0, false));
+                    presses.extend(modifiers.iter().map(|m| event(m, at + 100.0, false)));
+                }
+                let settings = KeyboardSettings {
+                    enabled: true,
+                    ..Default::default()
+                };
+                (
+                    frameever_project::group_shortcuts(
+                        &frameever_project::KeyboardEvents { presses },
+                        settings.linger_duration as f64 * 1000.0,
+                        settings.show_special_keys,
+                    ),
+                    Some(KeyboardData { settings }),
+                )
+            }
+        };
+        let mut uniforms = uniforms(&constants, &segments, size);
+        uniforms.project.keyboard = keyboard;
+        let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+        for frame in (range[0] * FPS as f64) as u32..(range[1] * FPS as f64) as u32 {
+            uniforms.frame_number = frame;
+            layer.prepare(&uniforms, &frames, size, &constants, None);
+            let pixels = render_pixels(&constants, &layer, size);
+            let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+            for (index, pixel) in pixels.chunks_exact(4).enumerate() {
+                if pixel[3] > 200 {
+                    let (x, y) = (index as u32 % size.x, index as u32 / size.x);
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+            println!(
+                "frame {frame} t={:.3} keys x {x0}..{x1} y {y0}..{y1}",
+                frame as f64 / FPS as f64
+            );
+            let mut image =
+                image::RgbaImage::from_pixel(size.x, 360, image::Rgba([126, 132, 148, 255]));
+            let band: usize = std::env::var("CAP_KEY_BAND")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(720);
+            for (y, row) in pixels
+                .chunks_exact(size.x as usize * 4)
+                .skip(band)
+                .take(360)
+                .enumerate()
+            {
+                for (x, src) in row.chunks_exact(4).enumerate() {
+                    let pixel = image.get_pixel_mut(x as u32, y as u32);
+                    let a = src[3] as f32 / 255.0;
+                    for c in 0..3 {
+                        pixel[c] = (src[c] as f32 * a + pixel[c] as f32 * (1.0 - a)) as u8;
+                    }
+                }
+            }
+            image
+                .save(std::path::Path::new(&dir).join(format!("{frame:05}.png")))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "writes images; requires a working wgpu adapter"]
+    fn keys_and_captions_gallery() {
+        let Some(dir) = std::env::var_os("FRAMEEVER_OVERLAY_GALLERY") else {
+            return;
+        };
+        let size = XY::new(1920, 1080);
+        let constants = constants(size);
+        let frames = frames(size);
+        let backdrop = std::env::var_os("FRAMEEVER_OVERLAY_BACKDROP")
+            .and_then(|path| image::open(path).ok())
+            .map(|image| {
+                image
+                    .resize_to_fill(size.x, size.y, image::imageops::FilterType::Triangle)
+                    .to_rgba8()
+            })
+            .unwrap_or_else(|| {
+                image::RgbaImage::from_pixel(size.x, size.y, image::Rgba([126, 132, 148, 255]))
+            });
+        let words = ["Now", "open", "the", "command", "palette", "and", "search"];
+        let caption = frameever_project::CaptionSegment {
+            id: "c".to_string(),
+            start: 0.0,
+            end: 3.0,
+            text: words.join(" "),
+            words: words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| frameever_project::CaptionWord {
+                    text: word.to_string(),
+                    start: index as f32 * 0.3,
+                    end: index as f32 * 0.3 + 0.28,
+                })
+                .collect(),
+            recording_clip: None,
+        };
+        for (name, text) in [("shortcut", "⇧⌘P"), ("single", "⌘K"), ("long", "⌃⌥⌘⏎")]
+        {
+            for (style, theme) in [
+                ("macos", "dark"),
+                ("macos", "light"),
+                ("windows", "dark"),
+                ("classic", "dark"),
+            ] {
+                let segment = KeyboardTrackSegment {
+                    end: 3.0,
+                    ..shortcut_segment("s", 0.0, text)
+                };
+                let mut uniforms = uniforms(&constants, std::slice::from_ref(&segment), size);
+                with_keycaps(&mut uniforms, style, theme);
+                let project = &mut uniforms.project;
+                project.captions = Some(frameever_project::CaptionsData {
+                    segments: vec![caption.clone()],
+                    settings: frameever_project::CaptionSettings {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                    source_timed: false,
+                });
+                if let Some(timeline) = project.timeline.as_mut() {
+                    timeline.caption_segments = vec![frameever_project::CaptionTrackSegment {
+                        id: caption.id.clone(),
+                        start: 0.0,
+                        end: 3.0,
+                        text: caption.text.clone(),
+                        words: caption.words.clone(),
+                        fade_duration_override: None,
+                        linger_duration_override: None,
+                        position_override: None,
+                        color_override: None,
+                        background_color_override: None,
+                        font_size_override: None,
+                    }];
+                }
+                uniforms.frame_number = 66;
+                let mut captions =
+                    super::super::captions::CaptionsLayer::new(&constants.device, &constants.queue);
+                captions.prepare(&uniforms, &frames, size, &constants);
+                let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+                layer.prepare(
+                    &uniforms,
+                    &frames,
+                    size,
+                    &constants,
+                    captions.active_layout(),
+                );
+                let pixels = render_with(&constants, size, |pass| {
+                    captions.render(pass);
+                    layer.render(pass);
+                });
+                let mut image = backdrop.clone();
+                for (pixel, src) in image.pixels_mut().zip(pixels.chunks_exact(4)) {
+                    let a = src[3] as f32 / 255.0;
+                    for c in 0..3 {
+                        pixel[c] = (src[c] as f32 * a + pixel[c] as f32 * (1.0 - a)) as u8;
+                    }
+                }
+                image
+                    .save(std::path::Path::new(&dir).join(format!("{name}-{style}-{theme}.png")))
+                    .unwrap();
+            }
+        }
+    }
+
     #[test]
     #[ignore = "benchmark; requires a working wgpu adapter"]
     fn benchmark_keyboard_layer_prepare() {
@@ -1164,34 +3064,41 @@ mod gpu_tests {
             start = segment.end + 0.5;
             segments.push(segment);
         }
-        let mut uniforms = uniforms(&constants, &segments, size);
+        for (index, text) in ["⇧⌘P", "⌘C", "⌃⌥⌘⏎"].iter().enumerate() {
+            let segment = shortcut_segment(&format!("shortcut-{index}"), start, text);
+            start = segment.end + 0.5;
+            segments.push(segment);
+        }
         let frames = frames(size);
         let total_frames = (start * FPS as f64) as u32;
-        let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
-
-        let mut samples = Vec::new();
-        for pass in 0..4 {
-            for frame in 0..total_frames {
-                uniforms.frame_number = frame;
-                let started = std::time::Instant::now();
-                layer.prepare(&uniforms, &frames, size, &constants, None);
-                let elapsed = started.elapsed().as_secs_f64() * 1e6;
-                if pass > 0 && layer.has_content() {
-                    samples.push(elapsed);
+        for style in ["classic", "macos", "windows", "mechanical"] {
+            let mut uniforms = uniforms(&constants, &segments, size);
+            with_keycaps(&mut uniforms, style, "dark");
+            let mut layer = KeyboardLayer::new(&constants.device, &constants.queue);
+            let mut samples = Vec::new();
+            for pass in 0..4 {
+                for frame in 0..total_frames {
+                    uniforms.frame_number = frame;
+                    let started = std::time::Instant::now();
+                    layer.prepare(&uniforms, &frames, size, &constants, None);
+                    let elapsed = started.elapsed().as_secs_f64() * 1e6;
+                    if pass > 0 && layer.has_content() {
+                        samples.push(elapsed);
+                    }
                 }
             }
+            constants
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "keyboard layer prepare, {style} ({} visible frames): p50 {:.1} us, p95 {:.1} us, mean {:.1} us",
+                samples.len(),
+                samples[samples.len() / 2],
+                samples[samples.len() * 95 / 100],
+                samples.iter().sum::<f64>() / samples.len() as f64,
+            );
         }
-        constants
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
-        samples.sort_by(f64::total_cmp);
-        println!(
-            "keyboard layer prepare ({} visible frames): p50 {:.1} us, p95 {:.1} us, mean {:.1} us",
-            samples.len(),
-            samples[samples.len() / 2],
-            samples[samples.len() * 95 / 100],
-            samples.iter().sum::<f64>() / samples.len() as f64,
-        );
     }
 }

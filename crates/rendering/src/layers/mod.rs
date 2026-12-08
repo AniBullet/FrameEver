@@ -12,6 +12,7 @@ mod frame;
 mod image;
 mod input_display;
 mod keyboard;
+pub mod keycaps;
 mod mask;
 mod notch;
 mod overlay_fonts;
