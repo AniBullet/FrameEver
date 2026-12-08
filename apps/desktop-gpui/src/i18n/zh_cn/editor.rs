@@ -944,4 +944,44 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "Words spoken in this recording appear here.",
         "这段录制里说的话会出现在这里。",
     ),
+    ("Smooth Demo", "平滑演示"),
+    (
+        "A drifting color field, gentle zooms and a big, calm cursor.",
+        "缓缓流动的色场、柔和缩放和大而平稳的光标。",
+    ),
+    ("Mac Native", "原生 Mac"),
+    (
+        "A macOS window on a Tahoe wallpaper.",
+        "Tahoe 壁纸上的 macOS 窗口。",
+    ),
+    (
+        "A deep, dark backdrop with a crisp edge.",
+        "深色背景和清晰的边缘。",
+    ),
+    (
+        "A quiet off-white canvas and nothing extra.",
+        "安静的米白画布，没有多余内容。",
+    ),
+    ("Launch Day", "发布日"),
+    (
+        "A vivid gradient, snappy zooms and bold captions.",
+        "鲜艳的渐变、利落的缩放和醒目的字幕。",
+    ),
+    ("Tutorial", "教程"),
+    (
+        "Slow, steady zooms and a slow, easy cursor.",
+        "缓慢平稳的缩放和从容的光标。",
+    ),
+    ("Web Product", "网页产品"),
+    (
+        "A browser window for site and app demos.",
+        "用于网站和应用演示的浏览器窗口。",
+    ),
+    ("Retro Desk", "复古桌面"),
+    (
+        "Warm beige and a flat, quiet frame.",
+        "暖米色和平整安静的边框。",
+    ),
+    ("Looks", "风格"),
+    ("Your presets", "我的预设"),
 ];

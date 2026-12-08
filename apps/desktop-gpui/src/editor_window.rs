@@ -234,10 +234,150 @@ impl EditorVerticalLayout {
     }
 }
 
-const PRESETS_MENU_WIDTH: f32 = 288.;
+const PRESETS_MENU_WIDTH: f32 = 384.;
 const PRESET_SUBMENU_WIDTH: f32 = 208.;
 const PRESET_SUBMENU_HEIGHT: f32 = 5. * 32. + 4. * 2. + 8.;
 const POPOVER_WINDOW_INSET: f32 = 8.;
+
+fn look_preview_card(
+    theme: &crate::theme::Theme,
+    look: &crate::looks::Look,
+    image: Option<Arc<RenderImage>>,
+    selected: bool,
+) -> gpui::Div {
+    use crate::looks::LookBackground;
+    use gpui::StyledImage as _;
+    const HEIGHT: f32 = 60.;
+    let rgb = |c: [u16; 3]| -> Hsla {
+        gpui::Rgba {
+            r: c[0] as f32 / 255.,
+            g: c[1] as f32 / 255.,
+            b: c[2] as f32 / 255.,
+            a: 1.,
+        }
+        .into()
+    };
+    let pad = (look.padding as f32 * 0.9).clamp(4., 14.);
+    let radius = (look.rounding as f32 * 0.5).clamp(2., 7.);
+    let (app, line) = if look.dark_app {
+        (gpui::rgb(0x1d1d21), gpui::hsla(0., 0., 1., 0.14))
+    } else {
+        (gpui::rgb(0xffffff), gpui::hsla(0., 0., 0., 0.08))
+    };
+    let frame = look.frame.map(|(style, _)| style);
+    let window = div()
+        .absolute()
+        .left(px(pad))
+        .right(px(pad))
+        .top(px(pad * 0.8))
+        .bottom(px(pad * 0.8))
+        .rounded(px(radius))
+        .bg(app)
+        .overflow_hidden()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., (look.shadow.0 / 100.) * 0.5),
+            offset: gpui::point(px(0.), px(2.)),
+            blur_radius: px(8.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .when_some(look.border, |this, _| {
+            this.border_1().border_color(gpui::hsla(0., 0., 1., 0.35))
+        })
+        .flex()
+        .flex_col()
+        .when(
+            matches!(
+                frame,
+                Some(frameever_project::FrameStyle::MacOS | frameever_project::FrameStyle::Browser)
+            ),
+            |this| {
+                this.child(
+                    div()
+                        .h(px(7.))
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.))
+                        .px(px(3.))
+                        .bg(gpui::rgb(0xececee))
+                        .children(
+                            [0xff5f57_u32, 0xfebc2e, 0x28c840].map(|color| {
+                                div().size(px(3.)).rounded_full().bg(gpui::rgb(color))
+                            }),
+                        )
+                        .when(
+                            frame == Some(frameever_project::FrameStyle::Browser),
+                            |bar| {
+                                bar.child(
+                                    div()
+                                        .ml(px(5.))
+                                        .h(px(3.))
+                                        .w(px(22.))
+                                        .rounded(px(2.))
+                                        .bg(gpui::rgb(0xffffff)),
+                                )
+                            },
+                        ),
+                )
+            },
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .p(px(4.))
+                .child(div().h(px(3.)).w(px(24.)).rounded(px(2.)).bg(line))
+                .child(div().h(px(3.)).w(px(34.)).rounded(px(2.)).bg(line))
+                .child(div().h(px(3.)).w(px(18.)).rounded(px(2.)).bg(line)),
+        );
+    div()
+        .relative()
+        .h(px(HEIGHT))
+        .w_full()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .map(|this| match (look.background, image) {
+            (LookBackground::Wallpaper(_), Some(image)) => this.child(
+                gpui::img(image)
+                    .absolute()
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Cover),
+            ),
+            (LookBackground::Gradient { from, to, angle }, _) => this.bg(gpui::linear_gradient(
+                angle as f32,
+                gpui::linear_color_stop(rgb(from), 0.),
+                gpui::linear_color_stop(rgb(to), 1.),
+            )),
+            (LookBackground::Color(color), _) => this.bg(rgb(color)),
+            (LookBackground::Animated(name), _) => {
+                match crate::looks::animated_background_ends(name) {
+                    Some((first, last)) => this.bg(gpui::linear_gradient(
+                        135.,
+                        gpui::linear_color_stop(rgb(first), 0.),
+                        gpui::linear_color_stop(rgb(last), 1.),
+                    )),
+                    None => this.bg(Hsla::from(theme.editor.ctl_active)),
+                }
+            }
+            _ => this.bg(Hsla::from(theme.editor.ctl_active)),
+        })
+        .child(window)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(gpui::hsla(0., 0., 0., 0.08))
+                .when(selected, |this| {
+                    this.border_2()
+                        .border_color(Hsla::from(theme.editor.accent))
+                }),
+        )
+}
 
 /// The per-preset submenu sits beside the menu, aligned with the row that
 /// summoned it: to the right when it fits, otherwise flipped to the left, and
@@ -1956,6 +2096,7 @@ pub struct EditorWindow {
     /// of its three dialogs is up. The dialog closes the menu when it opens,
     /// exactly as the Solid dialogs replace the dropdown.
     presets_menu: Option<PresetsMenu>,
+    look_preview: Option<(usize, ProjectConfiguration)>,
     preset_dialog: Option<PresetDialog>,
     style_presets: style_preset_ui::StylePresetsState,
     pub(crate) shapes: crate::editor_shapes::ShapesState,
@@ -1974,6 +2115,7 @@ struct PresetsMenu {
     /// An open per-preset submenu: which row, and where it was summoned.
     submenu: Option<(PresetRow, gpui::Point<Pixels>)>,
     scroll: gpui::ScrollHandle,
+    look_images: Vec<Option<Arc<RenderImage>>>,
 }
 
 /// A row of the presets menu: the built-in Default, or a saved preset.
@@ -2579,6 +2721,7 @@ impl EditorWindow {
                 .unwrap_or(SIDEBAR_WIDTH),
             sidebar_resize: None,
             presets_menu: None,
+            look_preview: None,
             preset_dialog: None,
             style_presets: style_preset_ui::StylePresetsState::load(),
             shapes: Default::default(),
@@ -3041,6 +3184,7 @@ impl EditorWindow {
         if !self.project_ready() {
             return;
         }
+        self.keep_edit_under_look_preview();
         self.synchronize_caption_track(false);
         self.project.match_audio_visuals_to_background();
         self.history.record(&self.project);
@@ -3055,6 +3199,7 @@ impl EditorWindow {
         if !self.project_ready() {
             return;
         }
+        self.keep_edit_under_look_preview();
         self.synchronize_caption_track(false);
         self.project.match_audio_visuals_to_background();
         self.history.record(&self.project);
@@ -4401,6 +4546,7 @@ impl EditorWindow {
                 || self.preset_dialog.is_some()
                 || self.style_presets.menu_open())
         {
+            self.end_look_preview(cx);
             self.presets_menu = None;
             self.preset_dialog = None;
             self.style_presets.close_menu();
@@ -8848,6 +8994,7 @@ impl EditorWindow {
             return;
         }
         if self.presets_menu.is_some() {
+            self.end_look_preview(cx);
             self.presets_menu = None;
             cx.notify();
             return;
@@ -8858,21 +9005,165 @@ impl EditorWindow {
         let viewport = window.viewport_size();
         // `gutter={8}`, opening downward from the header trigger; `w-72`.
         let x = f32::from(anchor.x)
-            .min(f32::from(viewport.width) - 288. - 12.)
+            .min(f32::from(viewport.width) - PRESETS_MENU_WIDTH - 12.)
             .max(12.);
         let y = f32::from(anchor.y) + 8.;
+        let look_images = crate::looks::LOOKS
+            .iter()
+            .map(|look| match look.background {
+                crate::looks::LookBackground::Wallpaper(id) => {
+                    crate::editor_sidebar::decode_wallpaper_thumbnail(id)
+                }
+                _ => None,
+            })
+            .collect();
         self.presets_menu = Some(PresetsMenu {
             origin: point(px(x), px(y)),
             store: crate::presets::PresetsStore::load(),
             submenu: None,
             scroll: gpui::ScrollHandle::new(),
+            look_images,
         });
+        cx.notify();
+    }
+
+    fn render_looks_gallery(&self, menu: &PresetsMenu, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme;
+        let editor = theme.editor;
+        let current = crate::looks::current_look(&self.project);
+        let cards: Vec<gpui::AnyElement> = crate::looks::LOOKS
+            .iter()
+            .enumerate()
+            .map(|(index, look)| {
+                let selected = current == Some(look.id);
+                let image = menu.look_images.get(index).cloned().flatten();
+                let description = crate::i18n::tr(look.description);
+                div()
+                    .id(SharedString::from(format!("look-{}", look.id)))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .p(px(4.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(Hsla::from(editor.ctl)))
+                    .tooltip(move |_, cx| crate::ui::Tooltip::new(&theme, description).view(cx))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                        if *hovered {
+                            this.preview_look(index, cx);
+                        } else if this
+                            .look_preview
+                            .as_ref()
+                            .is_some_and(|(shown, _)| *shown == index)
+                        {
+                            this.end_look_preview(cx);
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_look_at(index, window, cx);
+                    }))
+                    .child(look_preview_card(&theme, look, image, selected))
+                    .child(
+                        div()
+                            .px(px(2.))
+                            .text_size(px(12.))
+                            .line_height(px(15.))
+                            .text_color(Hsla::from(if selected {
+                                editor.text_1
+                            } else {
+                                editor.text_2
+                            }))
+                            .truncate()
+                            .child(crate::i18n::tr(look.name)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let mut rows = Vec::new();
+        let mut cards = cards.into_iter();
+        loop {
+            let row: Vec<_> = cards.by_ref().take(4).collect();
+            if row.is_empty() {
+                break;
+            }
+            rows.push(div().flex().flex_row().gap(px(4.)).children(row));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(8.))
+            .pt(px(10.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(Hsla::from(editor.line))
+            .child(
+                div()
+                    .px(px(6.))
+                    .pb(px(4.))
+                    .text_size(px(12.))
+                    .text_color(Hsla::from(editor.text_2))
+                    .child(t!("Looks")),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+
+    pub(crate) fn apply_look_at(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(look) = crate::looks::LOOKS.get(index) else {
+            return;
+        };
+        self.end_look_preview(cx);
+        let next = crate::looks::apply_look(look, &self.project);
+        tracing::info!(look = look.id, "look applied");
+        self.apply_project_preset(next, window, cx);
+    }
+
+    pub(crate) fn preview_look(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(look) = crate::looks::LOOKS.get(index) else {
+            return;
+        };
+        if self
+            .look_preview
+            .as_ref()
+            .is_some_and(|(shown, _)| *shown == index)
+        {
+            return;
+        }
+        let saved = match self.look_preview.take() {
+            Some((_, saved)) => saved,
+            None => self.project.clone(),
+        };
+        self.project = crate::looks::apply_look(look, &saved);
+        self.look_preview = Some((index, saved));
+        self.publish_project();
+        cx.notify();
+    }
+
+    fn keep_edit_under_look_preview(&mut self) {
+        crate::looks::keep_edit_under_preview(&mut self.project, &mut self.look_preview);
+    }
+
+    pub(crate) fn end_look_preview(&mut self, cx: &mut Context<Self>) {
+        let Some((_, saved)) = self.look_preview.take() else {
+            return;
+        };
+        self.project = saved;
+        self.publish_project();
         cx.notify();
     }
 
     /// Apply row `index`: the preset's config with the current timeline and
     /// clips kept -- one undo entry, like any other config edit.
     fn apply_preset_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_look_preview(cx);
         let Some(menu) = self.presets_menu.as_ref() else {
             return;
         };
@@ -8889,6 +9180,7 @@ impl EditorWindow {
     /// The built-in Default row: Cap's own look, with this project's timeline
     /// and clips kept.
     fn apply_default_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_look_preview(cx);
         let next = crate::presets::default_project_config(&self.project);
         self.apply_project_preset(next, window, cx);
     }
@@ -8963,7 +9255,7 @@ impl EditorWindow {
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        // The dropdown closes when its dialog opens, as Kobalte's does.
+        self.end_look_preview(cx);
         self.presets_menu = None;
         self.preset_dialog = Some(dialog);
         if !matches!(dialog, PresetDialog::Delete { .. }) {
@@ -10773,6 +11065,7 @@ impl EditorWindow {
                         .size_full()
                         .occlude()
                         .on_click(cx.listener(|this, _, _window, cx| {
+                            this.end_look_preview(cx);
                             this.presets_menu = None;
                             cx.notify();
                         })),
@@ -10791,6 +11084,15 @@ impl EditorWindow {
                         .border_color(Hsla::from(theme.editor.line))
                         .bg(Hsla::from(theme.editor.card))
                         .overflow_hidden()
+                        .child(self.render_looks_gallery(menu, cx))
+                        .child(
+                            div()
+                                .px(px(14.))
+                                .pt(px(8.))
+                                .text_size(px(12.))
+                                .text_color(Hsla::from(theme.editor.text_2))
+                                .child(t!("Your presets")),
+                        )
                         .child(
                             div()
                                 .id("presets-list")
@@ -16557,6 +16859,64 @@ mod tests {
                 editor.transcript.offer_captions = true;
                 editor.dismiss_captions_offer(cx);
                 assert!(!editor.transcript.offer_captions);
+            });
+        }
+
+        #[gpui::test]
+        fn pointing_at_a_look_shows_it_and_leaving_puts_the_project_back(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (editor, cx, _directory, _store) = editing_a_segment(cx, StyleGroup::Background);
+            editor.update_in(cx, |editor, _, cx| {
+                let before = serde_json::to_value(&editor.project).unwrap();
+                let undo_steps = editor.history.can_undo();
+                editor.preview_look(2, cx);
+                let look = &crate::looks::LOOKS[2];
+                assert_eq!(editor.project.background.padding, look.padding);
+                assert_eq!(crate::looks::current_look(&editor.project), Some(look.id));
+                assert_eq!(editor.history.can_undo(), undo_steps);
+                editor.preview_look(4, cx);
+                assert_eq!(
+                    crate::looks::current_look(&editor.project),
+                    Some(crate::looks::LOOKS[4].id)
+                );
+                editor.end_look_preview(cx);
+                assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
+                assert!(editor.look_preview.is_none());
+            });
+        }
+
+        #[gpui::test]
+        fn an_edit_under_a_previewed_look_keeps_the_edit_and_drops_the_look(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (editor, cx, _directory, _store) = editing_a_segment(cx, StyleGroup::Background);
+            editor.update_in(cx, |editor, _, cx| {
+                let padding = editor.project.background.padding;
+                editor.preview_look(3, cx);
+                editor.project.camera.size = 41.;
+                editor.project_changed_live(cx);
+                assert!(editor.look_preview.is_none());
+                assert_eq!(editor.project.camera.size, 41.);
+                assert_eq!(editor.project.background.padding, padding);
+                assert_eq!(crate::looks::current_look(&editor.project), None);
+            });
+        }
+
+        #[gpui::test]
+        fn clicking_a_look_applies_it_as_one_undo_step(cx: &mut gpui::TestAppContext) {
+            let (editor, cx, _directory, _store) = editing_a_segment(cx, StyleGroup::Background);
+            editor.update_in(cx, |editor, window, cx| {
+                let before = serde_json::to_value(&editor.project).unwrap();
+                editor.preview_look(1, cx);
+                editor.apply_look_at(1, window, cx);
+                assert!(editor.look_preview.is_none());
+                assert_eq!(
+                    crate::looks::current_look(&editor.project),
+                    Some(crate::looks::LOOKS[1].id)
+                );
+                editor.undo(window, cx);
+                assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
             });
         }
 

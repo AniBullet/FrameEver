@@ -92,7 +92,6 @@ pub use input_display::*;
 pub use keyboard::*;
 pub use mask::*;
 pub use notch::*;
-pub use overlay_fonts::*;
 pub use shape::*;
 pub use text::*;
 

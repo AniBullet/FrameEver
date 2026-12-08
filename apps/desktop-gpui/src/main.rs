@@ -76,6 +76,7 @@ mod jpeg_thumbnail;
 mod library;
 mod library_window;
 mod logo;
+mod looks;
 mod main_window;
 mod media_access;
 #[cfg(all(test, target_os = "windows"))]
