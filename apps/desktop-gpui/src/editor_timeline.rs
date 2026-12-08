@@ -2848,10 +2848,16 @@ fn render_empty_prompt(
         .gap(px(5.))
         .px(px(10.))
         .rounded(px(SEGMENT_RADIUS))
-        .when(active, |this| this.bg(seg_fill(theme, color)))
+        .when(active, |this| {
+            let dark = theme.is_dark();
+            this.bg(color.opacity(if dark { 0.16 } else { 0.1 }))
+                .border_1()
+                .border_dashed()
+                .border_color(color.opacity(if dark { 0.6 } else { 0.5 }))
+        })
         .text_size(px(12.))
         .line_height(px(16.))
-        .text_color(Hsla::from(if hovered {
+        .text_color(Hsla::from(if hovered || active {
             theme.editor.text_2
         } else {
             theme.editor.text_3
@@ -3045,7 +3051,28 @@ fn render_segment(
         ));
     }
 
-    fill = fill.child(render_label(theme, segment, visible_width, center_x, kind));
+    let (label_width, label_center) = match &segment.detail {
+        SegmentDetail::Clip { holds, .. } if !holds.is_empty() => {
+            let spans: Vec<(f64, f64)> = holds
+                .iter()
+                .map(|(start, end)| {
+                    (
+                        (start - segment.start) / secs_per_pixel,
+                        (end - segment.start) / secs_per_pixel,
+                    )
+                })
+                .collect();
+            label_box_clear_of(visible_width, center_x, &spans)
+        }
+        _ => (visible_width, center_x),
+    };
+    fill = fill.child(render_label(
+        theme,
+        segment,
+        label_width,
+        label_center,
+        kind,
+    ));
 
     if let SegmentDetail::Audio {
         fade_in, fade_out, ..
@@ -3633,6 +3660,42 @@ fn render_music_waveform(
     .into_any_element()
 }
 
+fn label_box_clear_of(visible_width: f64, center_x: f64, covered: &[(f64, f64)]) -> (f64, f64) {
+    let start = center_x - visible_width / 2.;
+    let end = center_x + visible_width / 2.;
+    let mut covered: Vec<(f64, f64)> = covered
+        .iter()
+        .map(|&(a, b)| (a.max(start), b.min(end)))
+        .filter(|(a, b)| b > a)
+        .collect();
+    if covered.is_empty() {
+        return (visible_width, center_x);
+    }
+    covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs = Vec::new();
+    let mut cursor = start;
+    for (a, b) in covered {
+        if a > cursor {
+            runs.push((cursor, a));
+        }
+        cursor = cursor.max(b);
+    }
+    if end > cursor {
+        runs.push((cursor, end));
+    }
+    let pick = runs
+        .iter()
+        .find(|(a, b)| b - a >= SEGMENT_LABEL_COMPACT_PX)
+        .or_else(|| {
+            runs.iter()
+                .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+        });
+    match pick {
+        Some(&(a, b)) => (b - a, (a + b) / 2.),
+        None => (0., center_x),
+    }
+}
+
 /// `SegmentLabel` (`TL/Track.tsx:186-220`): full, compact and glyph tiers,
 /// anchored to the visible box and left-aligned inside the segment's own
 /// `0 10px 0 13px` content padding.
@@ -3939,7 +4002,7 @@ fn label_body(
             )
             .child(
                 label_primary(theme)
-                    .when(*bold, |this| this.font_weight(FontWeight::BOLD))
+                    .when(*bold, |this| this.font_weight(FontWeight::SEMIBOLD))
                     .when(*italic, |this| this.italic())
                     .child(content.clone()),
             )
@@ -4118,6 +4181,34 @@ pub fn wheel_zoom_delta(dom_delta_y: f64, zoom: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_label_steps_past_a_hold_at_its_start() {
+        let (width, center) = label_box_clear_of(1000., 500., &[(0., 150.)]);
+        assert_eq!(width, 850.);
+        assert_eq!(center, 575.);
+    }
+
+    #[test]
+    fn a_clip_label_takes_the_first_gap_wide_enough() {
+        let (width, center) = label_box_clear_of(1000., 500., &[(0., 150.), (170., 400.)]);
+        assert_eq!(width, 600.);
+        assert_eq!(center, 700.);
+    }
+
+    #[test]
+    fn a_clip_label_without_holds_keeps_the_visible_box() {
+        assert_eq!(label_box_clear_of(320., 160., &[]), (320., 160.));
+        assert_eq!(
+            label_box_clear_of(320., 160., &[(400., 500.)]),
+            (320., 160.)
+        );
+    }
+
+    #[test]
+    fn a_clip_fully_held_shows_no_label() {
+        assert_eq!(label_box_clear_of(200., 100., &[(0., 200.)]).0, 0.);
+    }
 
     const AUDIO_SAMPLE_RATE: usize = 48_000;
 
