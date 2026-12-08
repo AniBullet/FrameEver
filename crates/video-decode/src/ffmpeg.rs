@@ -380,7 +380,7 @@ impl FFmpegDecoder {
 
         #[cfg(feature = "scripted")]
         if let Some(state) = crate::scripted::lookup(&path) {
-            let demuxer = crate::scripted::Demuxer::new(state);
+            let demuxer = crate::scripted::Demuxer::new(state, hw_device_type.is_some());
             return Ok(FFmpegDecoder {
                 decoder: demuxer.open_decoder()?,
                 start_time: demuxer.start_time(),
@@ -556,6 +556,10 @@ impl FFmpegDecoder {
     }
 
     pub fn is_hardware_accelerated(&self) -> bool {
+        #[cfg(feature = "scripted")]
+        if let DecoderInput::Scripted(demuxer) = &self.input {
+            return demuxer.is_hardware();
+        }
         self.hw_device.is_some()
     }
 }
@@ -582,7 +586,7 @@ impl<'a> Iterator for FramesIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         #[cfg(feature = "scripted")]
         if let DecoderPackets::Scripted(demuxer) = &mut self.packets {
-            return demuxer.next_frame().map(Ok);
+            return demuxer.next_frame();
         }
 
         let mut frame = avframe::Video::empty();

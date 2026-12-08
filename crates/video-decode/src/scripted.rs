@@ -96,11 +96,41 @@ pub(crate) struct ScriptState {
     pub(crate) script: Script,
     counters: Counters,
     vended: Mutex<Vec<u32>>,
+    ffmpeg_failures: Mutex<Vec<usize>>,
+    hardware_failures: Mutex<Vec<usize>>,
     #[cfg(target_os = "macos")]
     samples: Mutex<HashMap<usize, avf::SharedSample>>,
 }
 
 impl ScriptState {
+    fn ffmpeg_decode_fails_at(&self, index: usize, keyframe: bool) -> bool {
+        let mut failures = self.ffmpeg_failures.lock().unwrap();
+        let Some(position) = failures.iter().position(|&from| index >= from) else {
+            return false;
+        };
+        if keyframe && index > failures[position] {
+            failures.remove(position);
+            return false;
+        }
+        true
+    }
+
+    fn hardware_decode_fails_at(&self, index: usize) -> bool {
+        let frames = &self.script.frames;
+        self.hardware_failures.lock().unwrap().iter().any(|&from| {
+            let next_keyframe = frames
+                .iter()
+                .skip(from + 1)
+                .position(|frame| frame.keyframe)
+                .map_or(frames.len(), |offset| from + 1 + offset);
+            (from..next_keyframe).contains(&index)
+        })
+    }
+
+    fn emulates_hardware(&self) -> bool {
+        !self.hardware_failures.lock().unwrap().is_empty()
+    }
+
     fn record_vend(&self, index: usize) {
         self.vended.lock().unwrap().push(index as u32);
     }
@@ -165,6 +195,14 @@ impl Registration {
     pub fn seeks(&self) -> u64 {
         self.state.counters.seeks.load(Ordering::Relaxed)
     }
+
+    pub fn fail_ffmpeg_decode_from(&self, index: usize) {
+        self.state.ffmpeg_failures.lock().unwrap().push(index);
+    }
+
+    pub fn fail_ffmpeg_hardware_decode_from(&self, index: usize) {
+        self.state.hardware_failures.lock().unwrap().push(index);
+    }
 }
 
 impl Drop for Registration {
@@ -185,6 +223,8 @@ pub fn register(script: Script) -> Registration {
         script,
         counters: Counters::default(),
         vended: Mutex::new(Vec::new()),
+        ffmpeg_failures: Mutex::new(Vec::new()),
+        hardware_failures: Mutex::new(Vec::new()),
         #[cfg(target_os = "macos")]
         samples: Mutex::new(HashMap::new()),
     });
@@ -217,11 +257,21 @@ pub fn frame_id(first_row: &[u8]) -> Option<u32> {
 pub(crate) struct Demuxer {
     state: Arc<ScriptState>,
     next: usize,
+    hardware: bool,
 }
 
 impl Demuxer {
-    pub(crate) fn new(state: Arc<ScriptState>) -> Self {
-        Self { state, next: 0 }
+    pub(crate) fn new(state: Arc<ScriptState>, hardware_requested: bool) -> Self {
+        let hardware = hardware_requested && state.emulates_hardware();
+        Self {
+            state,
+            next: 0,
+            hardware,
+        }
+    }
+
+    pub(crate) fn is_hardware(&self) -> bool {
+        self.hardware
     }
 
     pub(crate) fn start_time(&self) -> i64 {
@@ -248,10 +298,15 @@ impl Demuxer {
         Ok(())
     }
 
-    pub(crate) fn next_frame(&mut self) -> Option<ffmpeg::frame::Video> {
+    pub(crate) fn next_frame(&mut self) -> Option<Result<ffmpeg::frame::Video, ffmpeg::Error>> {
         let frame = self.state.script.frames.get(self.next)?;
         let index = self.next;
         self.next += 1;
+        if self.state.ffmpeg_decode_fails_at(index, frame.keyframe)
+            || (self.hardware && self.state.hardware_decode_fails_at(index))
+        {
+            return Some(Err(ffmpeg::Error::External));
+        }
         self.state.record_vend(index);
         let mut video =
             ffmpeg::frame::Video::new(ffmpeg::format::Pixel::YUV420P, FRAME_WIDTH, FRAME_HEIGHT);
@@ -261,7 +316,7 @@ impl Demuxer {
         video.data_mut(1).fill(128);
         video.data_mut(2).fill(128);
         video.set_pts(Some(frame.pts));
-        Some(video)
+        Some(Ok(video))
     }
 
     pub(crate) fn open_decoder(&self) -> Result<ffmpeg::decoder::Video, String> {

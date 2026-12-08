@@ -736,7 +736,38 @@ impl DecodedFrame {
 }
 
 pub enum VideoDecoderMessage {
-    GetFrame(f32, u32, tokio::sync::oneshot::Sender<DecodedFrame>),
+    GetFrame(
+        f32,
+        FrameRequest,
+        tokio::sync::oneshot::Sender<DecodedFrame>,
+    ),
+}
+
+pub struct FrameRequest {
+    pub max_fallback_distance: u32,
+    pub exact: Option<ExactFrame>,
+}
+
+impl FrameRequest {
+    pub fn new(max_fallback_distance: u32) -> Self {
+        Self {
+            max_fallback_distance,
+            exact: None,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ExactFrame(Arc<std::sync::atomic::AtomicBool>);
+
+impl ExactFrame {
+    pub(crate) fn fail(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn failed(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -897,8 +928,9 @@ enum FrameDeadline {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DecodeStalled {
-    pub waited: Duration,
+pub(crate) enum ExportDecodeError {
+    Stalled { waited: Duration },
+    Failed,
 }
 
 #[derive(Clone)]
@@ -964,12 +996,11 @@ impl AsyncVideoDecoderHandle {
 
     /// Offline export: the decode deadline only triggers a warning. The same
     /// request keeps waiting, so a slow machine gets the same frame later
-    /// instead of none. `Err` only after `EXPORT_STALL_LIMIT`.
     pub(crate) async fn get_frame_for_export(
         &self,
         time: f32,
         initial: bool,
-    ) -> Result<Option<DecodedFrame>, DecodeStalled> {
+    ) -> Result<Option<DecodedFrame>, ExportDecodeError> {
         let (timeout_ms, max_fallback_distance) = if initial {
             (
                 Self::INITIAL_SEEK_TIMEOUT_MS,
@@ -989,7 +1020,7 @@ impl AsyncVideoDecoderHandle {
         timeout_ms: u64,
         max_fallback_distance: u32,
         deadline: FrameDeadline,
-    ) -> Result<Option<DecodedFrame>, DecodeStalled> {
+    ) -> Result<Option<DecodedFrame>, ExportDecodeError> {
         Box::pin(read_presented_frame(
             self.get_time(time),
             self.fps,
@@ -1008,7 +1039,7 @@ impl AsyncVideoDecoderHandle {
         timeout_ms: u64,
         max_fallback_distance: u32,
         deadline: FrameDeadline,
-    ) -> Result<Option<DecodedFrame>, DecodeStalled> {
+    ) -> Result<Option<DecodedFrame>, ExportDecodeError> {
         if deadline == FrameDeadline::Wait {
             return self
                 .fetch_frame_with_timeout(time, timeout_ms, max_fallback_distance, deadline)
@@ -1041,7 +1072,7 @@ impl AsyncVideoDecoderHandle {
         timeout_ms: u64,
         max_fallback_distance: u32,
         deadline: FrameDeadline,
-    ) -> Result<Option<DecodedFrame>, DecodeStalled> {
+    ) -> Result<Option<DecodedFrame>, ExportDecodeError> {
         #[cfg(target_os = "macos")]
         if let Some(fallback) = &self.fallback {
             if let Some(result) = fallback.decoder.get() {
@@ -1103,15 +1134,19 @@ impl AsyncVideoDecoderHandle {
         timeout_ms: u64,
         max_fallback_distance: u32,
         deadline: FrameDeadline,
-    ) -> Result<Option<DecodedFrame>, DecodeStalled> {
+    ) -> Result<Option<DecodedFrame>, ExportDecodeError> {
         let (tx, mut rx) = tokio::sync::oneshot::channel();
         let adjusted_time = self.get_time(time);
+        let exact = (deadline == FrameDeadline::Wait).then(ExactFrame::default);
 
         if self
             .sender
             .send(VideoDecoderMessage::GetFrame(
                 adjusted_time,
-                max_fallback_distance,
+                FrameRequest {
+                    max_fallback_distance,
+                    exact: exact.clone(),
+                },
                 tx,
             ))
             .is_err()
@@ -1126,6 +1161,10 @@ impl AsyncVideoDecoderHandle {
         let started = tokio::time::Instant::now();
         loop {
             match tokio::time::timeout(Duration::from_millis(timeout_ms), &mut rx).await {
+                Ok(Err(_)) if exact.as_ref().is_some_and(ExactFrame::failed) => {
+                    tracing::error!(time = adjusted_time, "Frame could not be decoded");
+                    return Err(ExportDecodeError::Failed);
+                }
                 Ok(result) => return Ok(result.ok()),
                 Err(_) if deadline == FrameDeadline::Wait => {
                     let waited = started.elapsed();
@@ -1135,7 +1174,7 @@ impl AsyncVideoDecoderHandle {
                             waited_ms = waited.as_millis() as u64,
                             "Frame decode request stalled"
                         );
-                        return Err(DecodeStalled { waited });
+                        return Err(ExportDecodeError::Stalled { waited });
                     }
                     tracing::warn!(
                         time = adjusted_time,
@@ -1352,7 +1391,11 @@ impl ManagedVideoStopHandle {
         self.control.cancel();
         let (reply, receiver) = oneshot::channel();
         drop(receiver);
-        let _ = self.wake.send(VideoDecoderMessage::GetFrame(0.0, 0, reply));
+        let _ = self.wake.send(VideoDecoderMessage::GetFrame(
+            0.0,
+            FrameRequest::new(0),
+            reply,
+        ));
     }
 
     pub fn terminal_error(&self) -> Option<ManagedVideoError> {
@@ -1565,7 +1608,7 @@ impl ManagedVideoDecoder {
             .sender
             .send(VideoDecoderMessage::GetFrame(
                 decoder.get_time(time),
-                max_fallback_distance,
+                FrameRequest::new(max_fallback_distance),
                 reply,
             ))
             .is_err()
@@ -1596,7 +1639,7 @@ impl ManagedVideoDecoder {
             .sender
             .send(VideoDecoderMessage::GetFrame(
                 decoder.get_time(time),
-                max_fallback_distance,
+                FrameRequest::new(max_fallback_distance),
                 reply,
             ))
             .is_err()
@@ -3423,5 +3466,108 @@ mod managed_worker_tests {
         assert_eq!(exit.camera.unwrap().terminal, ManagedVideoError::Cancelled);
         assert!(display_dropped.load(Ordering::Acquire));
         assert!(camera_dropped.load(Ordering::Acquire));
+    }
+
+    fn keyframe_every_61() -> frameever_video_decode::scripted::Script {
+        frameever_video_decode::scripted::Script {
+            time_base: (1, 30),
+            frames: (0..180)
+                .map(|pts| frameever_video_decode::scripted::ScriptFrame {
+                    pts,
+                    keyframe: pts % 61 == 0,
+                })
+                .collect(),
+            last_duration: 1,
+        }
+    }
+
+    fn scripted_sample(frame: &DecodedFrame) -> Option<u32> {
+        let data = frame.y_plane().unwrap_or_else(|| frame.data());
+        frameever_video_decode::scripted::frame_id(&data[..data.len().min(16)])
+    }
+
+    #[tokio::test]
+    async fn ffmpeg_export_never_passes_off_an_older_frame_after_a_decode_error() {
+        let registration = frameever_video_decode::scripted::register(keyframe_every_61());
+        registration.fail_ffmpeg_decode_from(158);
+        let handle = spawn_decoder("model", registration.path().to_path_buf(), 30, 0.0, true)
+            .await
+            .unwrap();
+        let mut wrong = Vec::new();
+        let mut failed = Vec::new();
+        for k in 0..360u32 {
+            let expected = k / 2;
+            let time = (k as f32 + 0.25) / 60.0;
+            match handle.get_frame_for_export(time, k == 0).await {
+                Ok(Some(frame)) if scripted_sample(&frame) == Some(expected) => {}
+                Ok(frame) => wrong.push((expected, frame.and_then(|f| scripted_sample(&f)))),
+                Err(_) => failed.push(k),
+            }
+        }
+        assert!(wrong.is_empty(), "export answers not on screen: {wrong:?}");
+        assert_eq!(failed, (315..360).collect::<Vec<_>>());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn ffmpeg_export_decodes_in_software_after_a_hardware_decode_error() {
+        let registration = frameever_video_decode::scripted::register(keyframe_every_61());
+        registration.fail_ffmpeg_hardware_decode_from(158);
+        let (handle, join) =
+            ordinary_worker_with_fps(registration.path().to_path_buf(), 0.0, true, 30).await;
+        assert_eq!(handle.decoder_type(), DecoderType::FFmpegHardware);
+        let mut wrong = Vec::new();
+        for k in 0..360u32 {
+            let expected = k / 2;
+            let time = (k as f32 + 0.25) / 60.0;
+            match handle.get_frame_for_export(time, k == 0).await {
+                Ok(Some(frame)) if scripted_sample(&frame) == Some(expected) => {}
+                other => wrong.push((expected, other.map(|f| f.and_then(|f| scripted_sample(&f))))),
+            }
+        }
+        assert!(wrong.is_empty(), "export answers not on screen: {wrong:?}");
+        drop(handle);
+        join.join().unwrap();
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn ffmpeg_export_decodes_in_software_after_a_hardware_error_at_open() {
+        let registration = frameever_video_decode::scripted::register(keyframe_every_61());
+        registration.fail_ffmpeg_hardware_decode_from(0);
+        let (handle, join) =
+            ordinary_worker_with_fps(registration.path().to_path_buf(), 0.0, true, 30).await;
+        let mut wrong = Vec::new();
+        for k in 0..360u32 {
+            let expected = k / 2;
+            let time = (k as f32 + 0.25) / 60.0;
+            match handle.get_frame_for_export(time, k == 0).await {
+                Ok(Some(frame)) if scripted_sample(&frame) == Some(expected) => {}
+                other => wrong.push((expected, other.map(|f| f.and_then(|f| scripted_sample(&f))))),
+            }
+        }
+        assert!(wrong.is_empty(), "export answers not on screen: {wrong:?}");
+        drop(handle);
+        join.join().unwrap();
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn ffmpeg_playback_holds_the_last_good_frame_after_a_hardware_decode_error() {
+        let registration = frameever_video_decode::scripted::register(keyframe_every_61());
+        registration.fail_ffmpeg_hardware_decode_from(158);
+        let (handle, join) =
+            ordinary_worker_with_fps(registration.path().to_path_buf(), 0.0, true, 30).await;
+        for sample in 150..170u32 {
+            let time = (sample as f32 + 0.25) / 30.0;
+            let frame = handle.get_frame(time).await.expect("playback frame");
+            assert_eq!(
+                scripted_sample(&frame),
+                Some(sample.min(157)),
+                "sample {sample}"
+            );
+        }
+        drop(handle);
+        join.join().unwrap();
     }
 }
