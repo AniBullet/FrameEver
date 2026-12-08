@@ -346,7 +346,7 @@ fn recording_item(path: PathBuf, meta: RecordingMeta, sort_time_millis: f64) -> 
         clip_count,
         pretty_name: meta.pretty_name,
         sort_time_millis,
-        thumbnail_version: source_mtime_nanos(&thumbnail),
+        thumbnail_version: source_version(&thumbnail),
         thumbnail: thumbnail.is_file().then_some(thumbnail),
         audio_only,
         blank,
@@ -698,7 +698,7 @@ fn screenshot_entry(item: ScreenshotItem) -> view::Entry {
         audio_only: false,
         id: storage::project_id(&item.bundle),
         rebuilt: storage::kept_copy(&item.bundle),
-        thumbnail_version: item.thumbnail.as_deref().and_then(source_mtime_nanos),
+        thumbnail_version: item.thumbnail.as_deref().and_then(source_version),
         thumbnail: item.thumbnail,
         screenshot: Some(item.path),
         name: item.pretty_name,
@@ -1513,7 +1513,7 @@ fn scan_screenshots(dirs: &[PathBuf], out: &mut Vec<RecentItem>) {
                 pretty_name: item.pretty_name,
                 clip_count: 1,
                 sort_time_millis: item.sort_time_millis,
-                thumbnail_version: item.thumbnail.as_deref().and_then(source_mtime_nanos),
+                thumbnail_version: item.thumbnail.as_deref().and_then(source_version),
                 thumbnail: item.thumbnail,
             }),
     );
@@ -1660,6 +1660,17 @@ pub(crate) fn thumbnail_cache_dir() -> PathBuf {
         || crate::store::app_data_dir().join("thumbnail-cache"),
         |base| base.join(crate::brand::APP_ID).join("thumbnails"),
     )
+}
+
+pub(crate) fn source_version(path: &Path) -> Option<u128> {
+    let metadata = path.metadata().ok()?;
+    let mtime = metadata
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(mtime ^ ((metadata.len() as u128) << 64))
 }
 
 fn source_mtime_nanos(path: &Path) -> Option<u128> {
@@ -2118,6 +2129,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_picture_rewritten_with_its_time_kept_still_changes_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = dir.path().join("display.jpg");
+        std::fs::write(&picture, b"first").unwrap();
+        let kept = std::fs::metadata(&picture).unwrap().modified().unwrap();
+        let before = source_version(&picture).unwrap();
+        std::fs::write(&picture, b"a longer second picture").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&picture)
+            .unwrap()
+            .set_modified(kept)
+            .unwrap();
+        assert_ne!(source_version(&picture).unwrap(), before);
+    }
 
     #[test]
     fn a_blank_project_lasts_as_long_as_its_canvas_not_its_placeholder() {
