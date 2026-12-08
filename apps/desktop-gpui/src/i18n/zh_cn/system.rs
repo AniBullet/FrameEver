@@ -464,6 +464,10 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "磁盘已满，无法恢复这段录制。请释放一些空间后再试。没有删除任何内容，文件在 {path}。",
     ),
     (
+        "Couldn't recover this recording because another FrameEver process is still recording it. Try again once that recording stops.",
+        "无法恢复这段录制，另一个 FrameEver 进程仍在录制它。等那段录制停止后再试。",
+    ),
+    (
         "Couldn't rebuild this recording. Nothing was deleted; the original files are in {path}.",
         "无法重建这段录制。没有删除任何内容，原始文件在 {path}。",
     ),

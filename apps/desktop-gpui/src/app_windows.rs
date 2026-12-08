@@ -5977,7 +5977,9 @@ fn library_delete_step(
     active: Option<&Path>,
     deleting: &DeletingProjects,
 ) -> LibraryDeleteStep {
-    if active.is_some_and(|active| editor_key(active) == key) {
+    if active.is_some_and(|active| editor_key(active) == key)
+        || frameever_recording::recovery::is_recording_elsewhere(key)
+    {
         return LibraryDeleteStep::RefuseInProgress;
     }
     if crate::library::saving::is_saving(key) {
@@ -6839,7 +6841,9 @@ fn automation_delete_refusal(
     editor_open: bool,
     deleting: &DeletingProjects,
 ) -> Option<&'static str> {
-    if recording.iter().any(|path| editor_key(path) == key) {
+    if recording.iter().any(|path| editor_key(path) == key)
+        || frameever_recording::recovery::is_recording_elsewhere(key)
+    {
         Some("The recording is still being recorded")
     } else if crate::library::saving::is_saving(key) {
         Some("The recording is still saving")
@@ -7825,6 +7829,32 @@ mod tests {
         );
 
         drop(saving);
+        assert_eq!(
+            library_delete_step(&key, None, &none),
+            LibraryDeleteStep::Proceed
+        );
+        assert_eq!(automation_delete_refusal(&key, &[], false, &none), None);
+    }
+
+    #[test]
+    fn a_library_or_automation_delete_refuses_a_recording_another_process_holds() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Elsewhere.ever");
+        std::fs::create_dir_all(&project).unwrap();
+        let key = editor_key(&project);
+        let none = DeletingProjects::default();
+
+        let recorder = crate::library::recorded_elsewhere::record_in_another_process(&project);
+        assert_eq!(
+            library_delete_step(&key, None, &none),
+            LibraryDeleteStep::RefuseInProgress
+        );
+        assert_eq!(
+            automation_delete_refusal(&key, &[], false, &none),
+            Some("The recording is still being recorded")
+        );
+
+        drop(recorder);
         assert_eq!(
             library_delete_step(&key, None, &none),
             LibraryDeleteStep::Proceed

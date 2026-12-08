@@ -249,16 +249,21 @@ async fn finish_late_studio_stop(
 ) -> (bool, anyhow::Result<PathBuf>) {
     let path = finishing.project_path().to_path_buf();
     let tracks = finishing.clone();
-    let save = tokio::spawn(finish_after_capture_stop(
-        async move {
-            let outcome = finishing.wait().await;
-            (
-                outcome.capture_stopped,
-                outcome.result.map_err(anyhow::Error::msg),
-            )
-        },
-        move |completed| finalize_studio(completed, capture_target, None, camera_snapshot),
-    ));
+    let locked_until_finalized = finishing.clone();
+    let save = tokio::spawn(async move {
+        let _locked_until_finalized = locked_until_finalized;
+        finish_after_capture_stop(
+            async move {
+                let outcome = finishing.wait().await;
+                (
+                    outcome.capture_stopped,
+                    outcome.result.map_err(anyhow::Error::msg),
+                )
+            },
+            move |completed| finalize_studio(completed, capture_target, None, camera_snapshot),
+        )
+        .await
+    });
     wait_for_studio_save(
         save,
         path,

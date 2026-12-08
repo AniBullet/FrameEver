@@ -504,6 +504,9 @@ pub fn rename_project(project: &Path, name: &str) -> Result<String, String> {
     if saving::is_saving(project) {
         return Err("the recording is still saving".to_string());
     }
+    if frameever_recording::recovery::is_recording_elsewhere(project) {
+        return Err("another process is still recording it".to_string());
+    }
     let mut meta = RecordingMeta::load_for_project(project).map_err(|error| error.to_string())?;
     meta.pretty_name = name.to_string();
     meta.save_for_project()
@@ -798,7 +801,7 @@ fn interrupted_recordings_in(
                 RecordingStatus::Failed { .. } => recording_mode(&meta) == RecordingMode::Studio,
                 _ => false,
             };
-            if !interrupted {
+            if !interrupted || frameever_recording::recovery::is_recording_elsewhere(&path) {
                 return None;
             }
             let sort_time_millis = media_sort_time_millis(&path);
@@ -897,6 +900,9 @@ fn recover_incomplete_recording_in(
     }) {
         return Err(t!("Path is not inside a recordings directory").to_string());
     }
+    if frameever_recording::recovery::is_recording_elsewhere(&canonical_path) {
+        return Err(still_recording_message());
+    }
 
     let meta = RecordingMeta::load_for_project(&canonical_path)
         .map_err(|error| t!("Failed to load recording metadata: {error}", error = error))?;
@@ -961,6 +967,10 @@ fn nothing_saved_message(project_path: &Path) -> String {
     )
 }
 
+fn still_recording_message() -> String {
+    t!("Couldn't recover this recording because another FrameEver process is still recording it. Try again once that recording stops.").to_string()
+}
+
 fn storage_full_message(project_path: &Path) -> String {
     t!(
         "Couldn't recover this recording because the disk is full. Free up some space, then try again. Nothing was deleted; the files are in {path}.",
@@ -976,6 +986,7 @@ fn recovery_failure_message(
     tracing::warn!(path = %project_path.display(), %error, "recording recovery failed");
     match error {
         RecoveryError::NoRecoverableSegments => nothing_saved_message(project_path),
+        RecoveryError::RecordingInProgress => still_recording_message(),
         error if is_storage_full(error) => storage_full_message(project_path),
         _ => t!(
             "Couldn't rebuild this recording. Nothing was deleted; the original files are in {path}.",
@@ -3808,6 +3819,41 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_held_by_another_process_is_not_offered_recovered_or_renamed_until_it_ends() {
+        let root = temp_dir("recording-elsewhere");
+        let metadata = serde_json::json!({
+            "pretty_name": "Custom instant recording",
+            "sharing": null,
+            "recording": false,
+        })
+        .to_string();
+        let bundle = write_bundle(&root, "recording-elsewhere", &metadata);
+        let display = bundle.join("content/display");
+        std::fs::create_dir_all(&display).unwrap();
+        std::fs::write(display.join("init.mp4"), [0; 8]).unwrap();
+        std::fs::write(display.join("segment_001.m4s"), complete_m4s_fragment()).unwrap();
+        let dirs = std::slice::from_ref(&root);
+
+        let recorder = recorded_elsewhere::record_in_another_process(&bundle);
+        assert!(find_incomplete_recordings_in(dirs, None).is_empty());
+        assert_eq!(
+            recover_incomplete_recording_in(dirs, &bundle),
+            Err(still_recording_message())
+        );
+        assert!(rename_project(&bundle, "Launch take 2").is_err());
+        assert!(display.join("segment_001.m4s").is_file());
+        assert!(!bundle.join("content/output.mp4").exists());
+
+        drop(recorder);
+        assert_eq!(find_incomplete_recordings_in(dirs, None).len(), 1);
+        assert_eq!(
+            rename_project(&bundle, "Launch take 2").as_deref(),
+            Ok("Launch take 2")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn interrupted_instant_recordings_with_only_partial_fragments_are_not_recoverable() {
         let root = temp_dir("instant-partial-recovery");
         let metadata = serde_json::json!({
@@ -4328,5 +4374,72 @@ mod tests {
         assert_eq!(image::image_dimensions(&second[0]).unwrap(), (392, 392));
 
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod recorded_elsewhere {
+    use std::{
+        path::Path,
+        time::{Duration, Instant},
+    };
+
+    const PROJECT: &str = "FRAMEEVER_TEST_RECORDING_LOCK_PROJECT";
+    const READY: &str = "FRAMEEVER_TEST_RECORDING_LOCK_READY";
+
+    pub(crate) struct Recorder {
+        child: std::process::Child,
+        _signals: tempfile::TempDir,
+    }
+
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[test]
+    fn recording_lock_child_holder() {
+        let (Some(project), Some(ready)) = (std::env::var_os(PROJECT), std::env::var_os(READY))
+        else {
+            return;
+        };
+        let _lock =
+            frameever_recording::recovery::RecordingLock::acquire(Path::new(&project)).unwrap();
+        std::fs::write(ready, b"ready").unwrap();
+        std::thread::sleep(Duration::from_secs(120));
+    }
+
+    pub(crate) fn record_in_another_process(project: &Path) -> Recorder {
+        let signals = tempfile::tempdir().unwrap();
+        let ready = signals.path().join("ready");
+        let mut recorder = Recorder {
+            child: std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "library::recorded_elsewhere::recording_lock_child_holder",
+                    "--nocapture",
+                ])
+                .env(PROJECT, project)
+                .env(READY, &ready)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+            _signals: signals,
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !ready.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the recording process never took its lock"
+            );
+            assert!(
+                recorder.child.try_wait().unwrap().is_none(),
+                "the recording process exited before taking its lock"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        recorder
     }
 }
