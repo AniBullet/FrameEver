@@ -77,12 +77,15 @@ use crate::{
     ui,
 };
 
+mod blank_start;
 mod chapter_marks;
 mod frame;
 mod loading;
 mod scenes;
 mod style_preset_ui;
 mod transitions;
+
+pub(crate) use blank_start::blank_canvas_untouched;
 
 // ---------------------------------------------------------------------------
 // Window geometry
@@ -419,6 +422,7 @@ pub struct ProjectSummary {
     /// `editorInstance.recordings.segments.length`, which is what
     /// `SyncOffsetsConfig` iterates: offsets are per *recording* clip.
     pub recording_clips: usize,
+    pub blank: bool,
     pub recorded_fps: Vec<(u32, Option<u32>)>,
 }
 
@@ -589,6 +593,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
             .and_then(|segment| segment.mic.as_ref())
             .map(|mic| mic.channels),
         recording_clips: recordings.segments.len(),
+        blank: studio.is_blank(),
         recorded_fps: match studio.as_ref() {
             StudioRecordingMeta::SingleSegment { segment } => vec![(
                 segment.display.fps,
@@ -1891,6 +1896,8 @@ pub struct EditorWindow {
     /// The letterboxed frame rect the preview canvas last painted.
     pub(crate) player_frame_rect: crate::editor_canvas::CanvasRect,
     pub(crate) player_panel_bounds: ui::SliderTrack,
+    blank_start: blank_start::BlankStart,
+    blank_panel: blank_start::BlankPanel,
     pub(crate) player_panel_hovered: bool,
     /// `editorState.canvasSelection`.
     pub(crate) canvas_selection: Option<crate::editor_canvas::CanvasSelection>,
@@ -2243,6 +2250,7 @@ enum ToolbarMenu {
     Snapshot,
     PreviewSpeed,
     CaptionDownload,
+    AddClips,
 }
 
 struct OpenToolbarMenu {
@@ -2522,6 +2530,8 @@ impl EditorWindow {
             canvas_selection: None,
             hovered_canvas: None,
             player_panel_bounds: ui::SliderTrack::default(),
+            blank_start: blank_start::BlankStart::default(),
+            blank_panel: blank_start::BlankPanel::default(),
             player_panel_hovered: false,
             canvas_drag: None,
             canvas_drag_rect: None,
@@ -2669,6 +2679,7 @@ impl EditorWindow {
         self.synchronize_caption_track(true);
         self.history = ProjectHistory::new(self.project.clone());
         self.tracks = TrackLanes::from_project(&self.project, self.has_camera);
+        self.refresh_blank_start(true);
         self.rebuild_timeline(cx);
         // The sidebar's own signals are seeded from the config the instance
         // actually loaded, not the pre-flight's: `backgroundSourceTab`'s
@@ -2704,7 +2715,11 @@ impl EditorWindow {
         self.timeline.clip_paths = clip_paths;
         self.timeline.filmstrips = filmstrips;
         self.timeline.music_waveforms = music_waveforms;
+        if self.summary().is_some_and(|summary| summary.blank) {
+            timeline::label_blank_canvas(&mut self.timeline);
+        }
         self.apply_audio_only_timeline();
+        self.refresh_blank_start(false);
         if self.timeline.total_duration > 0.0 {
             self.total = self.timeline.total_duration;
         }
@@ -3589,7 +3604,11 @@ impl EditorWindow {
 
     pub(crate) fn unused_media_request(&self) -> Option<crate::unused_media::Request> {
         let instance = self.instance.as_ref()?;
-        crate::unused_media::Request::new(&self.project, &instance.recordings)
+        crate::unused_media::Request::new(
+            &self.project,
+            &instance.recordings,
+            self.summary().is_some_and(|summary| summary.blank),
+        )
     }
 
     pub fn timeline_transform(&self) -> Transform {
@@ -3883,6 +3902,9 @@ impl EditorWindow {
     /// `handlePlayPauseClick` (`Player.tsx:212-233`), verbatim: at the end,
     /// restart from 0; playing, stop; otherwise seek to the playhead and go.
     pub fn toggle_play(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.blank_start_shown() {
+            return;
+        }
         if self.preparing_transport_active() {
             if self.preparing_controls_ready() {
                 let seek = self.is_at_end().then_some(0.0);
@@ -7771,6 +7793,9 @@ impl EditorWindow {
     /// The scissors toggle -- `S` and the transport button
     /// (`Player.tsx:246-254, 409-427`).
     fn toggle_split_mode(&mut self, cx: &mut Context<Self>) {
+        if self.blank_start_shown() {
+            return;
+        }
         self.split_mode = !self.split_mode;
         if !self.split_mode {
             // `createEffect(() => { if (!split()) setSplitPreview(null) })`
@@ -8400,6 +8425,10 @@ impl EditorWindow {
                 .iter()
                 .map(|format| ui::MenuItem::new(format.label(), false))
                 .collect(),
+            ToolbarMenu::AddClips => vec![
+                ui::MenuItem::new(t!("From a recording"), false),
+                ui::MenuItem::new(t!("From an MP4 file"), false),
+            ],
         }
     }
 
@@ -8556,6 +8585,11 @@ impl EditorWindow {
                     self.download_captions(*format, window, cx);
                 }
             }
+            ToolbarMenu::AddClips => match index {
+                0 => self.pick_existing_recording(window, cx),
+                1 => self.pick_mp4(window, cx),
+                _ => {}
+            },
         }
         cx.notify();
         window.refresh();
@@ -11326,16 +11360,19 @@ impl EditorWindow {
             "editor-export",
             Some("icons/upload.svg"),
             t!("Export"),
-            self.project_ready(),
+            self.project_ready() && !self.blank_start_shown(),
         )
         .accessibility_id("export")
-        .when(self.project_ready(), |button| {
-            button.on_click(cx.listener(|this, _, window, cx| {
-                if this.project_ready() {
-                    this.open_export(window, cx);
-                }
-            }))
-        })
+        .when(
+            self.project_ready() && !self.blank_start_shown(),
+            |button| {
+                button.on_click(cx.listener(|this, _, window, cx| {
+                    if this.project_ready() && !this.blank_start_shown() {
+                        this.open_export(window, cx);
+                    }
+                }))
+            },
+        )
     }
 
     // -- Player --------------------------------------------------------------
@@ -11366,6 +11403,7 @@ impl EditorWindow {
                 ),
             )
             .child(self.render_preview_canvas(cx, true))
+            .children(self.render_blank_start_layer(cx))
             .child(
                 self.transport_controls
                     .clone()
@@ -12106,7 +12144,7 @@ impl EditorWindow {
                                     t!("Split")
                                 })
                                 .radius(px(7.))
-                                .disabled(!self.project_ready())
+                                .disabled(!self.project_ready() || self.blank_start_shown())
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
                                         this.toggle_split_mode(cx);
@@ -12321,7 +12359,7 @@ impl EditorWindow {
                 .into_any_element();
         }
         let content_width = timeline::content_width(viewport_width);
-        let live = self.transport.is_some();
+        let live = self.transport.is_some() && !self.blank_start_shown();
 
         // While playing, the drawn line runs ahead by the wall-clock elapsed
         // since the last applied sample so the 60Hz ticker's redraws land
@@ -12418,7 +12456,10 @@ impl EditorWindow {
                         this.timeline_pinch(event, window, cx);
                     }))
                     .child(self.render_timeline_header(viewport_width, live, cx))
-                    .child(self.render_timeline_body(viewport_width, cx)),
+                    .children(
+                        (!self.blank_start_shown())
+                            .then(|| self.render_timeline_body(viewport_width, cx)),
+                    ),
             )
             // The minimap's 4px scroll indicator sits in the card's bottom
             // padding, under the last row rather than over it.
@@ -13810,20 +13851,7 @@ impl Render for EditorWindow {
                                     // The 8px gutter is the wrapper's, not the
                                     // sidebar view's: a margin inside a cached
                                     // element is not honoured.
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .flex_none()
-                                            .h_full()
-                                            .child(
-                                                self.sidebar_view.clone().cached(
-                                                    StyleRefinement::default()
-                                                        .w(px(sidebar_width))
-                                                        .h_full(),
-                                                ),
-                                            )
-                                            .child(self.render_sidebar_grip(cx)),
-                                    ),
+                                    .children(self.render_sidebar_slot(sidebar_width, cx)),
                             )
                             // The timeline card: the wrapper is owned here so
                             // `render_timeline` keeps laying out inside a plain

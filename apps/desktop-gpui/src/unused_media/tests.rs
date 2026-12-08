@@ -495,7 +495,7 @@ fn the_close_check_skips_projects_with_every_segment_used() {
         segments: vec![segment(10.0), segment(6.0), segment(8.0)],
     };
     let mut config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
-    assert!(Request::new(&config, &recordings).is_some());
+    assert!(Request::new(&config, &recordings, false).is_some());
     config.timeline.as_mut().unwrap().segments[1].recording_clip = 1;
     config
         .timeline
@@ -503,11 +503,11 @@ fn the_close_check_skips_projects_with_every_segment_used() {
         .unwrap()
         .segments
         .push(serde_json::from_value(clip(2, 0.0, 1.0)).unwrap());
-    assert!(Request::new(&config, &recordings).is_none());
+    assert!(Request::new(&config, &recordings, false).is_none());
     let single = ProjectRecordingsMeta {
         segments: vec![segment(10.0)],
     };
-    assert!(Request::new(&config, &single).is_none());
+    assert!(Request::new(&config, &single, false).is_none());
 }
 
 fn skip_for(meta: Value, config: Value) -> Skip {
@@ -655,6 +655,40 @@ fn the_first_segment_stays_when_it_sets_the_canvas() {
         plan.config.timeline.as_ref().unwrap().segments[0].recording_clip,
         0
     );
+}
+
+#[test]
+fn a_blank_projects_placeholder_clip_is_never_cleaned_up() {
+    let mut meta = meta_json(3);
+    meta["blank"] = json!(true);
+    let mut config = config_json();
+    config["timeline"]["segments"] = json!([clip(1, 0.0, 6.0), clip(2, 0.0, 8.0)]);
+    assert_eq!(skip_for(meta, config.clone()), Skip::NothingUnused);
+    assert!(Fixture::with(meta_json(3), config).plan().is_ok());
+}
+
+#[test]
+fn the_close_check_never_offers_a_blank_projects_placeholder() {
+    let segment = |duration: f64| frameever_rendering::SegmentRecordings {
+        display: frameever_rendering::Video {
+            duration,
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            start_time: 0.0,
+        },
+        camera: None,
+        mic: None,
+        system_audio: None,
+    };
+    let recordings = ProjectRecordingsMeta {
+        segments: vec![segment(600.0), segment(6.0)],
+    };
+    let mut config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
+    config.timeline.as_mut().unwrap().segments =
+        vec![serde_json::from_value(clip(1, 0.0, 6.0)).unwrap()];
+    assert!(Request::new(&config, &recordings, false).is_some());
+    assert!(Request::new(&config, &recordings, true).is_none());
 }
 
 #[test]

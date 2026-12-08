@@ -1500,7 +1500,7 @@ impl EditorWindow {
                                 .text_size(px(12.))
                                 .text_color(Hsla::from(theme.foreground))
                                 .child(
-                                    row("clips-import-existing", t!("Existing recording"))
+                                    row("clips-import-existing", t!("From a recording"))
                                         .hover(move |style| style.bg(Hsla::from(theme.secondary)))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clips.import_menu = None;
@@ -1509,7 +1509,7 @@ impl EditorWindow {
                                         })),
                                 )
                                 .child(
-                                    row("clips-import-mp4", t!("MP4 Video…"))
+                                    row("clips-import-mp4", t!("From an MP4 file"))
                                         .hover(move |style| style.bg(Hsla::from(theme.secondary)))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clips.import_menu = None;
@@ -1577,7 +1577,7 @@ impl EditorWindow {
 
     /// `pickCapRecording` (`:533-539`): the `.cap` picker, rooted at the
     /// recordings directory where the platform dialog supports a root.
-    fn pick_existing_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pick_existing_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clips.importing {
             return;
         }
@@ -1595,7 +1595,7 @@ impl EditorWindow {
         .detach();
     }
 
-    fn pick_mp4(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pick_mp4(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clips.importing {
             return;
         }
@@ -1620,7 +1620,7 @@ impl EditorWindow {
     /// config (the `setProjectConfig` call -- the import merges into what is
     /// on disk), run the import off-thread, then reload the editor the way
     /// `window.location.reload()` does.
-    fn import_recording_path(
+    pub(crate) fn import_recording_path(
         &mut self,
         source: PathBuf,
         window: &mut Window,
@@ -2046,10 +2046,12 @@ impl PreparedMp4Import {
         let mut config = latest.clone();
         let inner = ensure_multiple_segments(&mut self.meta)?;
         let index = u32::try_from(inner.segments.len()).map_err(|error| error.to_string())?;
+        let blank = inner.blank;
         inner.segments.push(self.segment.clone());
         if config.timeline.is_none() {
             config.timeline = self.fallback_timeline.clone();
         }
+        clear_untouched_canvas(&mut config, blank, index as usize);
         let timeline = config.timeline.as_mut().ok_or("Missing project timeline")?;
         timeline.segments.push(TimelineSegment {
             recording_clip: index,
@@ -2491,6 +2493,16 @@ fn source_asset_path(
     }
 
     Ok(Some(canonical))
+}
+
+fn clear_untouched_canvas(config: &mut ProjectConfiguration, blank: bool, recordings: usize) {
+    if !crate::editor_window::blank_canvas_untouched(config, blank, false, recordings, false) {
+        return;
+    }
+    if let Some(timeline) = config.timeline.as_mut() {
+        timeline.segments.clear();
+        timeline.transitions.clear();
+    }
 }
 
 /// `ensure_multiple_segments` (`import.rs:273-303`): normalise a
@@ -3428,10 +3440,13 @@ pub(crate) fn append_cap_project_to_editor(
         StudioRecordingStatus::Complete | StudioRecordingStatus::NeedsRemux => {}
     }
 
-    let target_audio_only = RecordingMeta::load_for_project(target_project_path)
+    let (target_audio_only, target_blank) = RecordingMeta::load_for_project(target_project_path)
         .ok()
-        .and_then(|meta| meta.studio_meta().map(StudioRecordingMeta::is_audio_only))
-        .unwrap_or(false);
+        .and_then(|meta| {
+            meta.studio_meta()
+                .map(|studio| (studio.is_audio_only(), studio.is_blank()))
+        })
+        .unwrap_or((false, false));
     if source_studio_meta.is_audio_only() != target_audio_only {
         return Err(
             t!("Audio only recordings and video clips can't be combined in one project.")
@@ -3442,6 +3457,10 @@ pub(crate) fn append_cap_project_to_editor(
     let source_segments = studio_segments_for_import(source_studio_meta);
     if source_segments.is_empty() {
         return Err(t!("Source FrameEver project has no recording segments").to_string());
+    }
+    let source_blank = source_studio_meta.is_blank();
+    if source_blank && source_segments.len() < 2 {
+        return Err(t!("This blank project has no recordings to import").to_string());
     }
 
     let source_timeline = source_timeline_segments_for_import(&source_meta, &source_segments)?;
@@ -3459,6 +3478,7 @@ pub(crate) fn append_cap_project_to_editor(
         inner.segments.clone()
     };
     ensure_project_timeline(&mut config, target_project_path, &existing_segments)?;
+    clear_untouched_canvas(&mut config, target_blank, existing_segments.len());
 
     let (base_index, copied_segments, source_to_target_index) = {
         let inner = ensure_multiple_segments(&mut target_meta)?;
@@ -3488,6 +3508,9 @@ pub(crate) fn append_cap_project_to_editor(
         let mut source_to_target_index = HashMap::new();
 
         for (source_index, source_segment) in source_segments.iter().enumerate() {
+            if source_blank && source_index == 0 {
+                continue;
+            }
             let target_index = base_index + copied_segments.len() as u32;
             let (_, target_relative_dir) = unique_segment_dir(target_project_path, target_index)?;
             let copied_segment = copy_source_segment(
@@ -4531,6 +4554,92 @@ mod tests {
             names,
             [(0, None), (1, Some("Intro".to_string())), (1, None)]
         );
+    }
+
+    fn blank_target(fixture: &ImportFixture) -> PathBuf {
+        frameever_export::audio_project::create_blank_project(&fixture.root, "blank", "Blank")
+            .unwrap()
+            .project_path
+    }
+
+    fn clip_order(project: &Path) -> Vec<u32> {
+        ProjectConfiguration::load(project)
+            .unwrap()
+            .timeline
+            .unwrap()
+            .segments
+            .into_iter()
+            .map(|segment| segment.recording_clip)
+            .collect()
+    }
+
+    fn recording_count(project: &Path) -> usize {
+        let meta = RecordingMeta::load_for_project(project).unwrap();
+        let RecordingMetaInner::Studio(studio) = &meta.inner else {
+            panic!("not a studio recording");
+        };
+        match studio.as_ref() {
+            StudioRecordingMeta::MultipleSegments { inner } => inner.segments.len(),
+            StudioRecordingMeta::SingleSegment { .. } => 1,
+        }
+    }
+
+    #[test]
+    fn the_first_clip_replaces_an_untouched_blank_canvas() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        assert_eq!(clip_order(&blank), [0]);
+        assert_eq!(
+            append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
+            1
+        );
+        assert_eq!(clip_order(&blank), [1]);
+        assert_eq!(recording_count(&blank), 2);
+        assert_eq!(
+            append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
+            1
+        );
+        assert_eq!(clip_order(&blank), [1, 2]);
+    }
+
+    #[test]
+    fn a_canvas_with_content_stays_when_a_clip_arrives() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        let mut config = ProjectConfiguration::load(&blank).unwrap();
+        config
+            .timeline
+            .as_mut()
+            .unwrap()
+            .text_segments
+            .push(crate::editor_edits::default_text_segment(1.0, 3.0, 0));
+        config.write(&blank).unwrap();
+        append_cap_project_to_editor(&blank, &fixture.project).unwrap();
+        assert_eq!(clip_order(&blank), [0, 1]);
+    }
+
+    #[test]
+    fn a_blank_project_as_a_clip_source_gives_only_its_real_recordings() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        append_cap_project_to_editor(&blank, &fixture.project).unwrap();
+        assert_eq!(
+            append_cap_project_to_editor(&fixture.project, &blank).unwrap(),
+            1
+        );
+        assert_eq!(recording_count(&fixture.project), 2);
+        assert_eq!(clip_order(&fixture.project), [0, 1]);
+    }
+
+    #[test]
+    fn a_blank_project_without_recordings_is_not_a_clip_source() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        assert_eq!(
+            append_cap_project_to_editor(&fixture.project, &blank).unwrap_err(),
+            t!("This blank project has no recordings to import")
+        );
+        assert_eq!(recording_count(&fixture.project), 1);
     }
 
     #[test]

@@ -49,6 +49,7 @@ impl Request {
     pub(crate) fn new(
         config: &ProjectConfiguration,
         recordings: &ProjectRecordingsMeta,
+        blank: bool,
     ) -> Option<Self> {
         let timeline = config.timeline.as_ref()?;
         let count = recordings.segments.len();
@@ -61,6 +62,7 @@ impl Request {
                 *used = true;
             }
         }
+        keep_blank_canvas(&mut used, blank);
         if used.iter().all(|used| *used) {
             return None;
         }
@@ -84,6 +86,12 @@ impl Request {
     #[cfg(test)]
     pub(crate) fn from_probes(probes: Vec<SegmentProbe>) -> Self {
         Self { probes }
+    }
+}
+
+fn keep_blank_canvas(used: &mut [bool], blank: bool) {
+    if let Some(first) = used.first_mut().filter(|_| blank) {
+        *first = true;
     }
 }
 
@@ -465,6 +473,7 @@ pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan,
             .get_mut(clip.recording_clip as usize)
             .ok_or(Skip::ClipOutOfRange)? = true;
     }
+    keep_blank_canvas(&mut used, inner.blank);
     if used.iter().all(|used| *used) {
         return Err(Skip::NothingUnused);
     }

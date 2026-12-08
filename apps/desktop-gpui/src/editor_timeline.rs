@@ -1807,6 +1807,23 @@ fn effective_to_output(holds: &[(f64, f64)], effective: f64) -> f64 {
     output
 }
 
+pub fn label_blank_canvas(model: &mut TimelineModel) {
+    let derived = [t!("Clip").to_string(), crate::editor_clips::clip_label(0)];
+    for segment in &mut model.clips {
+        let SegmentDetail::Clip {
+            name,
+            recording_clip: 0,
+            ..
+        } = &mut segment.detail
+        else {
+            continue;
+        };
+        if derived.iter().any(|label| label == name.as_ref()) {
+            *name = SharedString::new_static(t!("Canvas"));
+        }
+    }
+}
+
 /// `relativeSegment` (`TL/ClipTrack.tsx:636-666`): a clip's on-screen box is
 /// its gapless offset and duration pushed through the hold windows, so the box
 /// stretches across every pause a fullscreen text segment inserts inside it.
@@ -5006,6 +5023,42 @@ mod tests {
         };
         assert_eq!(name.as_ref(), "Clip");
         assert!(cursor_hidden);
+    }
+
+    fn clip_names(model: &TimelineModel) -> Vec<String> {
+        model
+            .clips
+            .iter()
+            .map(|segment| match &segment.detail {
+                SegmentDetail::Clip { name, .. } => name.to_string(),
+                _ => panic!("clip"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_blank_projects_first_clip_is_called_the_canvas() {
+        let mut config = frameever_export::audio_project::blank_project_config();
+        let mut model = TimelineModel::build(&config, false, false);
+        label_blank_canvas(&mut model);
+        assert_eq!(clip_names(&model), ["Canvas"]);
+
+        let timeline = config.timeline.as_mut().unwrap();
+        let mut imported = timeline.segments[0].clone();
+        imported.recording_clip = 1;
+        timeline.segments.push(imported);
+        let mut model = TimelineModel::build(&config, false, true);
+        label_blank_canvas(&mut model);
+        assert_eq!(clip_names(&model), ["Canvas", "Clip 2"]);
+    }
+
+    #[test]
+    fn a_renamed_canvas_keeps_its_name() {
+        let mut config = frameever_export::audio_project::blank_project_config();
+        config.timeline.as_mut().unwrap().segments[0].name = Some("Intro".to_string());
+        let mut model = TimelineModel::build(&config, false, false);
+        label_blank_canvas(&mut model);
+        assert_eq!(clip_names(&model), ["Intro"]);
     }
 
     #[test]
