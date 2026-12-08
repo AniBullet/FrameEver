@@ -23,7 +23,9 @@ frameever guide --json
 
 Use `--json` for machine-readable output. Treat stdout as authoritative, stderr as diagnostics, exit code
 `1` as a runtime failure, exit code `2` as invalid usage, and exit code `3` as a recording refused or stopped
-early because the drive is almost full (a `stopped` event with `"reason":"lowStorage"` means it was saved). An `error`
+early because the drive is almost full (a `stopped` event with `"reason":"lowStorage"` means it was saved), and
+exit code `4` as a Studio recording that stopped early because capture failed (`"reason":"captureFailed"`, what
+was captured is saved). An `error`
 with `"code":"stillFinishing"` means a Studio recording was still being written when the CLI gave up waiting; nothing
 was discarded, and `frameever export <path.ever>` recovers it. `frameever record stop` reports the same code for a detached recording. It waits 180 s by default, and up to 10 minutes while the session status is `saving`, so leave `--timeout` unset or at least that long. Do not guess output schemas that are available
 from `frameever guide --json` or `frameever <command> --help`.

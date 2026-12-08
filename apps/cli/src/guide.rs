@@ -130,6 +130,10 @@ fn build() -> Guide {
                 code: 3,
                 meaning: "Recording refused or stopped early because its drive is almost full. A `stopped` event with reason `lowStorage` before the error means everything captured was saved and the project is complete.",
             },
+            ExitCode {
+                code: 4,
+                meaning: "Studio recording stopped early because capture failed (for example the encoder stopped). A `stopped` event with reason `captureFailed` before the error means what was captured until then was recovered and the project is complete.",
+            },
         ],
         commands: vec![
             cmd(
@@ -147,7 +151,7 @@ fn build() -> Guide {
             CommandDoc {
                 requires_duration: false,
                 notes: Some(
-                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`. Windows Studio: when tracks are still being written at the stop limit, the recording waits up to 120 s for them; past that it emits `error` with code `stillFinishing` and exits 1, and nothing is discarded (`frameever export <path.ever>` recovers it).",
+                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`. When a Studio capture fails part way, the recording recovers what was captured, emits `stopped` with reason `captureFailed`, then `error` with code `captureFailed`, and exits 4. Windows Studio: when tracks are still being written at the stop limit, the recording waits up to 120 s for them; past that it emits `error` with code `stillFinishing` and exits 1, and nothing is discarded (`frameever export <path.ever>` recovers it).",
                 ),
                 ..cmd(
                     "record start",
@@ -158,7 +162,7 @@ fn build() -> Guide {
             },
             cmd(
                 "record stop",
-                "Finalize a detached recording by recordingId (or --path). Waits up to `--timeout` seconds before ending the recording process. Without `--timeout` it waits 180 s (past the recording's own 120 s finish wait), and up to 600 s from the stop while the session status is `saving` (stopped and writing its files). Exits 3 after `stopped` with reason `lowStorage` when the recording stopped itself for low disk space; exits 1 with `error` code `stillFinishing` when a Windows Studio recording was still being written (`frameever export <path.ever>` recovers it).",
+                "Finalize a detached recording by recordingId (or --path). Waits up to `--timeout` seconds before ending the recording process. Without `--timeout` it waits 180 s (past the recording's own 120 s finish wait), and up to 600 s from the stop while the session status is `saving` (stopped and writing its files). Exits 3 after `stopped` with reason `lowStorage` when the recording stopped itself for low disk space, or 4 after reason `captureFailed`; exits 1 with `error` code `stillFinishing` when a Windows Studio recording was still being written (`frameever export <path.ever>` recovers it).",
                 OutputMode::Ndjson,
                 &["stopped", "error"],
             ),

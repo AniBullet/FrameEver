@@ -47,6 +47,13 @@ Before saving would no longer fit, it stops by itself, saves everything captured
 is complete: validate and export it as usual. A detached recording records the same in its session
 (`storageLow`, `stopReason` in `frameever record status`), and `frameever record stop` reports it and exits `3`.
 
+### Capture failures
+
+When a Studio capture fails part way (for example the encoder stops), `frameever record` recovers what was
+captured until then, like opening the recording in FrameEver does, emits `stopped` with `"reason":"captureFailed"`
+and an `error` event with `"code":"captureFailed"`, and exits `4`. `frameever export` of a Studio project that an
+earlier version left marked failed recovers it the same way before exporting.
+
 ### Studio recording still finishing (Windows)
 
 When the tracks of a Studio recording are still being written at the stop limit, `frameever record` waits up to

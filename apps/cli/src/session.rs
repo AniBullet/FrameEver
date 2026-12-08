@@ -97,6 +97,7 @@ impl From<SessionFrames> for ScreenFrameTotals {
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
     LowStorage,
+    CaptureFailed,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
