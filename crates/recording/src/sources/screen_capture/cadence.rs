@@ -7,29 +7,8 @@
 //! otherwise encodes ~2.75x the frames it needs: the timestamps are real (so
 //! timing stays correct), but file size, encode load, and editor decode load
 //! all scale with the excess.
-//!
-//! The gate has two modes chosen by an estimate of the source's own cadence:
-//!
-//! - **Pass-through** while the source runs at or below the nominal rate.
-//!   No frame is ever dropped in this mode, so ordinary monitors — including
-//!   59.94Hz ones and sources with timestamp jitter — are untouched by
-//!   construction. This is deliberate: a per-frame spacing threshold either
-//!   drops frames on slightly-slow sources (accumulated drift) or lets
-//!   near-nominal multiples through (a 120Hz source quantizes to 120fps),
-//!   so rate limiting only ever engages when the source is measurably fast.
-//! - **Decimation** once the source is clearly faster than nominal: frames
-//!   are admitted against a deadline ladder that advances one nominal
-//!   interval per admitted frame, which converges on exactly the nominal
-//!   rate for any source rate above it.
 
-/// Smoothing factor for the source-cadence estimate.
 const EMA_ALPHA: f64 = 0.1;
-/// Enter decimation when the estimated source interval falls below this
-/// fraction of nominal (i.e. the source is >~14% fast). Gap to the exit
-/// ratio provides hysteresis so refresh-rate jitter cannot flap the mode.
-const ENTER_DECIMATION_RATIO: f64 = 0.88;
-/// Leave decimation when the source slows back to within ~5% of nominal.
-const EXIT_DECIMATION_RATIO: f64 = 0.95;
 
 pub struct FrameCadenceGate {
     /// Nominal frame interval in whatever tick unit `admit` is fed
@@ -38,7 +17,6 @@ pub struct FrameCadenceGate {
     /// EMA of inter-frame deltas; `None` until the second frame.
     ema_delta: Option<f64>,
     last_ts: Option<i64>,
-    decimating: bool,
     next_due: i64,
 }
 
@@ -48,7 +26,6 @@ impl FrameCadenceGate {
             nominal_interval: nominal_interval.max(1),
             ema_delta: None,
             last_ts: None,
-            decimating: false,
             next_due: 0,
         }
     }
@@ -81,38 +58,19 @@ impl FrameCadenceGate {
         }
         self.last_ts = Some(ts);
 
-        let nominal = interval as f64;
-        if let Some(ema) = self.ema_delta {
-            if self.decimating {
-                if ema > nominal * EXIT_DECIMATION_RATIO {
-                    self.decimating = false;
-                }
-            } else if ema < nominal * ENTER_DECIMATION_RATIO {
-                self.decimating = true;
-                // Start the ladder at this frame so it is admitted.
-                self.next_due = ts;
-            }
+        let early = self
+            .ema_delta
+            .map_or(0, |ema| (ema.min(interval as f64) / 2.0) as i64 - 1)
+            .max(0);
+        if ts + early < self.next_due {
+            return false;
         }
-
-        if !self.decimating {
-            return true;
-        }
-
-        if ts >= self.next_due {
-            // Advance from the deadline, not the admitted timestamp: dense
-            // fast sources always overshoot the deadline a little, and
-            // anchoring to the frame would compound that overshoot into an
-            // admitted rate below nominal. Only a genuine idle gap (a full
-            // interval past due) re-anchors the ladder.
-            self.next_due = if ts >= self.next_due + interval {
-                ts + interval
-            } else {
-                self.next_due + interval
-            };
-            true
+        self.next_due = if ts >= self.next_due + interval {
+            ts + interval
         } else {
-            false
-        }
+            self.next_due + interval
+        };
+        true
     }
 }
 
@@ -176,34 +134,20 @@ mod tests {
     }
 
     #[test]
-    fn nominal_rate_source_is_never_dropped() {
-        let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
-        let timestamps: Vec<i64> = (0..2000)
-            .map(|i| i * NOMINAL_60FPS + if i > 0 { jitter(i, 2_000) } else { 0 })
-            .collect();
-        let admitted = run_source(&mut gate, &timestamps);
-        assert_eq!(admitted.len(), timestamps.len());
-    }
-
-    #[test]
-    fn slightly_slow_source_is_never_dropped() {
-        // A 59.94Hz monitor feeding a 60fps nominal pipeline: the classic
-        // failure of deadline ladders is accumulating drift against this
-        // source and dropping a frame every few seconds.
-        let interval_5994 = 16_683;
-        let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
-        let timestamps: Vec<i64> = (0..10_000).map(|i| i * interval_5994).collect();
-        let admitted = run_source(&mut gate, &timestamps);
-        assert_eq!(admitted.len(), timestamps.len());
-    }
-
-    #[test]
-    fn slower_content_is_never_dropped() {
-        // 30fps content updates on any monitor.
-        let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
-        let timestamps: Vec<i64> = (0..500).map(|i| i * 33_333).collect();
-        let admitted = run_source(&mut gate, &timestamps);
-        assert_eq!(admitted.len(), timestamps.len());
+    fn a_source_at_or_below_the_nominal_rate_is_never_dropped() {
+        for (label, source, jitter_max) in [
+            ("60 Hz with 2 ms jitter", NOMINAL_60FPS, 2_000),
+            ("59.94 Hz", 16_683, 0),
+            ("50 Hz", 20_000, 300),
+            ("30 fps content", 33_333, 300),
+        ] {
+            let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
+            let timestamps: Vec<i64> = (0..10_000)
+                .map(|i| i * source + if i > 0 { jitter(i, jitter_max) } else { 0 })
+                .collect();
+            let admitted = run_source(&mut gate, &timestamps);
+            assert_eq!(admitted.len(), timestamps.len(), "{label}");
+        }
     }
 
     fn assert_decimates_to_nominal(source_interval: i64, label: &str) {
@@ -259,6 +203,74 @@ mod tests {
             widest <= NOMINAL_60FPS + refresh,
             "widest admitted interval {widest} us"
         );
+    }
+
+    fn admitted_steps(nominal: i64, source_interval: i64, jitter_max: i64) -> Vec<i64> {
+        let mut gate = FrameCadenceGate::new(nominal);
+        let timestamps: Vec<i64> = (0..3_000)
+            .map(|i| i * source_interval + if i > 0 { jitter(i, jitter_max) } else { 0 })
+            .collect();
+        let admitted = run_source(&mut gate, &timestamps);
+        admitted[20..]
+            .windows(2)
+            .map(|w| ((w[1] - w[0]) as f64 / source_interval as f64).round() as i64)
+            .collect()
+    }
+
+    #[test]
+    fn decimating_a_jittery_60hz_source_keeps_the_even_cadence() {
+        let steps_30 = admitted_steps(33_333, 16_667, 300);
+        assert!(
+            steps_30.iter().all(|&s| s == 2),
+            "30 fps from 60 Hz must take every second refresh: {:?}",
+            steps_30.iter().filter(|&&s| s != 2).count()
+        );
+
+        let steps_24 = admitted_steps(41_667, 16_667, 300);
+        assert!(
+            steps_24.iter().all(|&s| s == 2 || s == 3),
+            "24 fps from 60 Hz must alternate two and three refreshes: {} other steps",
+            steps_24.iter().filter(|&&s| s != 2 && s != 3).count()
+        );
+        let mean = steps_24.iter().sum::<i64>() as f64 / steps_24.len() as f64;
+        assert!((mean - 2.5).abs() < 0.01, "24 fps mean step {mean}");
+    }
+
+    #[test]
+    fn never_admits_above_the_nominal_rate() {
+        for (nominal, source) in [
+            (33_333, 16_667),
+            (41_667, 16_667),
+            (16_667, 6_944),
+            (16_667, 4_167),
+        ] {
+            let mut gate = FrameCadenceGate::new(nominal);
+            let timestamps: Vec<i64> = (0..60_000_000 / source)
+                .map(|i| i * source + if i > 0 { jitter(i, source / 20) } else { 0 })
+                .collect();
+            let admitted = run_source(&mut gate, &timestamps).len() as i64;
+            let allowed = (timestamps.last().unwrap() - timestamps[0]) / nominal + 2;
+            assert!(
+                admitted <= allowed,
+                "{nominal} from {source}: admitted {admitted} in 60 s, nominal allows {allowed}"
+            );
+        }
+    }
+
+    #[test]
+    fn holds_a_slightly_fast_source_to_the_nominal_rate() {
+        for source in [15_625, 16_129] {
+            let mut gate = FrameCadenceGate::new(NOMINAL_60FPS);
+            let timestamps: Vec<i64> = (0..60_000_000 / source)
+                .map(|i| i * source + if i > 0 { jitter(i, 200) } else { 0 })
+                .collect();
+            let admitted = run_source(&mut gate, &timestamps).len() as i64;
+            let span = timestamps.last().unwrap() - timestamps[0];
+            assert!(
+                admitted <= span / NOMINAL_60FPS + 2 && admitted >= span / NOMINAL_60FPS - 2,
+                "{source}: admitted {admitted} in 60 s"
+            );
+        }
     }
 
     #[test]
