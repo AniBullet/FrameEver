@@ -42,6 +42,44 @@ impl EditorWindow {
         }
     }
 
+    pub(crate) fn add_comparison_layout_at(
+        &mut self,
+        time: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((start, end)) = timeline::new_layout_segment(&self.timeline, time) else {
+            return false;
+        };
+        let mut index = None;
+        let added = self.edit(
+            |timeline| {
+                index = edits::insert_layout_segment(
+                    timeline,
+                    frameever_project::ComparisonLayoutSegment::new(
+                        start,
+                        end,
+                        frameever_project::ComparisonLayoutKind::SideBySide,
+                    ),
+                );
+                index.is_some()
+            },
+            window,
+            cx,
+        );
+        let Some(index) = index.filter(|_| added) else {
+            return false;
+        };
+        self.set_selection(
+            Some(Selection::single(TrackKind::ComparisonLayout, index)),
+            cx,
+        );
+        self.seek_to_time(time.clamp(start, end), cx);
+        self.view.preview_time = None;
+        self.note_edit("add-comparison-layout", Some(TrackKind::ComparisonLayout));
+        true
+    }
+
     pub(crate) fn open_comparison_menu(
         &mut self,
         origin: Point<Pixels>,
@@ -68,7 +106,10 @@ mod tests {
     use crate::editor_edits as edits;
     use crate::editor_timeline::TrackKind;
     use crate::editor_window::EditorWindow;
-    use frameever_project::{ComparisonClip, ComparisonTrack, TimelineConfiguration};
+    use frameever_project::{
+        ComparisonClip, ComparisonLayoutKind, ComparisonLayoutSegment, ComparisonTrack,
+        TimelineConfiguration,
+    };
 
     struct View {
         editor: Entity<EditorWindow>,
@@ -143,7 +184,10 @@ mod tests {
             "zoomSegments": []
         }))
         .unwrap();
-        timeline.comparison = Some(ComparisonTrack { clips });
+        timeline.comparison = Some(ComparisonTrack {
+            clips,
+            ..Default::default()
+        });
         timeline
     }
 
@@ -290,5 +334,278 @@ mod tests {
             (clips[1].start, clips[1].trim_start, clips[1].trim_end),
             (3.0, 2.0, 5.0)
         );
+    }
+
+    fn layouts(editor: &EditorWindow) -> Vec<(ComparisonLayoutKind, f64, f64)> {
+        editor
+            .project
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.comparison.as_ref())
+            .map(|track| {
+                track
+                    .layouts
+                    .iter()
+                    .map(|layout| (layout.kind, layout.start, layout.end))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn layout_timeline(layouts: Vec<ComparisonLayoutSegment>) -> TimelineConfiguration {
+        let mut timeline = timeline(Vec::new());
+        timeline.comparison.as_mut().unwrap().layouts = layouts;
+        timeline
+    }
+
+    fn layout(start: f64, end: f64, kind: ComparisonLayoutKind) -> ComparisonLayoutSegment {
+        ComparisonLayoutSegment::new(start, end, kind)
+    }
+
+    #[gpui::test]
+    fn the_layout_lane_sits_under_the_comparison_row_and_only_with_the_track(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            let before: Vec<_> = editor.timeline.rows.iter().map(|row| row.kind).collect();
+            assert!(!before.contains(&TrackKind::ComparisonLayout));
+            editor.add_comparison_track(window, cx);
+            let kinds: Vec<_> = editor.timeline.rows.iter().map(|row| row.kind).collect();
+            assert_eq!(
+                kinds[..3],
+                [
+                    TrackKind::Clip,
+                    TrackKind::Comparison,
+                    TrackKind::ComparisonLayout
+                ]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_layout_segment_is_added_where_the_lane_is_pressed_and_undone_and_redone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            assert!(editor.add_comparison_layout_at(4.0, window, cx));
+            assert_eq!(
+                layouts(editor),
+                vec![(ComparisonLayoutKind::SideBySide, 4.0, 14.0)]
+            );
+            let selection = editor.selection.clone().unwrap();
+            assert_eq!(selection.track, TrackKind::ComparisonLayout);
+            assert_eq!(selection.indices, vec![0]);
+            assert!(!editor.add_comparison_layout_at(6.0, window, cx));
+            editor.undo(window, cx);
+            assert!(layouts(editor).is_empty());
+            editor.redo(window, cx);
+            assert_eq!(layouts(editor).len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn a_new_layout_segment_stops_where_the_next_one_starts(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            assert!(editor.add_comparison_layout_at(12.0, window, cx));
+            assert!(editor.add_comparison_layout_at(2.0, window, cx));
+            assert_eq!(
+                layouts(editor),
+                vec![
+                    (ComparisonLayoutKind::SideBySide, 2.0, 12.0),
+                    (ComparisonLayoutKind::SideBySide, 12.0, 20.0),
+                ]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn changing_a_layout_segment_from_the_inspector_is_one_undo_step(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            editor.add_comparison_layout_at(0.0, window, cx);
+            editor.apply_panel_slider(
+                crate::editor_panels::PanelSlider::ComparisonDivider,
+                0,
+                70.0,
+                window,
+                cx,
+            );
+            editor.edit_layout_segment("test", 0, window, cx, |segment| {
+                segment.kind = ComparisonLayoutKind::Wipe;
+                true
+            });
+            fn segment(editor: &EditorWindow) -> ComparisonLayoutSegment {
+                editor
+                    .project
+                    .timeline
+                    .as_ref()
+                    .unwrap()
+                    .comparison
+                    .as_ref()
+                    .unwrap()
+                    .layouts[0]
+                    .clone()
+            }
+            assert_eq!(segment(editor).divider, 70.0);
+            assert_eq!(segment(editor).kind, ComparisonLayoutKind::Wipe);
+            editor.undo(window, cx);
+            assert_eq!(segment(editor).kind, ComparisonLayoutKind::SideBySide);
+            assert_eq!(segment(editor).divider, 70.0);
+            editor.undo(window, cx);
+            assert_eq!(segment(editor).divider, 50.0);
+            editor.redo(window, cx);
+            assert_eq!(segment(editor).divider, 70.0);
+        });
+    }
+
+    #[gpui::test]
+    fn dragging_the_divider_on_the_preview_is_one_undo_step(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            editor.add_comparison_layout_at(0.0, window, cx);
+            editor.frame_layout = Some(frameever_rendering::FrameLayout {
+                display: [0., 0., 1000., 500.],
+                camera: None,
+                output_size: [1000, 500],
+                caption: None,
+                comparison_content: Some([0., 0., 1000., 500.]),
+            });
+            editor.history.pause();
+            editor.comparison_divider_drag = Some(0);
+            for percent in [60.0, 70.0, 80.0] {
+                editor.edit_layout_segment("comparison-divider", 0, window, cx, move |segment| {
+                    segment.divider = percent;
+                    true
+                });
+            }
+            editor.comparison_divider_up(window, cx);
+            assert!(editor.comparison_divider_drag.is_none());
+            let divider = |editor: &EditorWindow| {
+                editor
+                    .project
+                    .timeline
+                    .as_ref()
+                    .unwrap()
+                    .comparison
+                    .as_ref()
+                    .unwrap()
+                    .layouts[0]
+                    .divider
+            };
+            assert_eq!(divider(editor), 80.0);
+            editor.undo(window, cx);
+            assert_eq!(divider(editor), 50.0);
+            editor.redo(window, cx);
+            assert_eq!(divider(editor), 80.0);
+        });
+    }
+
+    #[test]
+    fn dragging_a_layout_edge_or_body_keeps_the_segments_from_overlapping() {
+        let mut timeline = layout_timeline(vec![
+            layout(0.0, 5.0, ComparisonLayoutKind::SideBySide),
+            layout(8.0, 12.0, ComparisonLayoutKind::Wipe),
+        ]);
+        assert!(edits::set_segment_end(
+            &mut timeline,
+            TrackKind::ComparisonLayout,
+            0,
+            6.5
+        ));
+        assert!(edits::set_segment_start(
+            &mut timeline,
+            TrackKind::ComparisonLayout,
+            1,
+            7.0
+        ));
+        assert!(edits::move_segment(
+            &mut timeline,
+            TrackKind::ComparisonLayout,
+            1,
+            9.0,
+            13.0
+        ));
+        let layouts = &timeline.comparison.as_ref().unwrap().layouts;
+        assert_eq!((layouts[0].start, layouts[0].end), (0.0, 6.5));
+        assert_eq!((layouts[1].start, layouts[1].end), (9.0, 13.0));
+        let bounds = edits::trim_start_bounds(
+            &crate::editor_timeline::TimelineModel::build(
+                &frameever_project::ProjectConfiguration {
+                    timeline: Some(timeline.clone()),
+                    ..Default::default()
+                },
+                false,
+                false,
+            )
+            .comparison_layout,
+            0,
+            1,
+            1.0,
+            20.0,
+        );
+        assert!(bounds.min >= 6.5);
+    }
+
+    #[test]
+    fn a_layout_segment_can_be_split_deleted_and_duplicated() {
+        let mut timeline = layout_timeline(vec![layout(0.0, 8.0, ComparisonLayoutKind::Wipe)]);
+        assert!(edits::split_segment(
+            &mut timeline,
+            TrackKind::ComparisonLayout,
+            0,
+            3.0
+        ));
+        let layouts = &timeline.comparison.as_ref().unwrap().layouts;
+        assert_eq!(layouts.len(), 2);
+        assert_eq!((layouts[0].end, layouts[1].start), (3.0, 3.0));
+        assert_eq!(layouts[1].kind, ComparisonLayoutKind::Wipe);
+        assert!(edits::delete_segments(
+            &mut timeline,
+            TrackKind::ComparisonLayout,
+            &[0]
+        ));
+        assert_eq!(timeline.comparison.as_ref().unwrap().layouts.len(), 1);
+        let selection = edits::Selection::single(TrackKind::ComparisonLayout, 0);
+        let pasted = edits::duplicate_segments(&mut timeline, &selection, 20.0).unwrap();
+        assert_eq!(pasted.track, TrackKind::ComparisonLayout);
+        let layouts = &timeline.comparison.as_ref().unwrap().layouts;
+        assert_eq!(layouts.len(), 2);
+        assert_eq!((layouts[1].start, layouts[1].end), (8.0, 13.0));
+    }
+
+    #[test]
+    fn layout_placement_requires_a_free_second_inside_the_timeline() {
+        let model = crate::editor_timeline::TimelineModel {
+            total_duration: 20.0,
+            comparison_layout: vec![crate::editor_timeline::Segment {
+                start: 5.0,
+                end: 8.0,
+                lane: 0,
+                detail: crate::editor_timeline::SegmentDetail::ComparisonLayout {
+                    kind: ComparisonLayoutKind::Wipe,
+                    transition_in: 0.3,
+                    transition_out: 0.3,
+                },
+            }],
+            ..Default::default()
+        };
+        let place = |time| crate::editor_timeline::new_layout_segment(&model, time);
+        assert_eq!(place(0.0), Some((0.0, 5.0)));
+        assert_eq!(place(8.0), Some((8.0, 18.0)));
+        assert_eq!(place(12.0), Some((12.0, 20.0)));
+        assert_eq!(place(19.5), None);
+        assert_eq!(place(6.0), None);
+        assert_eq!(place(4.5), None);
+        assert_eq!(place(-1.0), None);
+        assert_eq!(place(25.0), None);
     }
 }

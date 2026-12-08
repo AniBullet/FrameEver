@@ -8,7 +8,8 @@ use ffmpeg::util::rational::Rational;
 use frameever_enc_ffmpeg::h264::H264Encoder;
 use frameever_media_info::{Pixel, VideoInfo};
 use frameever_project::{
-    BackgroundSource, ComparisonClip, ComparisonTrack, ProjectConfiguration, XY,
+    BackgroundSource, ComparisonClip, ComparisonCorner, ComparisonLayoutKind,
+    ComparisonLayoutSegment, ComparisonTrack, ProjectConfiguration, XY,
 };
 
 use crate::{
@@ -178,6 +179,14 @@ pub(crate) fn with_comparison(config: &mut ProjectConfiguration, clips: Vec<Comp
         clips,
         ..Default::default()
     });
+}
+
+pub(crate) fn with_layouts(
+    config: &mut ProjectConfiguration,
+    clips: Vec<ComparisonClip>,
+    layouts: Vec<ComparisonLayoutSegment>,
+) {
+    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack { clips, layouts });
 }
 
 pub(crate) async fn export(fixture: &Fixture, name: &str) -> PathBuf {
@@ -445,5 +454,254 @@ fn the_export_carries_only_the_first_videos_sound() {
         let second = tone_level(rate, &samples, 0.5, 1.5, 1760.0);
         assert!(first > 0.1, "the first video's tone is {first}");
         assert!(second < 0.02, "the comparison's tone is {second}");
+    });
+}
+
+fn assert_colour(video: &Decoded, time: f64, x: f32, y: f32, expected: [u8; 3], what: &str) {
+    let pixel = video.pixel(time, x, y);
+    assert!(
+        is_colour(pixel, expected),
+        "{what} at {time}s ({x}, {y}): {pixel:?}, expected {expected:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn wipe_splits_one_frame_at_the_divider() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            let mut wipe = ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::Wipe);
+            wipe.divider = 30.0;
+            with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![wipe]);
+        });
+        let video = decode_video(&export(&fixture, "wipe.mp4").await);
+        assert_colour(&video, 0.5, 0.1, 0.5, RED, "left of the divider");
+        assert_colour(&video, 0.5, 0.27, 0.5, RED, "just left of the divider");
+        assert_colour(&video, 0.5, 0.33, 0.5, BLUE, "just right of the divider");
+        assert_colour(&video, 0.5, 0.9, 0.5, BLUE, "right of the divider");
+        assert_colour(
+            &video,
+            1.5,
+            0.1,
+            0.5,
+            RED,
+            "main side once the comparison ended",
+        );
+        assert_colour(
+            &video,
+            1.5,
+            0.7,
+            0.5,
+            BACKGROUND,
+            "comparison side once it ended",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn wipe_keeps_the_two_sides_square_where_they_meet() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            config.background.rounding = 50.0;
+            with_layouts(
+                config,
+                vec![comparison_clip(1, 0.0, 0.0, 1.0)],
+                vec![ComparisonLayoutSegment::new(
+                    0.0,
+                    3.0,
+                    ComparisonLayoutKind::Wipe,
+                )],
+            );
+        });
+        let video = decode_video(&export(&fixture, "wipe-rounded.mp4").await);
+        assert_colour(
+            &video,
+            0.5,
+            0.485,
+            0.02,
+            RED,
+            "main beside the divider, near the top",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.515,
+            0.02,
+            BLUE,
+            "comparison beside the divider, near the top",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.485,
+            0.98,
+            RED,
+            "main beside the divider, near the bottom",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.515,
+            0.98,
+            BLUE,
+            "comparison beside the divider, near the bottom",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.005,
+            0.01,
+            BACKGROUND,
+            "the outer corner is rounded",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn picture_in_picture_puts_the_comparison_in_the_chosen_corner_over_main() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            let mut inset =
+                ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::PictureInPicture);
+            inset.corner = ComparisonCorner::TopRight;
+            with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![inset]);
+        });
+        let video = decode_video(&export(&fixture, "pip.mp4").await);
+        assert_colour(&video, 0.5, 0.82, 0.2, BLUE, "inside the inset");
+        assert_colour(&video, 0.5, 0.5, 0.5, RED, "main behind the inset");
+        assert_colour(&video, 0.5, 0.82, 0.5, RED, "main below the inset");
+        assert_colour(&video, 0.5, 0.1, 0.1, RED, "main opposite the inset");
+        assert_colour(&video, 0.5, 0.65, 0.2, RED, "main left of the inset");
+        assert_colour(
+            &video,
+            1.5,
+            0.82,
+            0.2,
+            RED,
+            "main where the comparison ended",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn picture_in_picture_follows_the_corner_and_the_inset_size() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            let mut inset =
+                ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::PictureInPicture);
+            inset.corner = ComparisonCorner::BottomLeft;
+            inset.inset = 50.0;
+            with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![inset]);
+        });
+        let video = decode_video(&export(&fixture, "pip-corner.mp4").await);
+        assert_colour(
+            &video,
+            0.5,
+            0.3,
+            0.75,
+            BLUE,
+            "inside the larger bottom left inset",
+        );
+        assert_colour(&video, 0.5, 0.52, 0.75, BLUE, "near the inset's right edge");
+        assert_colour(&video, 0.5, 0.6, 0.75, RED, "past the inset's right edge");
+        assert_colour(&video, 0.5, 0.82, 0.2, RED, "the top right is main");
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn top_and_bottom_stack_the_two_videos() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_layouts(
+                config,
+                vec![comparison_clip(1, 0.0, 0.0, 1.0)],
+                vec![ComparisonLayoutSegment::new(
+                    0.0,
+                    3.0,
+                    ComparisonLayoutKind::TopBottom,
+                )],
+            );
+        });
+        let video = decode_video(&export(&fixture, "top-bottom.mp4").await);
+        assert_colour(&video, 0.5, 0.5, 0.25, RED, "the top half");
+        assert_colour(&video, 0.5, 0.5, 0.75, BLUE, "the bottom half");
+        assert_colour(&video, 0.5, 0.1, 0.75, BLUE, "the bottom half's left");
+        assert_colour(
+            &video,
+            0.5,
+            0.5,
+            0.5,
+            BACKGROUND,
+            "the gap between the halves",
+        );
+        assert_colour(
+            &video,
+            1.5,
+            0.5,
+            0.25,
+            RED,
+            "the top once the comparison ended",
+        );
+        assert_colour(
+            &video,
+            1.5,
+            0.5,
+            0.75,
+            BACKGROUND,
+            "the bottom once it ended",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_layout_segment_takes_over_from_the_default_when_it_starts() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            let mut main_only =
+                ComparisonLayoutSegment::new(1.5, 3.0, ComparisonLayoutKind::MainOnly);
+            main_only.transition_in = 0.0;
+            with_layouts(
+                config,
+                vec![comparison_clip(1, 0.0, 0.0, 3.0)],
+                vec![main_only],
+            );
+        });
+        let video = decode_video(&export(&fixture, "main-only.mp4").await);
+        assert_colour(&video, 0.5, 0.25, 0.5, RED, "main before the layout starts");
+        assert_colour(
+            &video,
+            0.5,
+            0.75,
+            0.5,
+            BLUE,
+            "comparison before the layout starts",
+        );
+        assert_colour(
+            &video,
+            2.2,
+            0.75,
+            0.5,
+            RED,
+            "main fills the frame once it starts",
+        );
+        assert_colour(
+            &video,
+            2.2,
+            0.95,
+            0.9,
+            RED,
+            "main fills the frame to its corner",
+        );
     });
 }

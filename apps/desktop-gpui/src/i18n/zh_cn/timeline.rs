@@ -626,6 +626,40 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Remove track", "移除轨道"),
     ("Remove comparison track", "移除对比轨"),
     ("Compare clips", "对比片段"),
+    (
+        "Choose how the two clips share the frame over time.",
+        "选择两个片段如何随时间分配画面。",
+    ),
+    ("Default: side by side", "默认：并排"),
+    ("Side by side", "并排"),
+    ("Top and bottom", "上下"),
+    ("Picture in picture", "画中画"),
+    ("Main only", "仅主轨"),
+    ("Comparison only", "仅对比"),
+    (
+        "The default. Drag the divider to give one side more room.",
+        "默认布局。拖动分隔线，让一侧占得更多。",
+    ),
+    (
+        "For wide videos that would lose their edges side by side.",
+        "宽屏视频并排会被裁掉两边，上下排开更合适。",
+    ),
+    (
+        "The comparison sits in a corner over Main. The slider sets its size.",
+        "对比画面放在主轨上方的一角，滑块调整大小。",
+    ),
+    (
+        "One frame split at the divider: Main on the left, Comparison on the right.",
+        "同一画面以分隔线为界：左边主轨，右边对比。",
+    ),
+    (
+        "Main alone, full frame. Use it before the comparison starts.",
+        "只显示主轨，占满画面，适合对比开始之前。",
+    ),
+    ("Comparison alone, full frame.", "只显示对比，占满画面。"),
+    ("Divider", "分隔线"),
+    ("Inset size", "画中画大小"),
+    ("Corner", "角落"),
     ("Two clips side by side", "两个片段并排"),
     (
         "Play a second clip beside your recording to compare them.",

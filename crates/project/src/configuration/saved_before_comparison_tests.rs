@@ -93,6 +93,7 @@ fn a_comparison_track_survives_saving_and_loading() {
             muted: true,
             volume: 0.5,
         }],
+        ..Default::default()
     };
     config.timeline.as_mut().unwrap().comparison = Some(track.clone());
     config.write(project.path()).unwrap();

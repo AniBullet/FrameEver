@@ -3240,6 +3240,7 @@ dependencies = [
 name = "frameever-project"
 version = "0.1.0"
 dependencies = [
+ "bezier_easing",
  "bincode",
  "either",
  "frameever-cursor-info",

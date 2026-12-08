@@ -40,6 +40,8 @@
 //! plain click on the display cannot convert a centred layout into a manual
 //! one.
 
+mod divider;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -608,8 +610,14 @@ impl EditorWindow {
         )
     }
 
+    fn comparison_engaged(&self) -> bool {
+        self.frame_layout
+            .is_some_and(|layout| layout.comparison_content.is_some())
+    }
+
     fn show_display(&self) -> bool {
         self.canvas_overlay_visible()
+            && !self.comparison_engaged()
             && !self.pane_scene()
             && !matches!(
                 self.scene_mode_at(self.preview_or_playhead()),
@@ -618,7 +626,10 @@ impl EditorWindow {
     }
 
     fn show_camera(&self) -> bool {
-        self.canvas_overlay_visible() && !self.pane_scene() && self.camera_rect().is_some()
+        self.canvas_overlay_visible()
+            && !self.comparison_engaged()
+            && !self.pane_scene()
+            && self.camera_rect().is_some()
     }
 
     fn caption_rect(&self) -> Option<NormRect> {
@@ -1672,6 +1683,9 @@ impl EditorWindow {
                 }
             }
         }
+        if let Some(handle) = self.render_comparison_divider(cw, ch, cx) {
+            layer = layer.child(handle);
+        }
         if let Some(rect) = self.input_display_canvas_rect() {
             layer = layer.child(self.render_element_box(
                 CanvasSelection::InputDisplay,
@@ -2354,6 +2368,7 @@ mod tests {
             camera: None,
             output_size: [width, height],
             caption: None,
+            comparison_content: None,
         }
     }
 

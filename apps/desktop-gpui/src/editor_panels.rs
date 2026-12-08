@@ -46,6 +46,8 @@ use crate::{
     ui,
 };
 
+mod comparison;
+
 // ---------------------------------------------------------------------------
 // Catalogues
 // ---------------------------------------------------------------------------
@@ -89,6 +91,7 @@ fn segment_noun(noun: &'static str) -> &'static str {
         "scene" => tc!("segment noun", "scene"),
         "3D" => tc!("segment noun", "3D"),
         "comparison" => tc!("segment noun", "comparison clip"),
+        "layout" => tc!("segment noun", "layout"),
         other => other,
     }
 }
@@ -2550,6 +2553,11 @@ pub enum PanelSlider {
     SceneScreenZoom,
     SceneCameraZoom,
 
+    ComparisonDivider,
+    ComparisonInset,
+    ComparisonTransitionIn,
+    ComparisonTransitionOut,
+
     Camera3DPose(Camera3DProperty),
     Camera3DBlur(Camera3DBlurKey),
     /// The 3D shot's `transitionIn` / `transitionOut`, in seconds.
@@ -3241,6 +3249,11 @@ impl EditorWindow {
             PanelSlider::MaskAmount => (4., 80., 1.),
             PanelSlider::MaskDarkness | PanelSlider::MaskFade => (0., 1., 0.01),
             PanelSlider::SceneTransitionIn | PanelSlider::SceneTransitionOut => (0., 2., 0.05),
+            PanelSlider::ComparisonTransitionIn | PanelSlider::ComparisonTransitionOut => {
+                (0., 2., 0.05)
+            }
+            PanelSlider::ComparisonDivider => (10., 90., 1.),
+            PanelSlider::ComparisonInset => (15., 50., 1.),
             PanelSlider::SceneScreenZoom | PanelSlider::SceneCameraZoom => (100., 300., 1.),
             PanelSlider::Camera3DTransitionIn | PanelSlider::Camera3DTransitionOut => {
                 let (min, max, step) = CAMERA3D_TRANSITION_LIMITS;
@@ -3357,6 +3370,19 @@ impl EditorWindow {
                 .mask_segments
                 .get(index)
                 .map_or(0.15, |segment| segment.fade_duration as f32),
+            PanelSlider::ComparisonDivider
+            | PanelSlider::ComparisonInset
+            | PanelSlider::ComparisonTransitionIn
+            | PanelSlider::ComparisonTransitionOut => timeline
+                .comparison
+                .as_ref()
+                .and_then(|track| track.layouts.get(index))
+                .map_or(0., |segment| match slider {
+                    PanelSlider::ComparisonDivider => segment.divider as f32,
+                    PanelSlider::ComparisonInset => segment.inset as f32,
+                    PanelSlider::ComparisonTransitionIn => segment.transition_in as f32,
+                    _ => segment.transition_out as f32,
+                }),
             PanelSlider::SceneTransitionIn => timeline
                 .scene_segments
                 .get(index)
@@ -3554,6 +3580,25 @@ impl EditorWindow {
                     true
                 })
             }
+            PanelSlider::ComparisonDivider
+            | PanelSlider::ComparisonInset
+            | PanelSlider::ComparisonTransitionIn
+            | PanelSlider::ComparisonTransitionOut => self.edit_layout_segment(
+                "comparison-layout-slider",
+                index,
+                window,
+                cx,
+                move |segment| {
+                    let value = f64::from(value);
+                    match slider {
+                        PanelSlider::ComparisonDivider => segment.divider = value,
+                        PanelSlider::ComparisonInset => segment.inset = value,
+                        PanelSlider::ComparisonTransitionIn => segment.transition_in = value,
+                        _ => segment.transition_out = value,
+                    }
+                    true
+                },
+            ),
             PanelSlider::SceneTransitionIn | PanelSlider::SceneTransitionOut => self
                 .edit_scene_segment("scene-transition", index, window, cx, move |segment| {
                     if slider == PanelSlider::SceneTransitionIn {
@@ -4132,6 +4177,24 @@ impl EditorWindow {
                         .flex_col()
                         .gap(px(16.))
                         .child(self.panel_header("scene", "scene", indices.len(), cx))
+                        .into_any_element()
+                }
+            }
+            TrackKind::ComparisonLayout => {
+                let indices = count(
+                    timeline
+                        .comparison
+                        .as_ref()
+                        .map_or(0, |track| track.layouts.len()),
+                );
+                if indices.len() == 1 {
+                    self.render_comparison_layout_panel(indices[0], cx)
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(self.panel_header("layout", "layout", indices.len(), cx))
                         .into_any_element()
                 }
             }

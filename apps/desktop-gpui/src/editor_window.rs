@@ -2056,6 +2056,7 @@ pub struct EditorWindow {
     pub(crate) hovered_canvas: Option<crate::editor_canvas::CanvasSelection>,
     /// The live display/camera drag.
     pub(crate) canvas_drag: Option<crate::editor_canvas::CanvasDrag>,
+    pub(crate) comparison_divider_drag: Option<usize>,
     /// `dragRects().display` -- the optimistic rect that follows the pointer
     /// at input rate while the rendered frame catches up.
     pub(crate) canvas_drag_rect: Option<crate::editor_canvas::NormRect>,
@@ -2695,6 +2696,7 @@ impl EditorWindow {
             blank_panel: blank_start::BlankPanel::default(),
             player_panel_hovered: false,
             canvas_drag: None,
+            comparison_divider_drag: None,
             canvas_drag_rect: None,
             canvas_drag_camera_rect: None,
             canvas_overlay_rect: None,
@@ -5451,6 +5453,15 @@ impl EditorWindow {
                 } else if kind == TrackKind::Comparison {
                     cx.stop_propagation();
                     self.open_comparison_menu(event.position, press_time, false, cx);
+                } else if kind == TrackKind::ComparisonLayout {
+                    cx.stop_propagation();
+                    if let Some(time) = timeline::preview_time_from_x(
+                        f32::from(event.position.x),
+                        viewport_width,
+                        self.view.transform,
+                    ) {
+                        self.add_comparison_layout_at(time, window, cx);
+                    }
                 } else if kind == TrackKind::Caption {
                     cx.stop_propagation();
                     let length = (1.0_f64).max(secs_per_pixel * 80.);
@@ -13213,6 +13224,9 @@ impl EditorWindow {
                     (!model.segments(kind).is_empty()).then_some(t!("Clear all"))
                 }
                 TrackKind::Comparison => Some(t!("Remove track")),
+                TrackKind::ComparisonLayout => {
+                    (!model.segments(kind).is_empty()).then_some(t!("Clear all"))
+                }
             };
             rows = rows.child(
                 div()
@@ -13696,7 +13710,8 @@ impl EditorWindow {
                                                 }
                                                 TrackKind::Zoom
                                                 | TrackKind::ThreeD
-                                                | TrackKind::Scene => {
+                                                | TrackKind::Scene
+                                                | TrackKind::ComparisonLayout => {
                                                     this.clear_track_segments(kind, window, cx);
                                                 }
                                                 TrackKind::Comparison => {
@@ -14615,6 +14630,18 @@ impl Render for EditorWindow {
                     }),
                 )
                 .cursor(cursor)
+            }))
+            .children(self.comparison_divider_drag.map(|_| {
+                ui::Slider::drag_layer(
+                    "comparison-divider-drag",
+                    cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.comparison_divider_move(event, window, cx);
+                    }),
+                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                        this.comparison_divider_up(window, cx);
+                    }),
+                )
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
             }))
             .children(self.shapes.drag.as_ref().map(|drag| {
                 ui::Slider::drag_layer(
@@ -16152,6 +16179,7 @@ mod tests {
             camera: None,
             output_size: [1920, 1080],
             caption: None,
+            comparison_content: None,
         };
         let preset = |bounds| FrameLayout {
             caption: Some(frameever_rendering::CaptionFrameBox::new(
@@ -18179,10 +18207,19 @@ mod typed_keys_ui_tests {
         editor.update_in(cx, |editor, window, cx| {
             editor.ready_without_engine = true;
             editor.project.keyboard = Some(frameever_project::KeyboardData::default());
-            editor.project.keyboard.as_mut().unwrap().settings.key_sounds = true;
+            editor
+                .project
+                .keyboard
+                .as_mut()
+                .unwrap()
+                .settings
+                .key_sounds = true;
             editor.project.cursor.click_sounds = true;
             editor.open_key_composer(window, cx);
-            assert_eq!(editor.sidebar.tab, crate::editor_sidebar::SidebarTab::Keyboard);
+            assert_eq!(
+                editor.sidebar.tab,
+                crate::editor_sidebar::SidebarTab::Keyboard
+            );
             assert!(
                 editor
                     .field(crate::editor_panels::FieldKey::KeyComposer)

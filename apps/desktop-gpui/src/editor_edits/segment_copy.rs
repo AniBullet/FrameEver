@@ -1,7 +1,7 @@
 use frameever_project::{
-    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ComparisonClip, ImageSegment,
-    KeyboardTrackSegment, MaskSegment, SceneSegment, ShapeSegment, StyleSegment, TextSegment,
-    TimelineConfiguration, ZoomSegment,
+    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ComparisonClip,
+    ComparisonLayoutSegment, ImageSegment, KeyboardTrackSegment, MaskSegment, SceneSegment,
+    ShapeSegment, StyleSegment, TextSegment, TimelineConfiguration, ZoomSegment,
 };
 
 use super::{Selection, TrackSegmentOps, sort_track, split_id};
@@ -33,6 +33,7 @@ impl PastedSegment for MaskSegment {}
 impl PastedSegment for ShapeSegment {}
 impl PastedSegment for AudioTrackSegment {}
 impl PastedSegment for ComparisonClip {}
+impl PastedSegment for ComparisonLayoutSegment {}
 
 impl PastedSegment for Camera3DSegment {
     fn pasted(&self, shift: f64) -> Self {
@@ -88,6 +89,18 @@ macro_rules! with_track_pair {
                     .comparison
                     .get_or_insert_with(Default::default)
                     .clips;
+                $body
+            }
+            TrackKind::ComparisonLayout => {
+                let empty = Vec::new();
+                let $copies = match &$source.comparison {
+                    Some(track) => &track.layouts,
+                    None => &empty,
+                };
+                let $segments = &mut $target
+                    .comparison
+                    .get_or_insert_with(Default::default)
+                    .layouts;
                 $body
             }
             TrackKind::ThreeD => {

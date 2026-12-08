@@ -376,7 +376,7 @@ pub fn min_segment_duration(kind: TrackKind, secs_per_pixel: f64) -> f64 {
     let (seconds, pixels): (f64, f64) = match kind {
         TrackKind::Clip => (1., 100.),
         TrackKind::Zoom => (1., 40.),
-        TrackKind::Scene | TrackKind::Comparison => (1., 80.),
+        TrackKind::Scene | TrackKind::Comparison | TrackKind::ComparisonLayout => (1., 80.),
         TrackKind::ThreeD => (1., 40.),
         TrackKind::Text | TrackKind::Style | TrackKind::Image => (1., 80.),
         TrackKind::Mask => (1., 80.),
@@ -650,6 +650,7 @@ macro_rules! impl_track_segment {
 
 impl_track_segment!(ZoomSegment);
 impl_track_segment!(SceneSegment);
+impl_track_segment!(frameever_project::ComparisonLayoutSegment);
 /// The 3D shot is the one segment whose *contents* are timed: its pose tracks
 /// hold keyframes measured from the shot's own start, so an edge that moves
 /// without them leaves a lengthened shot finishing its move early and a
@@ -939,6 +940,14 @@ macro_rules! with_track {
                 };
                 $body
             }
+            TrackKind::ComparisonLayout => {
+                let mut none = Vec::new();
+                let $segments = match &mut $timeline.comparison {
+                    Some(track) => &mut track.layouts,
+                    None => &mut none,
+                };
+                $body
+            }
             TrackKind::ThreeD => {
                 let $segments = &mut $timeline.camera3d_segments;
                 $body
@@ -998,6 +1007,10 @@ pub fn segment_count(timeline: &TimelineConfiguration, kind: TrackKind) -> usize
             .comparison
             .as_ref()
             .map_or(0, |track| track.clips.len()),
+        TrackKind::ComparisonLayout => timeline
+            .comparison
+            .as_ref()
+            .map_or(0, |track| track.layouts.len()),
         TrackKind::ThreeD => timeline.camera3d_segments.len(),
         TrackKind::Style => timeline.style_segments.len(),
         TrackKind::Image => timeline.image_segments.len(),
@@ -1967,6 +1980,21 @@ pub fn insert_scene_segment(timeline: &mut TimelineConfiguration, segment: Scene
     }
     timeline.scene_segments.insert(index, segment);
     index
+}
+
+pub fn insert_layout_segment(
+    timeline: &mut TimelineConfiguration,
+    segment: frameever_project::ComparisonLayoutSegment,
+) -> Option<usize> {
+    let track = timeline.comparison.as_mut()?;
+    let start = segment.start;
+    let index = track
+        .layouts
+        .iter()
+        .position(|existing| existing.start > start)
+        .unwrap_or(track.layouts.len());
+    track.layouts.insert(index, segment);
+    Some(index)
 }
 
 pub const NEW_CAPTION_LENGTH: f64 = 2.0;

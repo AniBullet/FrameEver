@@ -3391,6 +3391,7 @@ pub struct ProjectUniforms {
     /// Final placement of the outer display card (chrome included) in output
     /// px. Equals `display.target_bounds` when no frame is active.
     display_outer_bounds: [f32; 4],
+    comparison_content: Option<[f32; 4]>,
     interpolated_cursor: Option<InterpolatedCursorPosition>,
     pub prev_cursor: Option<InterpolatedCursorPosition>,
     /// 0..1 multiplier from clips that hide the cursor (with the fade at
@@ -3947,6 +3948,7 @@ pub struct FrameLayout {
     pub camera: Option<[f32; 4]>,
     pub output_size: [u32; 2],
     pub caption: Option<CaptionFrameBox>,
+    pub comparison_content: Option<[f32; 4]>,
 }
 
 /// Unzoomed placement of the display card in output-frame pixels. Without a
@@ -3986,6 +3988,7 @@ impl ProjectUniforms {
             camera: self.camera.as_ref().map(|c| c.target_bounds),
             output_size: [self.output_size.0, self.output_size.1],
             caption: None,
+            comparison_content: self.comparison_content,
         }
     }
 
@@ -5492,23 +5495,25 @@ impl ProjectUniforms {
                 ((1.0 - zoom.bounds.top_left.y) / height).clamp(0.0, 1.0) as f32,
             ]
         };
+        let comparison_content = [
+            display_layout.content_offset.x as f32,
+            display_layout.content_offset.y as f32,
+            (display_layout.content_offset.x + display_layout.content_size.x) as f32,
+            (display_layout.content_offset.y + display_layout.content_size.y) as f32,
+        ];
         let engaged = comparison_engaged
             .then(|| {
                 comparison::engage(
                     project,
                     timeline_time,
-                    [
-                        display_layout.content_offset.x as f32,
-                        display_layout.content_offset.y as f32,
-                        (display_layout.content_offset.x + display_layout.content_size.x) as f32,
-                        (display_layout.content_offset.y + display_layout.content_size.y) as f32,
-                    ],
+                    comparison_content,
                     &display,
                     segment_frames,
                     main_view,
                 )
             })
             .flatten();
+        let comparison_content = engaged.is_some().then_some(comparison_content);
         let (display, comparison_uniforms, frame_chrome, notch, display_motion_delta) =
             match engaged {
                 Some(engaged) => (engaged.display, engaged.comparison, None, None, None),
@@ -5948,6 +5953,7 @@ impl ProjectUniforms {
             frame_chrome,
             notch,
             display_outer_bounds,
+            comparison_content,
             project: styled_project.into_owned(),
             zoom,
             scene,
@@ -12184,6 +12190,93 @@ mod project_uniforms_tests {
             }
         }
         (changed, max_error)
+    }
+
+    #[tokio::test]
+    async fn a_camera_split_screen_gives_way_to_an_active_comparison_layout() {
+        let mut constants = cursor_test_constants().await;
+        constants.options.camera_size = Some(XY::new(1280, 720));
+        let mut project = ProjectConfiguration::default();
+        project.timeline = Some(
+            serde_json::from_value(serde_json::json!({
+                "segments": [{ "start": 0.0, "end": 4.0, "timescale": 1.0 }],
+                "zoomSegments": [],
+                "sceneSegments": [{
+                    "start": 0.0, "end": 4.0, "mode": "splitScreen",
+                    "transitionIn": 0.0, "transitionOut": 0.0
+                }]
+            }))
+            .unwrap(),
+        );
+        let mut compared = project.clone();
+        compared.timeline.as_mut().unwrap().comparison = Some(frameever_project::ComparisonTrack {
+            clips: vec![frameever_project::ComparisonClip {
+                recording_clip: 0,
+                start: 0.0,
+                trim_start: 0.0,
+                trim_end: 4.0,
+                name: None,
+                muted: false,
+                volume: 1.0,
+            }],
+            layouts: vec![frameever_project::ComparisonLayoutSegment::new(
+                0.0,
+                4.0,
+                frameever_project::ComparisonLayoutKind::SideBySide,
+            )],
+        });
+        let mut default_scene = compared.clone();
+        default_scene
+            .timeline
+            .as_mut()
+            .unwrap()
+            .scene_segments
+            .clear();
+
+        let source_size = XY::new(1600, 900);
+        let frames = DecodedSegmentFrames {
+            screen_size: source_size,
+            screen_frame: Some(DecodedFrame::new(
+                vec![255; (source_size.x * source_size.y * 4) as usize],
+                source_size.x,
+                source_size.y,
+            )),
+            camera_frame: Some(DecodedFrame::new(vec![255; 1280 * 720 * 4], 1280, 720)),
+            segment_time: 1.0,
+            recording_time: 1.0,
+            segment_has_camera: true,
+            display_placeholder: false,
+            comparison: None,
+        };
+        let events = CursorEvents::default();
+        let camera_bounds = |project: &ProjectConfiguration| {
+            let zoom_timeline = ZoomTransformTimeline::from_project(
+                project,
+                &events,
+                4.0,
+                constants.options.screen_size,
+            );
+            ProjectUniforms::new(
+                &constants,
+                project,
+                60,
+                60,
+                XY::new(800, 450),
+                &events,
+                &frames,
+                4.0,
+                &zoom_timeline,
+            )
+            .camera
+            .map(|camera| camera.target_bounds)
+        };
+
+        let split_alone = camera_bounds(&project);
+        let split_under_comparison = camera_bounds(&compared);
+        let default_under_comparison = camera_bounds(&default_scene);
+        assert!(split_alone.is_some() && default_under_comparison.is_some());
+        assert_ne!(split_alone, default_under_comparison);
+        assert_eq!(split_under_comparison, default_under_comparison);
     }
 
     #[tokio::test]

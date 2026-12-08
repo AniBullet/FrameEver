@@ -1,5 +1,5 @@
 use frameever_project::{
-    ClipOffsets, ComparisonSource, FramePlan, PanePlan, PlanGeometry, ProjectConfiguration,
+    ClipOffsets, ComparisonSource, PanePlan, PlanGeometry, ProjectConfiguration,
     frame_plan,
 };
 
@@ -78,10 +78,11 @@ pub async fn with_comparison<'a>(
     Some(frames)
 }
 
+const HIDDEN_OPACITY: f32 = 0.002;
+
 pub(crate) struct EngagedComparison {
     pub display: CompositeVideoFrameUniforms,
     pub comparison: Option<CompositeVideoFrameUniforms>,
-    pub plan: FramePlan,
 }
 
 pub(crate) fn engage(
@@ -111,19 +112,22 @@ pub(crate) fn engage(
 
     let rounding = project.background.rounding.clamp(0.0, 100.0) as f32 / 100.0 * 0.5;
     let main = pane_uniforms(display, &plan.main, region, display.frame_size, rounding);
-    let comparison = plan.comparison.zip(comparison_size).map(|(pane, size)| {
-        pane_uniforms(
-            display,
-            &pane.pane,
-            [0.0, 0.0, size[0], size[1]],
-            size,
-            rounding,
-        )
-    });
+    let comparison = plan
+        .comparison
+        .filter(|pane| pane.pane.opacity > HIDDEN_OPACITY)
+        .zip(comparison_size)
+        .map(|(pane, size)| {
+            pane_uniforms(
+                display,
+                &pane.pane,
+                [0.0, 0.0, size[0], size[1]],
+                size,
+                rounding,
+            )
+        });
     Some(EngagedComparison {
         display: main,
         comparison,
-        plan,
     })
 }
 
@@ -173,7 +177,7 @@ fn pane_uniforms(
         motion_blur_zoom_center: [0.5, 0.5],
         motion_blur_params: [0.0; 4],
         motion_blur_kernel: 0.0,
-        corner_radii: [1.0; 4],
+        corner_radii: pane.corners,
         enhance_region: [0.0; 4],
         enhance_params: [0.0; 4],
         ..*template
