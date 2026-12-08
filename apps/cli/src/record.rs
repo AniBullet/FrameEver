@@ -241,26 +241,33 @@ async fn wait_for_studio_finish(
     project_path: &Path,
     finished: impl Future<Output = studio_recording::StudioStopOutcome>,
     wait: Duration,
+    stalled: impl Future<Output = ()>,
 ) -> studio_recording::StudioStopOutcome {
     let path = project_path.display();
     eprintln!(
         "Recording is still finishing; waiting up to {}s for it to save: {path}",
         wait.as_secs()
     );
-    match tokio::time::timeout(wait, finished).await {
-        Ok(outcome) => {
+    let waiting = Instant::now();
+    let finished = tokio::select! {
+        biased;
+        finished = tokio::time::timeout(wait, finished) => finished.ok(),
+        () = stalled => None,
+    };
+    match finished {
+        Some(outcome) => {
             if outcome.result.is_ok() {
                 eprintln!("Recording finished saving: {path}");
             }
             outcome
         }
-        Err(_) => {
+        None => {
             STUDIO_STILL_FINISHING.store(true, Ordering::SeqCst);
             studio_recording::StudioStopOutcome {
                 capture_stopped: false,
                 result: Err(format!(
                     "Recording is still finishing after {}s. Nothing was discarded; it is recovered when it is next exported (frameever export \"{path}\") or opened in FrameEver",
-                    wait.as_secs()
+                    waiting.elapsed().as_secs()
                 )),
                 finishing: None,
             }
@@ -1145,6 +1152,7 @@ impl ActorHandle {
                             finishing.project_path(),
                             finishing.wait(),
                             STUDIO_FINISH_WAIT,
+                            finishing.stalled(),
                         )
                         .await
                     }
@@ -2485,6 +2493,7 @@ mod tests {
             Path::new("late.ever"),
             std::future::pending(),
             Duration::from_millis(10),
+            std::future::pending(),
         )
         .await;
 
@@ -2507,11 +2516,38 @@ mod tests {
             }
         };
 
-        let outcome =
-            wait_for_studio_finish(Path::new("late.ever"), finished, Duration::from_secs(30)).await;
+        let outcome = wait_for_studio_finish(
+            Path::new("late.ever"),
+            finished,
+            Duration::from_secs(30),
+            std::future::pending(),
+        )
+        .await;
 
         assert!(outcome.capture_stopped);
         assert_eq!(outcome.result.err().as_deref(), Some("tracks failed"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_studio_stop_that_stalls_is_reported_still_finishing_before_the_wait() {
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_studio_finish(
+                Path::new("stalled.ever"),
+                std::future::pending(),
+                Duration::from_secs(120),
+                tokio::time::sleep(Duration::from_millis(10)),
+            ),
+        )
+        .await
+        .expect("a stalled stop must stop the wait before its limit");
+
+        assert!(!outcome.capture_stopped);
+        let error = outcome.result.err().unwrap();
+        assert!(error.starts_with("Recording is still finishing after 0s"));
+        assert!(error.contains("frameever export \"stalled.ever\""));
+        assert_eq!(failure_code(), Some(STILL_FINISHING_CODE));
     }
 
     #[test]
