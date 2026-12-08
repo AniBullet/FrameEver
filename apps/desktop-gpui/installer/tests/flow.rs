@@ -157,6 +157,7 @@ fn a_fresh_install_starts_on_welcome_and_enter_installs_with_every_default() {
             desktop: true,
             start_menu: true,
             path: true,
+            agents: true,
         }
     );
     assert_eq!(flow.page(), Page::Installing);
@@ -183,7 +184,7 @@ fn options_snap_the_window_tall_and_show_the_space_from_the_same_check() {
     assert_eq!(location.space, "Needs 900 MB · 58 GB free");
     assert_eq!(
         screen.checks.iter().map(|it| it.on).collect::<Vec<_>>(),
-        vec![true, true, true]
+        vec![true, true, true, true]
     );
     assert_eq!(flow.escape(), Some(Action::ToggleOptions));
     flow.act(Action::ToggleOptions);
@@ -337,6 +338,7 @@ fn run_job_for(dir: &str) -> Job {
         desktop: true,
         start_menu: true,
         path: true,
+        agents: true,
     }
 }
 
@@ -346,6 +348,7 @@ fn unchecked_shortcuts_and_path_reach_the_job() {
     let mut flow = flow(Mode::Install, None, &machine);
     flow.act(Action::ToggleOptions);
     flow.act(Action::Toggle(Choice::Desktop));
+    flow.act(Action::Toggle(Choice::Agents));
     flow.act(Action::Toggle(Choice::Path));
     let Job::Install {
         arguments,
@@ -617,6 +620,7 @@ fn an_older_install_updates_in_place_keeping_location_and_shortcuts() {
             desktop: true,
             start_menu: true,
             path: false,
+            agents: false,
         }
     );
 }
@@ -890,6 +894,7 @@ fn silent_install_passes_s_and_d_through_and_opens_nothing() {
             desktop: true,
             start_menu: true,
             path: true,
+            agents: true,
         })
     );
     let Silent::Run(Job::Install { dir, path, .. }) = silent(
@@ -959,4 +964,92 @@ fn silent_uninstall_needs_an_install_and_keeps_settings() {
             delete_settings: false
         })
     );
+}
+
+fn options(flow: &mut Flow) -> Vec<frameever_installer_app::flow::Check> {
+    flow.act(Action::ToggleOptions);
+    flow.screen().checks
+}
+
+#[test]
+fn letting_agents_use_frameever_is_on_by_default_with_a_tooltip_and_locks_path_on() {
+    let machine = Machine::new();
+    let mut flow = flow(Mode::Install, None, &machine);
+    let checks = options(&mut flow);
+    let labels: Vec<&str> = checks.iter().map(|check| check.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Desktop shortcut",
+            "Start menu shortcut",
+            "Add frameever to PATH",
+            "Let AI agents use FrameEver"
+        ]
+    );
+    let agents = &checks[3];
+    assert!(agents.on && !agents.locked);
+    assert_eq!(
+        agents.tooltip.as_deref(),
+        Some("Installs the FrameEver skill; remove it in Settings")
+    );
+    let path = &checks[2];
+    assert!(path.on && path.locked);
+    assert_eq!(path.tooltip, None);
+}
+
+#[test]
+fn path_cannot_be_turned_off_while_agents_are_on_and_is_free_again_after() {
+    let machine = Machine::new();
+    let mut flow = flow(Mode::Install, None, &machine);
+    options(&mut flow);
+    flow.act(Action::Toggle(Choice::Path));
+    let checks = flow.screen().checks;
+    assert!(checks[2].on && checks[2].locked);
+
+    flow.act(Action::Toggle(Choice::Agents));
+    let checks = flow.screen().checks;
+    assert!(!checks[3].on);
+    assert!(checks[2].on && !checks[2].locked);
+
+    flow.act(Action::Toggle(Choice::Path));
+    let checks = flow.screen().checks;
+    assert!(!checks[2].on);
+    flow.act(Action::Toggle(Choice::Agents));
+    let checks = flow.screen().checks;
+    assert!(checks[2].on && checks[2].locked);
+}
+
+#[test]
+fn the_agents_choice_reaches_the_job_and_pulls_path_with_it() {
+    let machine = Machine::new();
+    let mut flow = flow(Mode::Install, None, &machine);
+    options(&mut flow);
+    flow.act(Action::Toggle(Choice::Path));
+    let Job::Install { path, agents, .. } = run_job(flow.act(Action::Install)) else {
+        panic!("install job expected");
+    };
+    assert!(path && agents);
+
+    let mut flow = self::flow(Mode::Install, None, &machine);
+    options(&mut flow);
+    flow.act(Action::Toggle(Choice::Agents));
+    flow.act(Action::Toggle(Choice::Path));
+    let Job::Install { path, agents, .. } = run_job(flow.act(Action::Install)) else {
+        panic!("install job expected");
+    };
+    assert!(!path && !agents);
+}
+
+#[test]
+fn an_update_never_asks_again_whether_agents_may_use_frameever() {
+    let machine = Machine::new();
+    let mut flow = flow(
+        Mode::Install,
+        Some((r"D:\Apps\FrameEver", Some("0.9.0"))),
+        &machine,
+    );
+    let Job::Install { agents, .. } = run_job(flow.act(Action::Install)) else {
+        panic!("install job expected");
+    };
+    assert!(!agents);
 }

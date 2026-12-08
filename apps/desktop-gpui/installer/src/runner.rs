@@ -12,7 +12,7 @@ use frameever_installer_app::{
     flow::Job,
     measure::{install_fraction, removal_fraction},
     payload,
-    settings::{removable_settings, with_first_language},
+    settings::{removable_settings, with_agent_offer, with_first_language},
 };
 use frameever_utils::{
     brand::{APP_NAME, CLI_COMMAND},
@@ -135,16 +135,19 @@ pub fn run_nsis(arguments: &[String]) -> Result<(), String> {
     outcome
 }
 
-fn cli(dir: &Path, command: &str) {
+fn cli(dir: &Path, arguments: &[&str]) {
     let exe = dir.join(CLI_EXE);
     if !exe.is_file() {
         return;
     }
     let status = Command::new(&exe)
-        .args(["desktop", command])
+        .args(arguments)
         .creation_flags(CREATE_NO_WINDOW)
         .status();
-    log(format_args!("{CLI_COMMAND} desktop {command}: {status:?}"));
+    log(format_args!(
+        "{CLI_COMMAND} {}: {status:?}",
+        arguments.join(" ")
+    ));
 }
 
 fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
@@ -189,6 +192,26 @@ fn remove_shortcuts(desktop: bool, start_menu: bool) {
     }
 }
 
+pub fn write_agent_offer(install: bool) {
+    let file = storage::settings_file();
+    let current = std::fs::read_to_string(&file).ok();
+    let Some(document) = with_agent_offer(current.as_deref(), install) else {
+        return;
+    };
+    let Ok(text) = serde_json::to_string_pretty(&document) else {
+        return;
+    };
+    if let Some(parent) = file.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let temporary = file.with_extension("frameever-setup.tmp");
+    let written =
+        std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, &file));
+    log(format_args!("agent skill offer {install}: {written:?}"));
+}
+
 pub fn write_first_language(code: &str) {
     let file = storage::settings_file();
     let current = std::fs::read_to_string(&file).ok();
@@ -221,6 +244,7 @@ pub fn install(
         desktop,
         start_menu,
         path,
+        agents,
     } = job
     else {
         return Err("not an install".to_string());
@@ -245,7 +269,10 @@ pub fn install(
         remove_shortcuts(*desktop, *start_menu);
     }
     if *path {
-        cli(dir, "install-cli");
+        cli(dir, &["desktop", "install-cli"]);
+    }
+    if *fresh {
+        write_agent_offer(*agents);
     }
     Ok(())
 }
@@ -291,7 +318,8 @@ pub fn uninstall(job: &Job, progress: &mut dyn FnMut(f64)) -> Result<(), String>
     if !uninstaller.is_file() {
         return Err(format!("{} is missing", uninstaller.display()));
     }
-    cli(dir, "uninstall-cli");
+    cli(dir, &["agents", "remove", "--yes"]);
+    cli(dir, &["desktop", "uninstall-cli"]);
     let at_start = system::files_in(dir).len();
     spawn(&uninstaller, &uninstall_arguments(dir)).and_then(|child| {
         wait(child, |_| {

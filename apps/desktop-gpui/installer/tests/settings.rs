@@ -77,3 +77,29 @@ fn deleting_settings_never_reaches_the_storage_folder() {
         Vec::<PathBuf>::new()
     );
 }
+
+#[test]
+fn a_fresh_install_records_whether_agents_may_use_frameever() {
+    use frameever_installer_app::settings::with_agent_offer;
+    assert_eq!(
+        with_agent_offer(None, true),
+        Some(json!({ "general_settings": { "agentSkillOffer": "install" } }))
+    );
+    assert_eq!(
+        with_agent_offer(Some(r#"{"general_settings":{"language":"en"}}"#), false),
+        Some(json!({ "general_settings": { "language": "en", "agentSkillOffer": "skip" } }))
+    );
+}
+
+#[test]
+fn an_agent_choice_already_recorded_is_never_replaced() {
+    use frameever_installer_app::settings::with_agent_offer;
+    assert_eq!(
+        with_agent_offer(
+            Some(r#"{"general_settings":{"agentSkillOffer":"seen"}}"#),
+            true
+        ),
+        None
+    );
+    assert_eq!(with_agent_offer(Some("{broken"), true), None);
+}

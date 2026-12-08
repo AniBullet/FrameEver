@@ -66,6 +66,7 @@ pub enum Choice {
     Desktop,
     StartMenu,
     Path,
+    Agents,
     DeleteSettings,
 }
 
@@ -96,6 +97,7 @@ pub enum Job {
         desktop: bool,
         start_menu: bool,
         path: bool,
+        agents: bool,
     },
     Uninstall {
         dir: PathBuf,
@@ -165,7 +167,9 @@ pub struct Check {
     pub choice: Choice,
     pub label: String,
     pub note: Option<String>,
+    pub tooltip: Option<String>,
     pub on: bool,
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +258,7 @@ pub struct Flow {
     desktop: bool,
     start_menu: bool,
     path: bool,
+    agents: bool,
     delete_settings: bool,
     details_open: bool,
     failure: String,
@@ -335,6 +340,7 @@ pub fn silent(setup: &Setup, system: &System) -> Silent {
                 desktop: true,
                 start_menu: true,
                 path: setup.installed.is_none(),
+                agents: setup.installed.is_none(),
             }
         }
     };
@@ -385,6 +391,7 @@ impl Flow {
             desktop: true,
             start_menu: true,
             path: true,
+            agents: true,
             delete_settings: false,
             details_open: false,
             failure: String::new(),
@@ -512,7 +519,8 @@ impl Flow {
                     fresh,
                     desktop: self.desktop,
                     start_menu: self.start_menu,
-                    path: fresh && self.path,
+                    path: fresh && (self.path || self.agents),
+                    agents: fresh && self.agents,
                 }
             }
         }
@@ -600,11 +608,13 @@ impl Flow {
                 }
                 None
             }
+            Action::Toggle(Choice::Path) if self.agents => None,
             Action::Toggle(choice) => {
                 let value = match choice {
                     Choice::Desktop => &mut self.desktop,
                     Choice::StartMenu => &mut self.start_menu,
                     Choice::Path => &mut self.path,
+                    Choice::Agents => &mut self.agents,
                     Choice::DeleteSettings => &mut self.delete_settings,
                 };
                 *value = !*value;
@@ -858,14 +868,17 @@ impl Flow {
         let on = match choice {
             Choice::Desktop => self.desktop,
             Choice::StartMenu => self.start_menu,
-            Choice::Path => self.path,
+            Choice::Path => self.path || self.agents,
+            Choice::Agents => self.agents,
             Choice::DeleteSettings => self.delete_settings,
         };
         Check {
             choice,
             label,
             note,
+            tooltip: None,
             on,
+            locked: choice == Choice::Path && self.agents,
         }
     }
 
@@ -936,6 +949,16 @@ impl Flow {
                             self.tr("Add frameever to PATH"),
                             Some(self.tr("Run the CLI from any terminal.")),
                         ),
+                        Check {
+                            tooltip: Some(
+                                self.tr("Installs the FrameEver skill; remove it in Settings"),
+                            ),
+                            ..self.check(
+                                Choice::Agents,
+                                self.tr("Let AI agents use FrameEver"),
+                                None,
+                            )
+                        },
                     ];
                 }
             }

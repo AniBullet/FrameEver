@@ -557,6 +557,8 @@ fn link(
 fn check_row(check: Check, palette: Palette, cx: &mut Context<SetupWindow>) -> AnyElement {
     let action = Action::Toggle(check.choice);
     let on = check.on;
+    let locked = check.locked;
+    let tooltip = check.tooltip.clone();
     let element = focus_ring(
         div().id(SharedString::from(format!("check-{:?}", check.choice))),
         palette,
@@ -569,7 +571,11 @@ fn check_row(check: Check, palette: Palette, cx: &mut Context<SetupWindow>) -> A
     .px(px(4.))
     .py(px(2.))
     .rounded(px(RADIUS_SM))
-    .cursor_pointer()
+    .when(locked, |this| this.opacity(0.6).cursor_default())
+    .when(!locked, |this| this.cursor_pointer())
+    .when_some(tooltip, |this, tip| {
+        this.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+    })
     .tab_index(0)
     .child(
         div()

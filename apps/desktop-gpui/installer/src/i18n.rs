@@ -125,6 +125,11 @@ static ZH_CN: &[(&str, &str)] = &[
     ("Start menu shortcut", "开始菜单快捷方式"),
     ("Add frameever to PATH", "把 frameever 加入 PATH"),
     ("Run the CLI from any terminal.", "在任意终端里运行 CLI。"),
+    ("Let AI agents use FrameEver", "让 AI agent 使用帧刻"),
+    (
+        "Installs the FrameEver skill; remove it in Settings",
+        "安装 frameever skill，可在设置中移除",
+    ),
     ("Installing…", "正在安装…"),
     ("Opening FrameEver…", "正在打开帧刻…"),
     ("Close FrameEver to continue", "关闭帧刻后继续"),
