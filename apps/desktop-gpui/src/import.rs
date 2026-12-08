@@ -379,6 +379,26 @@ pub fn import_image_from_path(source_path: PathBuf, cx: &mut App) {
     });
 }
 
+pub fn create_blank_project(cx: &mut App) {
+    tracing::info!("creating a blank project");
+    spawn_import(cx, show_blank_project_error, AfterImport::Stay, move |tx| {
+        run_blank_project(&crate::recording::recordings_dir(), &tx)
+    });
+}
+
+fn show_blank_project_error(_kind: ImportKind, message: &str) {
+    tracing::error!("failed to create a blank project: {message}");
+    let _ = rfd::MessageDialog::new()
+        .set_title(t!("New blank project"))
+        .set_description(t!(
+            "Couldn't create the blank project. {message}",
+            message = message
+        ))
+        .set_level(rfd::MessageLevel::Error)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
 pub fn import_audio_from_path(source_path: PathBuf, cx: &mut App) {
     tracing::info!(source = %source_path.display(), "starting audio import");
     spawn_import(cx, show_import_error, AfterImport::Stay, move |tx| {
@@ -770,6 +790,44 @@ fn run_audio_import(source_path: &Path, recordings_dir: &Path, tx: &flume::Sende
                 other => other.to_string(),
             };
             pending.send(ImportStage::Failed, 0.0, &message);
+        }
+    }
+}
+
+fn run_blank_project(recordings_dir: &Path, tx: &flume::Sender<ImportProgress>) {
+    let project_name = format!(
+        "{} {}",
+        t!("Untitled"),
+        chrono::Local::now().format("%Y-%m-%d at %H.%M.%S")
+    );
+    let sanitized_name = sanitize_filename(&project_name);
+    let pending = ProgressSink {
+        tx,
+        kind: ImportKind::Video,
+        project_path: &recordings_dir.join(project_dir_name(&sanitized_name)),
+        pretty_name: &project_name,
+    };
+    if frameever_export::validate_output_path(recordings_dir).is_err() {
+        pending.send(
+            ImportStage::Failed,
+            0.0,
+            t!("Recording output must be a local file path"),
+        );
+        return;
+    }
+    match frameever_export::audio_project::create_blank_project(
+        recordings_dir,
+        &sanitized_name,
+        &project_name,
+    ) {
+        Ok(meta) => ProgressSink {
+            project_path: &meta.project_path,
+            ..pending
+        }
+        .send(ImportStage::Complete, 1.0, t!("Import complete!")),
+        Err(error) => {
+            tracing::error!("blank project creation failed: {error}");
+            pending.send(ImportStage::Failed, 0.0, &error.to_string());
         }
     }
 }
@@ -3173,6 +3231,47 @@ mod tests {
         assert!(done.pretty_name.starts_with("Interview "));
         assert_eq!(done.project_path.parent(), Some(recordings.as_path()));
         assert!(crate::library::is_audio_only(&done.project_path));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_blank_project_is_created_complete_and_marked_blank() {
+        ffmpeg::init().unwrap();
+        let root = temp_dir("blank-project");
+        let recordings = root.join("recordings");
+        let (tx, rx) = flume::unbounded();
+
+        run_blank_project(&recordings, &tx);
+
+        let updates: Vec<ImportProgress> = rx.drain().collect();
+        let [done] = updates.as_slice() else {
+            panic!("expected one update, got {updates:?}");
+        };
+        assert_eq!(done.stage, ImportStage::Complete);
+        assert!(done.pretty_name.starts_with(t!("Untitled")));
+        assert_eq!(done.project_path.parent(), Some(recordings.as_path()));
+        let meta = RecordingMeta::load_for_project(&done.project_path).unwrap();
+        assert!(
+            meta.studio_meta()
+                .is_some_and(StudioRecordingMeta::is_blank)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_blank_project_that_cannot_be_written_reports_the_failure() {
+        let root = temp_dir("blank-project-bad");
+        let recordings = root.join("recordings");
+        std::fs::write(&recordings, b"not a folder").unwrap();
+        let (tx, rx) = flume::unbounded();
+
+        run_blank_project(&recordings, &tx);
+
+        let updates: Vec<ImportProgress> = rx.drain().collect();
+        let [failed] = updates.as_slice() else {
+            panic!("expected one update, got {updates:?}");
+        };
+        assert_eq!(failed.stage, ImportStage::Failed);
         std::fs::remove_dir_all(root).unwrap();
     }
 

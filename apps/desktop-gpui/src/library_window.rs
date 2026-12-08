@@ -732,6 +732,7 @@ impl gpui::Render for LibraryWindow {
 pub(super) enum LibraryMenu {
     Status,
     Sort,
+    New,
     Import,
     Compressions,
 }
@@ -1968,6 +1969,18 @@ impl LibraryWindow {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_library_menu(LibraryMenu::Status, cx);
             }));
+        let new = self
+            .ghost_button("library-new", t!("New"))
+            .px(px(8.))
+            .child(
+                svg()
+                    .path("icons/plus.svg")
+                    .size(px(16.))
+                    .text_color(theme.foreground),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_library_menu(LibraryMenu::New, cx);
+            }));
         let import = self
             .ghost_button("library-import", t!("Import"))
             .px(px(8.))
@@ -2026,6 +2039,14 @@ impl LibraryWindow {
                     )),
             )
             .children(self.render_compressions_button(cx))
+            .child(
+                div()
+                    .relative()
+                    .child(new)
+                    .when(self.library.menu == Some(LibraryMenu::New), |this| {
+                        this.child(self.render_new_menu(cx))
+                    }),
+            )
             .child(
                 div()
                     .relative()
@@ -2514,6 +2535,21 @@ impl LibraryWindow {
                             this.close_library_menu(cx);
                         })),
                 ),
+        )
+        .with_priority(1)
+    }
+
+    fn render_new_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        deferred(
+            self.library_popup(180., true, cx).child(
+                self.popup_row("library-new-blank")
+                    .aria_label(t!("Blank project"))
+                    .child(t!("Blank project"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_library_menu(cx);
+                        cx.defer(crate::import::create_blank_project);
+                    })),
+            ),
         )
         .with_priority(1)
     }

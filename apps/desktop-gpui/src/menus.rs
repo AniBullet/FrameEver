@@ -67,6 +67,7 @@ actions!(
         Zoom,
         /// `PredefinedMenuItem::fullscreen` -- ⌃⌘F.
         ToggleFullscreen,
+        NewBlankProject,
     ]
 );
 
@@ -94,6 +95,7 @@ pub fn init(cx: &mut App) {
         cx.spawn(async move |_| platform::show_about_panel(APP_NAME, app_version()))
             .detach();
     });
+    cx.on_action(|_: &NewBlankProject, cx: &mut App| crate::import::create_blank_project(cx));
     cx.on_action(|_: &HideSelf, cx: &mut App| cx.hide());
     cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
     cx.on_action(|_: &Quit, cx: &mut App| quit(QuitSource::AppMenu, cx));
@@ -137,7 +139,11 @@ pub fn build_menus() -> Vec<Menu> {
         Menu {
             name: t!("File").into(),
             disabled: false,
-            items: vec![MenuItem::action(t!("Close Window"), CloseWindow)],
+            items: vec![
+                MenuItem::action(t!("New blank project"), NewBlankProject),
+                MenuItem::separator(),
+                MenuItem::action(t!("Close Window"), CloseWindow),
+            ],
         },
         Menu {
             name: t!("Edit").into(),
@@ -950,7 +956,14 @@ mod tests {
                         "Quit FrameEver".into(),
                     ]
                 ),
-                ("File".into(), vec!["Close Window".into()]),
+                (
+                    "File".into(),
+                    vec![
+                        "New blank project".into(),
+                        "-".into(),
+                        "Close Window".into(),
+                    ]
+                ),
                 (
                     "Edit".into(),
                     vec![
