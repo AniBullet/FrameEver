@@ -22,7 +22,7 @@ use tokio::sync::{Notify, watch};
 use tracing::{info, warn};
 
 use crate::{
-    PreviewSpeed, PreviewSpeedHandle,
+    InputSounds, PreviewSpeed, PreviewSpeedHandle,
     audio_output::{AudioOutput, PlaySpec},
     editor,
     editor_instance::{SegmentMedia, cursor_timeline_settings},
@@ -82,6 +82,13 @@ fn clip_audio_changed(previous: &ProjectConfiguration, next: &ProjectConfigurati
         (None, None) => false,
         _ => true,
     }
+}
+
+fn outgrows_preparing_audio(cached: &ProjectConfiguration, project: &ProjectConfiguration) -> bool {
+    project.audio.improve
+        || project.audio != cached.audio
+        || clip_audio_changed(cached, project)
+        || crate::input_sounds::input_sounds_changed(cached, project)
 }
 
 #[cfg(target_os = "windows")]
@@ -935,14 +942,26 @@ impl Playback {
         diagnostic.stage("waiting_for_audio_decode");
         let audio_wait_start = Instant::now();
         let audio_segments = get_audio_segments(&self.segment_medias).await;
+        let sounds_project = Arc::new(self.project.borrow().clone());
+        let input_sounds = {
+            let project = sounds_project.clone();
+            let segment_medias = self.segment_medias.clone();
+            tokio::task::spawn_blocking(move || {
+                InputSounds::for_segments(&project, &segment_medias)
+            })
+            .await
+            .ok()
+            .flatten()
+        };
         if let Some(telemetry) = &self.telemetry {
             telemetry.emit(PlaybackTelemetryEvent::AudioSegmentsResolved {
                 elapsed: audio_wait_start.elapsed(),
             });
         }
+        let has_extra_audio = !self.music.is_empty() || input_sounds.is_some();
         // Restarts an idle-paused output stream while the video warms up, so
         // the play request after warmup finds it already running.
-        if adopted.is_none() && has_playback_audio(&audio_segments, !self.music.is_empty()) {
+        if adopted.is_none() && has_playback_audio(&audio_segments, has_extra_audio) {
             self.audio_output.prewarm();
         }
 
@@ -1112,6 +1131,8 @@ impl Playback {
 
             let playback_start_frame = frame_number;
             let mut cached_project = self.project.borrow().clone();
+            let mut sounds_stale =
+                crate::input_sounds::input_sounds_changed(&sounds_project, &cached_project);
             let mut speed = if adopted.is_some() {
                 PreviewSpeed::NORMAL
             } else {
@@ -1358,13 +1379,14 @@ impl Playback {
             let _ = audio_playhead_tx.send(playback_start_frame as f64 / fps_f64);
             let mut audio_generation = if adopted.is_some() {
                 None
-            } else if !has_playback_audio(&audio_segments, !self.music.is_empty()) {
+            } else if !has_playback_audio(&audio_segments, has_extra_audio) {
                 info!("No audio segments found, skipping audio playback.");
                 None
             } else {
                 self.audio_output.play(PlaySpec {
                     segments: audio_segments.clone(),
                     music: self.music.clone(),
+                    input_sounds: input_sounds.clone(),
                     project: self.project.borrow().clone(),
                     duration_secs: duration,
                     start_playhead_secs: playback_start_frame as f64 / fps_f64,
@@ -1397,16 +1419,19 @@ impl Playback {
 
             let mut transitioned_audio = None;
             let mut last_adopted_frame = None;
+            let mut preparing_audio_outgrown = adopted.is_some()
+                && (input_sounds.is_some()
+                    || outgrows_preparing_audio(&sounds_project, &cached_project));
             'playback: loop {
                 if *stop_rx.borrow() {
                     break;
                 }
-                if adopted.as_ref().is_some_and(|adoption| adoption.is_owner()) && {
-                    let project = self.project.borrow();
-                    project.audio.improve
-                        || project.audio != cached_project.audio
-                        || clip_audio_changed(&cached_project, &project)
-                } {
+                if adopted.as_ref().is_some_and(|adoption| adoption.is_owner())
+                    && (preparing_audio_outgrown || {
+                        let project = self.project.borrow();
+                        outgrows_preparing_audio(&cached_project, &project)
+                    })
+                {
                     let adoption = adopted.as_ref().unwrap();
                     frame_number = adoption.frame_number(fps).unwrap_or(frame_number);
                     let cleaned = runtime.block_on(async {
@@ -1429,6 +1454,7 @@ impl Playback {
                     let ticket = self.audio_output.prepare_playback(PlaySpec {
                         segments: audio_segments.clone(),
                         music: self.music.clone(),
+                        input_sounds: InputSounds::for_segments(&project, &self.segment_medias),
                         project,
                         duration_secs: duration,
                         start_playhead_secs: frame_number as f64 / fps_f64,
@@ -1493,10 +1519,15 @@ impl Playback {
                     continue;
                 }
 
-                if self.project.has_changed().unwrap_or(false) {
+                if self.project.has_changed().unwrap_or(false) || sounds_stale {
                     let next_project = self.project.borrow_and_update().clone();
-                    let audio_changed = cached_project.audio != next_project.audio
-                        || clip_audio_changed(&cached_project, &next_project);
+                    let audio_changed = std::mem::take(&mut sounds_stale)
+                        || cached_project.audio != next_project.audio
+                        || clip_audio_changed(&cached_project, &next_project)
+                        || crate::input_sounds::input_sounds_changed(
+                            &cached_project,
+                            &next_project,
+                        );
                     let cursor_changed = cursor_timeline_settings(&cached_project.cursor)
                         != cursor_timeline_settings(&next_project.cursor);
                     let zoom_changed = !ZoomTransformTimeline::project_inputs_match(
@@ -1506,22 +1537,31 @@ impl Playback {
                         self.render_constants.options.camera_size,
                     );
                     cached_project = next_project;
-                    if adopted.is_none()
-                        && audio_changed
-                        && let Some(generation) = audio_generation
-                    {
-                        self.audio_output.refresh_playback(
-                            PlaySpec {
-                                segments: audio_segments.clone(),
-                                music: self.music.clone(),
-                                project: cached_project.clone(),
-                                duration_secs: duration,
-                                start_playhead_secs: frame_number as f64 / fps_f64,
-                                playhead_rx: audio_playhead_rx.clone(),
-                                preview_speed: self.preview_speed.clone(),
-                            },
-                            generation,
-                        );
+                    preparing_audio_outgrown |= adopted.is_some() && audio_changed;
+                    if adopted.is_none() && audio_changed {
+                        let input_sounds =
+                            InputSounds::for_segments(&cached_project, &self.segment_medias);
+                        let spec = PlaySpec {
+                            segments: audio_segments.clone(),
+                            music: self.music.clone(),
+                            input_sounds,
+                            project: cached_project.clone(),
+                            duration_secs: duration,
+                            start_playhead_secs: frame_number as f64 / fps_f64,
+                            playhead_rx: audio_playhead_rx.clone(),
+                            preview_speed: self.preview_speed.clone(),
+                        };
+                        if let Some(generation) = audio_generation {
+                            self.audio_output.refresh_playback(spec, generation);
+                        } else if has_playback_audio(
+                            &audio_segments,
+                            !self.music.is_empty() || spec.input_sounds.is_some(),
+                        ) {
+                            let ticket = self.audio_output.prepare_playback(spec);
+                            audio_generation = Some(ticket.generation());
+                            transitioned_audio = Some(ticket);
+                            has_audio = true;
+                        }
                     }
                     if cursor_changed {
                         cursor_timelines = build_cursor_timelines(&cached_project, &hover_changes);
@@ -2250,6 +2290,37 @@ mod tests {
         assert!(clip_audio_changed(&project, &next));
         next.timeline.as_mut().unwrap().segments.clear();
         assert!(clip_audio_changed(&project, &next));
+    }
+
+    #[test]
+    fn turning_on_key_or_click_sounds_leaves_the_preparing_audio() {
+        let mut project: ProjectConfiguration = serde_json::from_value(serde_json::json!({
+            "timeline": { "zoomSegments": [], "segments": [
+                { "recordingSegment": 0, "start": 0.0, "end": 2.0, "timescale": 1.0 }
+            ] }
+        }))
+        .unwrap();
+        project.keyboard = Some(frameever_project::KeyboardData {
+            settings: frameever_project::KeyboardSettings {
+                enabled: true,
+                key_sounds: false,
+                ..Default::default()
+            },
+        });
+        project.cursor.click_sounds = false;
+        assert!(!outgrows_preparing_audio(&project, &project));
+
+        let mut keys = project.clone();
+        keys.keyboard.as_mut().unwrap().settings.key_sounds = true;
+        assert!(outgrows_preparing_audio(&project, &keys));
+
+        let mut clicks = project.clone();
+        clicks.cursor.click_sounds = true;
+        assert!(outgrows_preparing_audio(&project, &clicks));
+
+        let mut renamed = project.clone();
+        renamed.timeline.as_mut().unwrap().segments[0].name = Some("Renamed".into());
+        assert!(!outgrows_preparing_audio(&project, &renamed));
     }
 
     #[test]

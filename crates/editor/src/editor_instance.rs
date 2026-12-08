@@ -1816,6 +1816,7 @@ pub struct SegmentMedia {
     pub cursor: Arc<CursorEvents>,
     pub hover_changes: crate::HoverChanges,
     pub keyboard: Arc<frameever_project::KeyboardEvents>,
+    pub keyboard_offset_secs: f64,
     pub decoders: RecordingSegmentDecoders,
 }
 
@@ -2121,6 +2122,7 @@ async fn create_segments_with_audio(
                 cursor,
                 hover_changes: crate::HoverChanges::saved(&recording_meta.path(&s.display.path)),
                 keyboard: Arc::new(Default::default()),
+                keyboard_offset_secs: 0.0,
                 decoders,
             }])
         }
@@ -2185,6 +2187,7 @@ async fn create_segments_with_audio(
                         &recording_meta.path(&s.display.path),
                     ),
                     keyboard,
+                    keyboard_offset_secs: s.latest_start_time().unwrap_or(0.0),
                     decoders,
                 })
             });

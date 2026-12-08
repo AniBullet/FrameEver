@@ -7,6 +7,7 @@ mod editor_instance;
 mod export_audio;
 mod hover_analysis;
 mod hover_follow;
+mod input_sounds;
 mod join_fade;
 mod media_activity;
 mod playback;
@@ -50,6 +51,7 @@ pub use frameever_audio::{
 };
 pub use frameever_rendering::FrameLayout;
 pub use hover_follow::HoverChanges;
+pub use input_sounds::{InputSoundPreview, InputSounds, render_input_sound_preview};
 pub use media_activity::MediaActivity;
 pub use playback::{Playback, PlaybackEvent, PlaybackHandle, PlaybackStartError};
 pub use preparing_editor::{PreparingEditorPhase, PreparingEditorProgress, PreparingPlaybackState};

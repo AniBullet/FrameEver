@@ -1,6 +1,6 @@
 use crate::{ExporterBase, Mp4ExporterBase};
 use frameever_editor::{
-    AudioRenderer, ExportAudioError, ExportAudioRenderer, get_audio_segments,
+    AudioRenderer, ExportAudioError, ExportAudioRenderer, InputSounds, get_audio_segments,
     load_music_tracks_uncached,
 };
 use frameever_enc_ffmpeg::{
@@ -365,7 +365,11 @@ impl Mp4ExportSettings {
         let frame_windows = base.frame_windows(fps);
         let renumbered = frame_windows.is_some();
         let output_path = base.output_path.clone();
-        let mut streaming_audio = base.streaming_audio.take();
+        let input_sounds = InputSounds::for_segments(&base.project_config, &base.segments);
+        let mut streaming_audio = base
+            .streaming_audio
+            .take()
+            .map(|audio| audio.with_input_sounds(input_sounds.clone()));
         let audio_control = base.audio_cancellation.take();
         let audio_cancellation = audio_control.as_ref().map(|control| control.stop.clone());
         let user_cancellation = audio_control.as_ref().map(|control| control.user.clone());
@@ -410,7 +414,7 @@ impl Mp4ExportSettings {
             .first()
             .filter(|_| !base.project_config.audio.mute)
             .is_some();
-        let has_audio = has_recording_audio || !music.is_empty();
+        let has_audio = has_recording_audio || !music.is_empty() || input_sounds.is_some();
 
         let record_first_queued_ms = mode.record_first_queued_ms_since_pipeline;
         let nv12_render_startup_breakdown_ms = mode.nv12_render_startup_breakdown_ms;
@@ -528,7 +532,11 @@ impl Mp4ExportSettings {
                 Some(audio_encoder) => {
                     let source = match streaming_audio.take() {
                         Some(audio) => ExportAudioSource::Streaming(audio),
-                        None => ExportAudioSource::Renderer(AudioRenderer::new(audio_segments).with_music(music)),
+                        None => ExportAudioSource::Renderer(
+                            AudioRenderer::new(audio_segments)
+                                .with_music(music)
+                                .with_input_sounds(input_sounds),
+                        ),
                     };
                     let worker_cancellation = encoder_cancellation.clone();
                     let worker_user_cancellation = encoder_user_cancellation.clone();

@@ -10,7 +10,8 @@ use std::{
 };
 
 use frameever_editor::{
-    AudioRenderer, ExportAudioPreparation, ExportAudioRenderer, audio_segment_from_decoded,
+    AudioRenderer, ExportAudioPreparation, ExportAudioRenderer, InputSounds,
+    audio_segment_from_decoded,
 };
 use frameever_enc_ffmpeg::mp3::Mp3Encoder;
 use frameever_project::ProjectConfiguration;
@@ -95,7 +96,10 @@ pub fn has_audio(
         .timeline
         .as_ref()
         .is_some_and(|timeline| !timeline.audio_segments.is_empty());
-    recorded || music
+    recorded
+        || music
+        || frameever_project::input_sounds::key_sounds_enabled(project)
+        || frameever_project::input_sounds::click_sounds_enabled(project)
 }
 
 pub async fn export_audio(
@@ -178,7 +182,8 @@ pub async fn export_audio(
         AudioSource::Streaming(Box::new(
             preparation
                 .finish(&segments)
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| error.to_string())?
+                .with_input_sounds(InputSounds::for_segments(&project, &segments)),
         ))
     } else {
         let segments =
@@ -205,7 +210,9 @@ pub async fn export_audio(
         }
         let music =
             frameever_editor::load_music_tracks_uncached(&project, &recording_meta.project_path);
-        let mut renderer = AudioRenderer::new(audio_segments).with_music(music);
+        let mut renderer = AudioRenderer::new(audio_segments)
+            .with_music(music)
+            .with_input_sounds(InputSounds::for_segments(&project, &segments));
         renderer.set_playhead(0.0, &project);
         AudioSource::Renderer(Box::new(renderer))
     };
@@ -742,6 +749,130 @@ mod tests {
                 .count();
             assert_eq!(leftovers, 0, "no staged file is left behind");
         }
+    }
+
+    fn wav_samples(path: &Path) -> Vec<f32> {
+        let bytes = std::fs::read(path).unwrap();
+        bytes[44..]
+            .chunks_exact(4)
+            .map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / f32::from(i16::MAX))
+            .collect()
+    }
+
+    fn silent_project_with_key_presses(presses: &[(f64, f64)]) -> tempfile::TempDir {
+        ffmpeg::init().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        frameever_enc_ffmpeg::standin::write_black_standin(
+            &project.path().join("display.mp4"),
+            64,
+            64,
+            30,
+            Duration::from_secs(2),
+            &["libx264"],
+        )
+        .unwrap();
+        let mut mic =
+            AudioSink::create(AudioExportFormat::Wav, &project.path().join("mic.wav")).unwrap();
+        mic.write(&vec![0.0f32; 48_000 * 2 * 2]).unwrap();
+        mic.finish().unwrap();
+        let mut events = Vec::new();
+        for &(down, up) in presses {
+            for (time, is_down) in [(down, true), (up, false)] {
+                events.push(frameever_project::KeyPressEvent {
+                    key: "a".into(),
+                    key_code: "KeyA".into(),
+                    time_ms: time * 1000.0,
+                    down: is_down,
+                });
+            }
+        }
+        frameever_project::KeyboardEvents { presses: events }
+            .write_to_file(&project.path().join("keyboard.bin"))
+            .unwrap();
+        std::fs::write(
+            project.path().join("recording-meta.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "pretty_name": "Key sound export test",
+                "segments": [{
+                    "display": {"path": "display.mp4", "fps": 30},
+                    "mic": {"path": "mic.wav"},
+                    "keyboard": "keyboard.bin"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut config: ProjectConfiguration = serde_json::from_value(serde_json::json!({
+            "timeline": {
+                "segments": [
+                    { "recordingSegment": 0, "start": 0.0, "end": 2.0, "timescale": 1.0 }
+                ],
+                "zoomSegments": [],
+                "keyboardSegments": [
+                    { "id": "k", "start": 0.0, "end": 2.0, "displayText": "a" }
+                ]
+            }
+        }))
+        .unwrap();
+        config.keyboard = Some(frameever_project::KeyboardData {
+            settings: frameever_project::KeyboardSettings {
+                enabled: true,
+                key_sounds: true,
+                ..Default::default()
+            },
+        });
+        config.write(project.path()).unwrap();
+        project
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn key_sounds_are_in_the_exported_audio_at_the_press_times() {
+        let project = silent_project_with_key_presses(&[(0.5, 0.58), (1.3, 1.38)]);
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("sound.wav");
+        export_audio(
+            project.path().to_path_buf(),
+            None,
+            AudioExportFormat::Wav,
+            path.clone(),
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let samples = wav_samples(&path);
+        let loudest = |from: f64, to: f64| {
+            samples[(from * 48_000.0) as usize..(to * 48_000.0) as usize]
+                .iter()
+                .fold(0f32, |peak, value| peak.max(value.abs()))
+        };
+        for press in [0.5, 1.3] {
+            assert!(loudest(press, press + 0.05) > 0.01, "press at {press}");
+        }
+        assert!(loudest(0.0, 0.45) < 1e-4, "silent before the first press");
+        assert!(loudest(0.9, 1.25) < 1e-4, "silent between the presses");
+
+        let mut config = ProjectConfiguration::load(project.path()).unwrap();
+        config.keyboard.as_mut().unwrap().settings.key_sounds = false;
+        let silent = out.path().join("silent.wav");
+        let error = export_audio(
+            project.path().to_path_buf(),
+            Some(config),
+            AudioExportFormat::Wav,
+            silent.clone(),
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await;
+        let peak = error
+            .ok()
+            .map(|_| {
+                wav_samples(&silent)
+                    .iter()
+                    .fold(0f32, |p, v| p.max(v.abs()))
+            })
+            .unwrap_or(0.0);
+        assert!(peak < 1e-4, "no sound with the setting off");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
