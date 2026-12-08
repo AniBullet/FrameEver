@@ -267,6 +267,7 @@ struct WindowsStudioTerminal {
     late_stop: LateStop,
     #[cfg(windows)]
     stop_cut: crate::output_pipeline::StopCut,
+    _recording_lock: crate::recovery::RecordingLockHolder,
 }
 
 #[cfg(windows)]
@@ -2241,6 +2242,7 @@ impl ActorBuilder {
             bail!("{AUDIO_ONLY_NEEDS_A_SOURCE}");
         }
         let recording_dir = self.output_path.clone();
+        let recording_lock = crate::recovery::RecordingLockHolder::default();
         let startup = spawn_studio_recording_actor(
             self.output_path,
             RecordingBaseInputs {
@@ -2263,6 +2265,7 @@ impl ActorBuilder {
             self.quality,
             self.video_bitrate,
             self.pretty_name,
+            recording_lock.clone(),
         );
         #[cfg(windows)]
         {
@@ -2305,6 +2308,7 @@ async fn spawn_studio_recording_actor(
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
     pretty_name: Option<String>,
+    recording_lock: crate::recovery::RecordingLockHolder,
 ) -> anyhow::Result<ActorHandle> {
     use frameever_utils::operation_diagnostics::{Field, Operation};
     let mut diagnostic = Operation::start(
@@ -2351,6 +2355,7 @@ async fn spawn_studio_recording_actor(
     }
     diagnostic.stage("initializing_capture");
     ensure_dir(&recording_dir)?;
+    recording_lock.hold(&recording_dir);
 
     trace!("creating recording actor");
 
@@ -2443,6 +2448,7 @@ async fn spawn_studio_recording_actor(
             late_stop,
             #[cfg(windows)]
             stop_cut,
+            _recording_lock: recording_lock,
             ..Default::default()
         }),
         actor_ref,

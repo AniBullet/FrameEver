@@ -81,6 +81,7 @@ pub struct ActorHandle {
         >,
     >,
     microphone_switch: Option<crate::sources::MicrophoneSwitch>,
+    _recording_lock: crate::recovery::RecordingLockHolder,
 }
 
 impl ActorHandle {
@@ -723,6 +724,7 @@ async fn spawn_instant_recording_actor_inner(
     click_highlight: bool,
     input_display: Option<InstantInputDisplay>,
 ) -> anyhow::Result<ActorHandle> {
+    let recording_lock = crate::recovery::RecordingLockHolder::default();
     let startup = build_instant_recording_actor(
         recording_dir,
         inputs,
@@ -730,6 +732,7 @@ async fn spawn_instant_recording_actor_inner(
         max_fps,
         click_highlight,
         input_display,
+        recording_lock.clone(),
     );
     #[cfg(windows)]
     {
@@ -748,6 +751,7 @@ async fn build_instant_recording_actor(
     max_fps: u32,
     click_highlight: bool,
     input_display: Option<InstantInputDisplay>,
+    recording_lock: crate::recovery::RecordingLockHolder,
 ) -> anyhow::Result<ActorHandle> {
     use frameever_utils::operation_diagnostics::{Field, Operation};
     let mut diagnostic = Operation::start(
@@ -791,6 +795,7 @@ async fn build_instant_recording_actor(
     diagnostic.stage("initializing_capture");
 
     ensure_dir(&recording_dir)?;
+    recording_lock.hold(&recording_dir);
 
     let timestamps = Timestamps::now();
 
@@ -1001,9 +1006,11 @@ async fn build_instant_recording_actor(
         health_rx,
         segment_rx: segment_rx.map(|rx| std::sync::Mutex::new(Some(rx))),
         microphone_switch,
+        _recording_lock: recording_lock.clone(),
     };
 
     tokio::spawn(async move {
+        let _recording_lock = recording_lock;
         let _ = done_fut.await;
         let _ = actor_ref.ask(Stop).await;
     });
@@ -1749,6 +1756,7 @@ mod non_linux_stop_tests {
                 health_rx: None,
                 segment_rx: None,
                 microphone_switch: None,
+                _recording_lock: Default::default(),
             }
         });
         std::thread::spawn(move || drop(handle)).join().unwrap();
