@@ -248,6 +248,7 @@ async fn finish_late_studio_stop(
     rules_elapsed: Option<std::time::Duration>,
 ) -> (bool, anyhow::Result<PathBuf>) {
     let path = finishing.project_path().to_path_buf();
+    let tracks = finishing.clone();
     let save = tokio::spawn(finish_after_capture_stop(
         async move {
             let outcome = finishing.wait().await;
@@ -258,7 +259,13 @@ async fn finish_late_studio_stop(
         },
         move |completed| finalize_studio(completed, capture_target, None, camera_snapshot),
     ));
-    wait_for_studio_save(save, path, rules_elapsed).await
+    wait_for_studio_save(
+        save,
+        path,
+        rules_elapsed,
+        async move { tracks.stalled().await },
+    )
+    .await
 }
 
 #[cfg(windows)]
@@ -266,9 +273,15 @@ async fn wait_for_studio_save(
     mut save: tokio::task::JoinHandle<(bool, anyhow::Result<PathBuf>)>,
     path: PathBuf,
     rules_elapsed: Option<std::time::Duration>,
+    stalled: impl Future<Output = ()>,
 ) -> (bool, anyhow::Result<PathBuf>) {
-    match tokio::time::timeout(STUDIO_FINISH_WAIT, &mut save).await {
-        Ok(joined) => joined.unwrap_or_else(|error| {
+    let saved = tokio::select! {
+        biased;
+        saved = tokio::time::timeout(STUDIO_FINISH_WAIT, &mut save) => saved.ok(),
+        () = stalled => None,
+    };
+    match saved {
+        Some(joined) => joined.unwrap_or_else(|error| {
             tracing::error!(path = %path.display(), "Studio save task failed: {error}");
             (
                 true,
@@ -277,7 +290,7 @@ async fn wait_for_studio_save(
                 ))),
             )
         }),
-        Err(_) => {
+        None => {
             tracing::warn!(path = %path.display(), "Studio recording is still saving; finishing it in the background");
             let saving = crate::library::saving::Saving::begin(&path);
             drop(tokio::spawn(async move {
@@ -822,9 +835,14 @@ impl ActiveRecording {
                     #[cfg(windows)]
                     if let Some(finishing) = outcome.finishing.clone() {
                         let path = finishing.project_path().to_path_buf();
+                        let tracks = finishing.clone();
                         let save =
                             tokio::spawn(async move { failed_studio_stop(finishing.wait().await) });
-                        let (stopped, result) = wait_for_studio_save(save, path, None).await;
+                        let (stopped, result) =
+                            wait_for_studio_save(save, path, None, async move {
+                                tracks.stalled().await
+                            })
+                            .await;
                         return (
                             stopped,
                             result.map_err(|error| {
@@ -3426,8 +3444,13 @@ mod capture_stop_contract_tests {
             .await;
             (true, Ok(PathBuf::from("saved-project")))
         });
-        let (stopped, result) =
-            wait_for_studio_save(save, PathBuf::from("saved-project"), None).await;
+        let (stopped, result) = wait_for_studio_save(
+            save,
+            PathBuf::from("saved-project"),
+            None,
+            std::future::pending(),
+        )
+        .await;
         assert!(stopped);
         assert_eq!(result.unwrap(), PathBuf::from("saved-project"));
     }
@@ -3442,8 +3465,13 @@ mod capture_stop_contract_tests {
             (true, Ok(PathBuf::from("saved-project")))
         });
         let started = tokio::time::Instant::now();
-        let (stopped, result) =
-            wait_for_studio_save(save, PathBuf::from("saved-project"), None).await;
+        let (stopped, result) = wait_for_studio_save(
+            save,
+            PathBuf::from("saved-project"),
+            None,
+            std::future::pending(),
+        )
+        .await;
         assert!(stopped);
         assert!(started.elapsed() < STUDIO_FINISH_WAIT + std::time::Duration::from_secs(1));
         let error = result.unwrap_err();
@@ -3451,6 +3479,37 @@ mod capture_stop_contract_tests {
         saved_rx
             .await
             .expect("the save keeps running after the app is handed back");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_late_studio_stop_hands_the_app_back_before_the_finish_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Stalled.ever");
+        let (saved_tx, saved_rx) = tokio::sync::oneshot::channel();
+        let saved = project.clone();
+        let save = tokio::spawn(async move {
+            tokio::time::sleep(STUDIO_FINISH_WAIT + std::time::Duration::from_secs(30)).await;
+            saved_tx.send(()).unwrap();
+            (true, Ok(saved))
+        });
+        let started = tokio::time::Instant::now();
+
+        let (stopped, result) = wait_for_studio_save(
+            save,
+            project.clone(),
+            None,
+            tokio::time::sleep(studio_recording::STUDIO_FINISH_STALL),
+        )
+        .await;
+
+        assert!(stopped);
+        assert!(started.elapsed() < STUDIO_FINISH_WAIT);
+        assert!(result.unwrap_err().is::<StudioStillSaving>());
+        assert!(crate::library::saving::is_saving(&project));
+        saved_rx
+            .await
+            .expect("the save keeps running after a stalled stop hands the app back");
     }
 
     #[cfg(windows)]
@@ -3466,7 +3525,8 @@ mod capture_stop_contract_tests {
         });
         assert!(!crate::library::saving::is_saving(&project));
 
-        let (_, result) = wait_for_studio_save(save, project.clone(), None).await;
+        let (_, result) =
+            wait_for_studio_save(save, project.clone(), None, std::future::pending()).await;
 
         assert!(result.unwrap_err().is::<StudioStillSaving>());
         assert!(crate::library::saving::is_saving(&project));
@@ -3490,7 +3550,8 @@ mod capture_stop_contract_tests {
             (false, Err(anyhow!("still saving at its save deadline")))
         });
 
-        let (_, result) = wait_for_studio_save(save, project.clone(), None).await;
+        let (_, result) =
+            wait_for_studio_save(save, project.clone(), None, std::future::pending()).await;
 
         assert!(result.unwrap_err().is::<StudioStillSaving>());
         assert!(crate::library::saving::is_saving(&project));
