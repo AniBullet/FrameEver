@@ -2623,6 +2623,15 @@ pub struct CompletedRecording {
     pub cursor_data: frameever_project::CursorImages,
     pub clean_stopped: Option<CleanStoppedStudio>,
     pub screen_frames: Option<screen_capture::frame_accounting::ScreenFrameTotals>,
+    pub screen_stopped_updating_at: Option<Duration>,
+}
+
+fn screen_stop_on_timeline(
+    in_last_segment: Option<Duration>,
+    earlier_segments: impl Iterator<Item = f64>,
+) -> Option<Duration> {
+    let earlier: f64 = earlier_segments.filter(|duration| *duration > 0.0).sum();
+    Some(in_last_segment? + Duration::from_secs_f64(earlier))
 }
 
 /// Tracks starting within one audio output buffer of each other are treated
@@ -2731,6 +2740,9 @@ async fn stop_recording(
         }
     };
 
+    let stopped_updating_in_last_segment = segments
+        .last()
+        .and_then(|segment| segment.pipeline.screen.screen_stopped_updating_at);
     let segment_outputs: Vec<_> = segments
         .into_iter()
         .enumerate()
@@ -2864,6 +2876,14 @@ async fn stop_recording(
             }
         })
         .collect();
+    let screen_stopped_updating_at = screen_stop_on_timeline(
+        stopped_updating_in_last_segment,
+        segment_outputs
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|segment| segment.duration),
+    );
     let timeline_segments: Vec<_> = segment_outputs
         .iter()
         .enumerate()
@@ -3012,6 +3032,7 @@ async fn stop_recording(
         cursor_data: Default::default(),
         clean_stopped,
         screen_frames: None,
+        screen_stopped_updating_at,
         // display_source: actor.options.capture_target,
         // segments: actor.segments,
     })
@@ -6020,6 +6041,7 @@ mod tests {
             video_frame_count,
             video_timestamp_span: None,
             audio_gap_summary: None,
+            screen_stopped_updating_at: None,
         }
     }
 
@@ -6452,6 +6474,20 @@ mod tests {
     #[test]
     fn snap_nearby_start_time_aligns_near_track_start() {
         assert_eq!(snap_nearby_start_time(0.02, Some(0.0), 0.04), 0.0);
+    }
+
+    #[test]
+    fn screen_stop_is_placed_after_the_earlier_segments() {
+        let at = Some(Duration::from_secs(20));
+        assert_eq!(
+            screen_stop_on_timeline(None, [30.0, 12.5].into_iter()),
+            None
+        );
+        assert_eq!(screen_stop_on_timeline(at, std::iter::empty()), at);
+        assert_eq!(
+            screen_stop_on_timeline(at, [30.0, 0.0, 12.5].into_iter()),
+            Some(Duration::from_millis(62_500))
+        );
     }
 
     #[tokio::test]
@@ -7610,6 +7646,7 @@ mod clean_stop_receipt_tests {
             cursor_data: Default::default(),
             clean_stopped: receipt(metadata),
             screen_frames: None,
+            screen_stopped_updating_at: None,
         };
         let second = completed.clone();
         let first_receipt = completed.clean_stopped.as_ref().unwrap();
@@ -7657,6 +7694,7 @@ mod clean_stop_receipt_tests {
             cursor_data: Default::default(),
             clean_stopped: receipt(oversized),
             screen_frames: None,
+            screen_stopped_updating_at: None,
         };
         assert!(completed.clean_stopped.is_none());
         let StudioRecordingMeta::MultipleSegments { inner } = completed.meta else {

@@ -2238,6 +2238,21 @@ pub enum AudioAnchor {
 struct CaptureExit {
     source_stop_failed: AtomicBool,
     joined: AtomicBool,
+    #[cfg(windows)]
+    screen_not_delivering: AtomicBool,
+}
+
+#[cfg(windows)]
+#[derive(Clone)]
+pub(crate) struct ScreenCaptureAtStop(Arc<CaptureExit>);
+
+#[cfg(windows)]
+impl ScreenCaptureAtStop {
+    pub(crate) fn report(&self, delivering: bool) {
+        if !delivering {
+            self.0.screen_not_delivering.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl CaptureExit {
@@ -2270,6 +2285,11 @@ impl SetupCtx {
             stop_signal,
             capture_exit: Arc::default(),
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn screen_capture_at_stop(&self) -> ScreenCaptureAtStop {
+        ScreenCaptureAtStop(self.capture_exit.clone())
     }
 
     pub fn tasks(&mut self) -> &mut TaskPool {
@@ -3413,6 +3433,8 @@ fn static_video_tail_timestamp(
 pub struct VideoTimestampSpan {
     first_ns: AtomicU64,
     last_ns: AtomicU64,
+    #[cfg(windows)]
+    capture_end_ns: AtomicU64,
 }
 
 impl Default for VideoTimestampSpan {
@@ -3420,6 +3442,8 @@ impl Default for VideoTimestampSpan {
         Self {
             first_ns: AtomicU64::new(u64::MAX),
             last_ns: AtomicU64::new(0),
+            #[cfg(windows)]
+            capture_end_ns: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -3438,6 +3462,21 @@ impl VideoTimestampSpan {
         }
         let last = self.last_ns.load(Ordering::Acquire).max(first);
         Some((Duration::from_nanos(first), Duration::from_nanos(last)))
+    }
+
+    #[cfg(windows)]
+    fn mark_capture_end(&self) {
+        if let Some((_, last)) = self.get() {
+            self.capture_end_ns
+                .store(last.as_nanos() as u64, Ordering::Release);
+        }
+    }
+
+    #[cfg(windows)]
+    fn capture_end(&self) -> Option<Duration> {
+        let (first, _) = self.get()?;
+        let end = self.capture_end_ns.load(Ordering::Acquire);
+        (end != u64::MAX).then(|| Duration::from_nanos(end).saturating_sub(first))
     }
 }
 
@@ -3956,6 +3995,8 @@ fn spawn_video_encoder<TMutex: VideoMuxer<VideoFrame = TVideo::Frame>, TVideo: V
         let final_pause_duration = shared_pause.total_pause_duration();
         // Video PTS begin at the first frame, which may arrive minutes after a portal request starts.
         let video_stopped_at = stopped_at.saturating_sub(first_frame_offset.unwrap_or(stopped_at));
+        #[cfg(windows)]
+        timestamp_span.mark_capture_end();
 
         if was_cancelled
             && !shared_pause.check().0
@@ -5096,6 +5137,7 @@ pub struct FinishedOutputPipeline {
     /// media span for VFR content.
     pub video_timestamp_span: Option<(Duration, Duration)>,
     pub audio_gap_summary: Option<AudioGapSummary>,
+    pub screen_stopped_updating_at: Option<Duration>,
 }
 
 pub(crate) struct OutputPipelineStopOutcome {
@@ -5274,6 +5316,15 @@ impl OutputPipeline {
                 video_frame_count: self.video_frame_count.load(Ordering::Acquire),
                 video_timestamp_span: self.video_timestamp_span.get(),
                 audio_gap_summary: self.audio_gap_summary.get().copied(),
+                #[cfg(windows)]
+                screen_stopped_updating_at: self
+                    .capture_exit
+                    .screen_not_delivering
+                    .load(Ordering::Acquire)
+                    .then(|| self.video_timestamp_span.capture_end())
+                    .flatten(),
+                #[cfg(not(windows))]
+                screen_stopped_updating_at: None,
             },
             media_error,
             pipeline_failed,
@@ -10817,6 +10868,40 @@ mod tests {
             let (first, last) = span.get().expect("span should be set");
             assert_eq!(first, Duration::from_millis(100));
             assert_eq!(last, Duration::from_millis(4000));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn screen_stop_is_the_last_frame_the_source_delivered() {
+            let span = VideoTimestampSpan::default();
+            span.mark_capture_end();
+            assert_eq!(span.capture_end(), None);
+
+            span.record(Duration::from_millis(500));
+            assert_eq!(span.capture_end(), None);
+            span.record(Duration::from_millis(10_500));
+            span.mark_capture_end();
+            span.record(Duration::from_millis(44_500));
+
+            assert_eq!(span.capture_end(), Some(Duration::from_secs(10)));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn screen_stop_report_made_after_the_stop_reply_is_read_later() {
+            use std::sync::atomic::Ordering;
+
+            let exit = std::sync::Arc::new(crate::output_pipeline::core::CaptureExit::default());
+            let at_stop = crate::output_pipeline::core::ScreenCaptureAtStop(exit.clone());
+            let late = at_stop.clone();
+
+            at_stop.report(true);
+            assert!(!exit.screen_not_delivering.load(Ordering::Acquire));
+
+            std::thread::spawn(move || late.report(false))
+                .join()
+                .unwrap();
+            assert!(exit.screen_not_delivering.load(Ordering::Acquire));
         }
 
         #[test]

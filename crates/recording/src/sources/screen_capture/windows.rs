@@ -576,6 +576,37 @@ fn wgc_min_update_interval(fps: u32, refresh_hz: f64) -> Duration {
 const MAX_CAPTURE_RESTARTS: u32 = 3;
 const RESTART_DELAY: Duration = Duration::from_secs(1);
 
+fn ask_device_state_at_stop(device: &ID3D11Device, report: impl FnOnce(bool) + Send + 'static) {
+    let device = device.clone();
+    let stop_requested = std::time::Instant::now();
+    let spawned = std::thread::Builder::new()
+        .name("frameever-capture-device-state".to_owned())
+        .spawn(move || {
+            let called = std::time::Instant::now();
+            let removed = unsafe { device.GetDeviceRemovedReason() }
+                .err()
+                .map(|error| error.code().0);
+            let call_us = called.elapsed().as_micros() as u64;
+            report(removed.is_none());
+            let since_stop_request_us = stop_requested.elapsed().as_micros() as u64;
+            match removed {
+                Some(hresult) => warn!(
+                    hresult = format!("0x{hresult:08x}"),
+                    call_us,
+                    since_stop_request_us,
+                    "Screen capture device was removed before the recording stopped"
+                ),
+                None => debug!(
+                    call_us,
+                    since_stop_request_us, "Screen capture device is present at stop"
+                ),
+            }
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "Could not ask the screen capture device for its state at stop");
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CaptureClosureKind {
     DeviceRemoved { hresult: i32 },
@@ -1059,6 +1090,7 @@ impl output_pipeline::VideoSource for VideoSource {
         };
 
         let stats_health_tx = ctx.health_tx().clone();
+        let capture_at_stop = ctx.screen_capture_at_stop();
         ctx.tasks().spawn_thread("d3d-capture-thread", {
             let restart_counter = restart_counter.clone();
             let frame_scaler = frame_scaler.clone();
@@ -1189,6 +1221,10 @@ impl output_pipeline::VideoSource for VideoSource {
                 loop {
                     match ctrl_rx.recv() {
                         Ok(VideoControl::Stop(reply)) => {
+                            let at_stop = capture_at_stop.clone();
+                            ask_device_state_at_stop(&d3d_device, move |delivering| {
+                                at_stop.report(delivering)
+                            });
                             let _ = reply.send(stop_capturers(&mut capturers));
                             break;
                         }

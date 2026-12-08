@@ -3734,6 +3734,7 @@ mod studio_finalization_tests {
             cursor_data: Default::default(),
             clean_stopped: None,
             screen_frames: None,
+            screen_stopped_updating_at: None,
         }
     }
 
