@@ -162,6 +162,9 @@ fn no_shader_takes_a_screen_derivative_inside_a_loop() {
     assert_eq!(
         found,
         [
+            "cursor.wgsl: own_path_blurred calls sample_cursor in a loop",
+            "cursor.wgsl: fs_path calls own_path_blurred in a loop",
+            "cursor.wgsl: fs_path calls own_path_blurred in a loop",
             "cursor.wgsl: own_blurred calls sample_cursor in a loop",
             "cursor.wgsl: fs_main calls own_blurred in a loop",
             "cursor.wgsl: fs_main calls own_blurred in a loop",

@@ -662,7 +662,12 @@ impl CursorLayer {
             grain_params: cursor_grade.grain_params,
             screen_blur,
             screen_card,
-            screen_reach: [screen_reach, 0.0, 0.0, 0.0],
+            screen_reach: [
+                screen_reach,
+                cursor_path_kernel(&uniforms.project),
+                0.0,
+                0.0,
+            ],
         };
 
         constants.queue.write_buffer(
@@ -955,6 +960,14 @@ fn moves_at_same_position_before(
         start -= 1;
     }
     start
+}
+
+fn cursor_path_kernel(project: &ProjectConfiguration) -> f32 {
+    if project.screen_motion_version >= SCREEN_MOTION_VERSION {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 fn get_click_t(clicks: &[CursorClickEvent], time_ms: f64, clicks_ordered: bool) -> f32 {
@@ -1788,5 +1801,14 @@ mod tests {
         }
         assert_eq!(ordered_moves, 14);
         assert_eq!(ordered_clicks, 12);
+    }
+
+    #[test]
+    fn the_path_blur_kernel_runs_only_for_new_screen_motion() {
+        assert_eq!(cursor_path_kernel(&ProjectConfiguration::default()), 0.0);
+        assert_eq!(
+            cursor_path_kernel(&ProjectConfiguration::for_new_project()),
+            1.0
+        );
     }
 }

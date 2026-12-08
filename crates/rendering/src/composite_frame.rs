@@ -38,7 +38,8 @@ pub struct CompositeVideoFrameUniforms {
     pub border_enabled: f32,
     pub border_width: f32,
     pub preserve_source_alpha: f32,
-    pub _padding1: [f32; 3],
+    pub motion_blur_kernel: f32,
+    pub _padding1: [f32; 2],
     pub border_color: [f32; 4],
     /// Per-corner multipliers on `rounding_px` (top-left, top-right,
     /// bottom-left, bottom-right). All 1s = uniform rounding; the display
@@ -79,7 +80,8 @@ impl Default for CompositeVideoFrameUniforms {
             border_enabled: 0.0,
             border_width: 5.0,
             preserve_source_alpha: 0.0,
-            _padding1: [0.0; 3],
+            motion_blur_kernel: 0.0,
+            _padding1: [0.0; 2],
             border_color: [0.0, 0.0, 0.0, 0.0],
             corner_radii: [1.0; 4],
             color_adjust_a: [0.0; 4],
@@ -230,7 +232,10 @@ impl CompositeVideoFrameUniforms {
     pub fn uses_layer_filters(&self) -> bool {
         let plain_sample = self.enhance_params[0] <= 0.0 && self.enhance_params[1] < 0.5;
         let no_zoom_blur = self.motion_blur_params[0] < 1.5 || self.motion_blur_params[1] < 0.001;
-        if !plain_sample || !no_zoom_blur {
+        let no_path_blur = self.motion_blur_kernel < 0.5
+            || self.motion_blur_params[0] < 0.5
+            || self.motion_blur_params[1] < 0.001;
+        if !plain_sample || !no_zoom_blur || !no_path_blur {
             return true;
         }
         if self.preserve_source_alpha > 0.5 {
@@ -700,12 +705,49 @@ mod plain_pipeline_gate_tests {
     }
 
     #[test]
+    fn path_kernel_blur_keeps_the_full_pipeline() {
+        let pan = |kernel: f32, strength: f32| CompositeVideoFrameUniforms {
+            frame_size: [1920.0, 1080.0],
+            crop_bounds: [0.0, 0.0, 1920.0, 1080.0],
+            target_size: [1920.0, 1080.0],
+            motion_blur_vector: [0.01, 0.0],
+            motion_blur_params: [1.0, strength, 0.0, 0.0],
+            motion_blur_kernel: kernel,
+            ..Default::default()
+        };
+        assert!(!pan(0.0, 1.0).uses_layer_filters());
+        assert!(pan(1.0, 1.0).uses_layer_filters());
+        assert!(!pan(1.0, 0.0).uses_layer_filters());
+        let still = CompositeVideoFrameUniforms {
+            motion_blur_params: [0.0, 0.0, 0.0, 0.0],
+            ..pan(1.0, 1.0)
+        };
+        assert!(!still.uses_layer_filters());
+    }
+
+    #[test]
+    fn the_plain_shader_leaves_the_path_kernel_out() {
+        let plain = super::plain_composite_shader();
+        for path_code in [
+            "PATH_SHADOW_TAPS",
+            "i < PATH_MOVE_TAPS",
+            "i < PATH_ZOOM_TAPS",
+        ] {
+            assert!(!plain.contains(path_code), "plain shader keeps {path_code}");
+        }
+        assert!(plain.contains("fn path_kernel_on(blur_active: bool) -> bool {"));
+        let full = include_str!("shaders/composite-video-frame.wgsl");
+        assert!(full.contains("i < PATH_MOVE_TAPS"));
+    }
+
+    #[test]
     fn every_uniform_has_a_layer_filter_decision() {
         let CompositeVideoFrameUniforms {
             crop_bounds: _,
             frame_size: _,
             target_size: _,
             motion_blur_params: _,
+            motion_blur_kernel: _,
             preserve_source_alpha: _,
             enhance_params: _,
             target_bounds: _,

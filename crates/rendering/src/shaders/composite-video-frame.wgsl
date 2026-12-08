@@ -18,7 +18,7 @@ struct Uniforms {
     border_enabled: f32,
     border_width: f32,
     preserve_source_alpha: f32,
-    _padding1a: f32,
+    motion_blur_kernel: f32,
     _padding1b: f32,
     _padding1c: f32,
     border_color: vec4<f32>,
@@ -59,6 +59,98 @@ const MAX_ZOOM_RAY_UV: f32 = 0.10;
 fn interleaved_noise(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
 }
+
+const PATH_MOVE_TAPS: i32 = 20;
+const PATH_ZOOM_TAPS: i32 = 16;
+
+// layer filters: begin path_kernel
+const PATH_SHADOW_TAPS: i32 = 8;
+
+fn path_kernel_on(blur_active: bool) -> bool {
+    return blur_active && uniforms.motion_blur_kernel >= 0.5;
+}
+
+fn blur_path_uv(target_uv: vec2<f32>, blur_mode: f32) -> vec2<f32> {
+    if blur_mode < 1.5 {
+        return uniforms.motion_blur_vector;
+    }
+    let zoom_amount = uniforms.motion_blur_params.z;
+    let dir = uniforms.motion_blur_zoom_center - target_uv;
+    let center_dist = length(dir);
+    if center_dist < 1e-4 || zoom_amount < 1e-4 {
+        return vec2<f32>(0.0);
+    }
+    let ray_sign = select(1.0, -1.0, uniforms.motion_blur_params.w > 0.5);
+    return dir / center_dist * min(center_dist * min(zoom_amount, 1.0), MAX_ZOOM_RAY_UV)
+        * ray_sign;
+}
+
+fn path_shadow(
+    p: vec2<f32>,
+    center: vec2<f32>,
+    size: vec2<f32>,
+    shadow_size: f32,
+    shadow_blur: f32,
+    shadow_opacity: f32,
+    target_uv: vec2<f32>,
+    blur_mode: f32,
+    still: vec4<f32>,
+) -> vec4<f32> {
+    let path_px = blur_path_uv(target_uv, blur_mode) * uniforms.target_size;
+    if dot(path_px, path_px) <= 1e-6 {
+        return still;
+    }
+    let phase = interleaved_noise(p + vec2<f32>(7.0, 3.0));
+    var shadow_sum = 0.0;
+    for (var i = 0; i < PATH_SHADOW_TAPS; i = i + 1) {
+        let q = p + path_px * ((f32(i) + phase) / f32(PATH_SHADOW_TAPS)) - center;
+        let d = sdf_rounded_rect(q, size, corner_radius_for(q), uniforms.rounding_type);
+        shadow_sum += smoothstep(shadow_size + shadow_blur, -shadow_blur, abs(d));
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, shadow_sum / f32(PATH_SHADOW_TAPS) * shadow_opacity);
+}
+
+fn path_move_taps(
+    target_uv: vec2<f32>,
+    velocity_uv: vec2<f32>,
+    crop_bounds_uv: vec4<f32>,
+    shrink: ShrinkRing,
+    p: vec2<f32>,
+) -> vec4<f32> {
+    let phase = interleaved_noise(p);
+    let tap_total = f32(PATH_MOVE_TAPS);
+    var accum = vec3<f32>(0.0);
+    var alpha_sum = 0.0;
+    for (var i = 0; i < PATH_MOVE_TAPS; i = i + 1) {
+        let sample_uv = target_uv + velocity_uv * ((f32(i) + phase) / tap_total);
+        var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
+        tap = apply_rounded_corners(tap, sample_uv);
+        accum += tap.rgb * tap.a;
+        alpha_sum += tap.a;
+    }
+    return vec4<f32>(accum, alpha_sum);
+}
+
+fn path_zoom_taps(
+    target_uv: vec2<f32>,
+    scaled_dir: vec2<f32>,
+    crop_bounds_uv: vec4<f32>,
+    shrink: ShrinkRing,
+    dither: f32,
+) -> vec4<f32> {
+    let taps = f32(PATH_ZOOM_TAPS);
+    var accum = vec3<f32>(0.0);
+    var alpha_sum = 0.0;
+    for (var i = 0; i < PATH_ZOOM_TAPS; i = i + 1) {
+        let sample_uv = target_uv + scaled_dir * ((f32(i) + dither) / taps);
+        var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
+        tap = apply_rounded_corners(tap, sample_uv);
+        accum += tap.rgb * tap.a;
+        alpha_sum += tap.a;
+    }
+    return vec4<f32>(accum, alpha_sum);
+}
+// layer filters: end path_kernel
 
 fn superellipse_norm(p: vec2<f32>, power: f32) -> f32 {
     let x = pow(abs(p.x), power);
@@ -246,7 +338,7 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let shadow_dist = dist;
 
     let shadow_strength_final = smoothstep(shadow_size + shadow_blur, -shadow_blur, abs(shadow_dist));
-    let shadow_color = vec4<f32>(0.0, 0.0, 0.0, shadow_strength_final * shadow_opacity);
+    var shadow_color = vec4<f32>(0.0, 0.0, 0.0, shadow_strength_final * shadow_opacity);
 
     let target_uv = (p - uniforms.target_bounds.xy) / uniforms.target_size;
     let crop_bounds_uv = vec4<f32>(uniforms.crop_bounds.xy / uniforms.frame_size, uniforms.crop_bounds.zw / uniforms.frame_size);
@@ -256,6 +348,21 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let blur_mode = uniforms.motion_blur_params.x;
     let blur_strength = uniforms.motion_blur_params.y;
     let blur_active = blur_mode >= 0.5 && blur_strength >= 0.001;
+    let path_kernel = path_kernel_on(blur_active);
+
+    if path_kernel && shadow_opacity > 0.0 {
+        shadow_color = path_shadow(
+            p,
+            center,
+            size,
+            shadow_size,
+            shadow_blur,
+            shadow_opacity,
+            target_uv,
+            blur_mode,
+            shadow_color,
+        );
+    }
     var blur_reach_uv = vec2<f32>(0.0);
     if blur_active {
         if blur_mode < 1.5 {
@@ -327,18 +434,27 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
 
         var accum = vec3<f32>(0.0);
         var alpha_sum = 0.0;
-        let k = 20.0;
+        var tap_total = 21.0;
 
-        for (var i = 0; i < 20; i = i + 1) {
-            let sample_uv = target_uv + velocity_uv * (f32(i) / k);
-            var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
-            tap = apply_rounded_corners(tap, sample_uv);
-            let weight = select(1.0, 2.0, i == 0);
-            accum += tap.rgb * tap.a * weight;
-            alpha_sum += tap.a * weight;
+        if path_kernel {
+            let sums = path_move_taps(target_uv, velocity_uv, crop_bounds_uv, shrink, p);
+            accum = sums.rgb;
+            alpha_sum = sums.a;
+            tap_total = f32(PATH_MOVE_TAPS);
+        } else {
+            let k = 20.0;
+
+            for (var i = 0; i < 20; i = i + 1) {
+                let sample_uv = target_uv + velocity_uv * (f32(i) / k);
+                var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
+                tap = apply_rounded_corners(tap, sample_uv);
+                let weight = select(1.0, 2.0, i == 0);
+                accum += tap.rgb * tap.a * weight;
+                alpha_sum += tap.a * weight;
+            }
         }
 
-        let out_alpha = (alpha_sum / 21.0) * uniforms.opacity;
+        let out_alpha = (alpha_sum / tap_total) * uniforms.opacity;
         if out_alpha <= 0.0001 || alpha_sum <= 0.0001 {
             return shadow_color;
         }
@@ -373,16 +489,23 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     var alpha_sum = 0.0;
     var weight_sum = 0.0;
 
-    for (var i = 0; i < 13; i = i + 1) {
-        let percent = (f32(i) + dither) / max_kernel;
-        let weight = 4.0 * (percent - percent * percent);
-        let sample_uv = target_uv + scaled_dir * percent;
+    if path_kernel {
+        let sums = path_zoom_taps(target_uv, scaled_dir, crop_bounds_uv, shrink, dither);
+        accum = sums.rgb;
+        alpha_sum = sums.a;
+        weight_sum = f32(PATH_ZOOM_TAPS);
+    } else {
+        for (var i = 0; i < 13; i = i + 1) {
+            let percent = (f32(i) + dither) / max_kernel;
+            let weight = 4.0 * (percent - percent * percent);
+            let sample_uv = target_uv + scaled_dir * percent;
 
-        var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
-        tap = apply_rounded_corners(tap, sample_uv);
-        accum += tap.rgb * tap.a * weight;
-        alpha_sum += tap.a * weight;
-        weight_sum += weight;
+            var tap = sample_layer(sample_uv, crop_bounds_uv, shrink);
+            tap = apply_rounded_corners(tap, sample_uv);
+            accum += tap.rgb * tap.a * weight;
+            alpha_sum += tap.a * weight;
+            weight_sum += weight;
+        }
     }
 
     if weight_sum <= 0.0001 || alpha_sum <= 0.0001 {
