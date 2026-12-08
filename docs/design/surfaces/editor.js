@@ -650,7 +650,17 @@ const groups = {
 					["Highlight", "高亮"],
 					["Pop", "跳动"],
 					["Minimal", "极简"],
+					[
+						"Soft",
+						"柔和",
+						null,
+						[
+							"Rounded charcoal card with a soft shadow.",
+							"圆角炭灰色卡片，带柔和阴影。",
+						],
+					],
 				),
+				5,
 			),
 			se("capFont", "Font family", "字体", fonts),
 			sl("capSize", "Size", "大小", 12, 100, 24),
@@ -911,8 +921,8 @@ const SEL = {
 				{ t: "sp", kind: "mask" },
 				sg("mK", O(["Sensitive", "敏感信息"], ["Highlight", "高亮"])),
 				tg("mOn", "Enabled", "启用", true),
-				sg("mE", O(["Blur", "模糊"], ["Pixelate", "像素化"])),
-				sl("mA", "Amount", "强度", 4, 80, 24),
+				sg("mE", O(["Blur", "模糊"], ["Pixelate", "像素化"], ["Solid", "纯色"]), 2),
+				{ whenNot: ["mE", 2, 2], rows: [sl("mA", "Amount", "强度", 4, 80, 24)] },
 				sl("mD", "Outside darkness", "外部暗度", 0, 100, 50, "%"),
 				sl("mF", "Fade duration", "淡入淡出时长", 0, 100, 15),
 			]),
@@ -1284,6 +1294,14 @@ const S = {
 	exStage: "form",
 	exDrawn: false,
 	noClips: false,
+	blank: false,
+	slate: false,
+	slateState: "idle",
+	bc: [],
+	recNote: false,
+	look: null,
+	hoverLook: null,
+	savedShown: null,
 	keysEmpty: false,
 	keysGen: false,
 	menu: null,
@@ -1317,6 +1335,7 @@ const S = {
 		keep: new Set(),
 		sel: null,
 		shortened: false,
+		offer: false,
 	},
 	manual: [],
 	zoom: 1,
@@ -1344,6 +1363,8 @@ const S = {
 		bpp: false,
 	},
 };
+const clips = () => (S.blank ? S.bc : clipSegs);
+const slateOn = () => S.blank && S.slate;
 const val = (c) => S.v[c.k] ?? c.val;
 const shut = (g) => S.shut[g.en + g.zh] ?? Boolean(g.shut);
 const display = () => S.display ?? "fit";
@@ -1460,6 +1481,10 @@ const row = (c) => {
 		const [k, v, d] = c.whenIs;
 		return (S.v[k] ?? d) === v ? c.rows.map(row).join("") : "";
 	}
+	if (c.whenNot !== undefined) {
+		const [k, v, d] = c.whenNot;
+		return (S.v[k] ?? d) !== v ? c.rows.map(row).join("") : "";
+	}
 	if (c.when !== undefined) {
 		return (S.v[c.when] ?? false) ||
 			(c.when === "cursor" && S.v.cursor === undefined) ||
@@ -1481,7 +1506,7 @@ const row = (c) => {
 		case "sg":
 			return `<div class="seg-row">${c.opts.map((o, i) => `<button class="${val(c) === i ? "on" : ""}" data-act="set" data-k="${c.k}" data-v="${i}">${L(o[0], o[1])}</button>`).join("")}</div>`;
 		case "ti":
-			return `<div class="tiles ${c.four ? "four" : ""}">${c.opts.map((o, i) => `<button class="tile ${val(c) === i ? "on" : ""}" data-act="set" data-k="${c.k}" data-v="${i}">${o[2] ? icon(o[2]) : ""}${L(o[0], o[1])}</button>`).join("")}</div>`;
+			return `<div class="tiles ${c.four ? "four" : ""}">${c.opts.map((o, i) => `<button class="tile ${val(c) === i ? "on" : ""}" data-act="set" data-k="${c.k}" data-v="${i}"${o[3] ? ` title="${pick(o[3][0], o[3][1])}"` : ""}>${o[2] ? icon(o[2]) : ""}${L(o[0], o[1])}</button>`).join("")}</div>`;
 		case "eq":
 			return eqRows();
 		case "sp": {
@@ -1560,11 +1585,31 @@ const group = (g) =>
 			: `<div class="grp-body">${body(g.rows)}${g.sub ? group(g.sub) : ""}</div>`
 	}</div>`;
 
+const ADD_CLIPS = [
+	["recording", "clapperboard", "From a recording", "来自录制"],
+	["mp4", "film", "From an MP4 file", "来自 MP4 文件"],
+];
+const RECORDINGS = [
+	["Product demo", "Product demo", "3:42", false],
+	["Onboarding walk", "Onboarding walk", "1:58", false],
+	["Untitled", "未命名", "", true],
+];
+const addClipsMenu = () => {
+	if (S.menu === "recpick")
+		return `<div class="pop menu inline"><div class="t">${L("From a recording", "来自录制")}</div>${RECORDINGS.map(([en, zh, dur, blank], i) => `<button data-act="rec-pick" data-v="${i}"><span class="grow">${L(en, zh)}</span><em class="tnum">${dur}</em></button>`).join("")}${S.recNote ? `<p class="note warn">${L("This project has no recording to add as a clip", "这个项目里没有可添加的录制")}</p>` : ""}</div>`;
+	if (S.menu === "addclips")
+		return `<div class="pop menu inline">${ADD_CLIPS.map(([id, ic, en, zh]) => (id === "recording" ? `<button data-act="menu" data-m="recpick">${icon(ic)}<span class="grow">${L(en, zh)}</span>${icon("chevron-right")}</button>` : `<button data-act="add" data-v="clip">${icon(ic)}<span class="grow">${L(en, zh)}</span></button>`)).join("")}</div>`;
+	return "";
+};
 const clipsPanel = () => `<div class="grp-body" style="padding-top:8px">
-	<div class="listing">${clipSegs.map((c) => `<div class="clip-row"><span class="thumb">${scene}</span><span>${L(c.l[0], c.l[1])}<small class="tnum">${fmt(c.e - c.s)} · ${c.speed}</small></span></div>`).join("")}</div>
+	<div class="listing">${clips()
+		.map(
+			(c) =>
+				`<div class="clip-row"><span class="thumb">${scene}</span><span>${L(c.l[0], c.l[1])}<small class="tnum">${fmt(c.e - c.s)} · ${c.speed}</small></span></div>`,
+		)
+		.join("")}</div>
 	<button class="line-btn">${L("Record a new clip", "录制新片段")}</button>
-	<button class="line-btn">${L("Import an existing recording", "导入已有录制")}</button>
-	<button class="line-btn">${L("Import MP4 video", "导入 MP4 视频")}</button>
+	<div class="menu-anchor"><button class="line-btn ${S.menu === "addclips" || S.menu === "recpick" ? "on" : ""}" data-act="menu" data-m="addclips">${icon("plus")}${L("Add clips", "添加片段")}</button>${addClipsMenu()}</div>
 	<p class="note">${L("Drag to reorder. Rename and delete are on each row.", "拖动排序。重命名和删除在每一行上。")}</p>
 </div>`;
 const panelBody = () => {
@@ -1591,7 +1636,7 @@ const panel = () => {
 	const sel = inspected();
 	const def = sel ? (SEL[sel.track] ?? SEL.zoom) : TABS[S.tab];
 	const head = sel
-		? `<b>${L(def.en, def.zh)}</b><button class="ib" data-act="delete-sel" title="${pick("Delete", "删除")}">${icon("trash")}</button><button class="ib" data-act="deselect">${L("Done", "完成")}</button>`
+		? `<b>${L(def.en, def.zh)}</b>${sel.track === "captions" ? `<button class="ib" data-act="cap-style" title="${pick("Caption style", "字幕样式")}">${icon("captions")}${L("Caption style", "字幕样式")}</button>` : ""}<button class="ib" data-act="delete-sel" title="${pick("Delete", "删除")}">${icon("trash")}</button><button class="ib" data-act="deselect">${L("Done", "完成")}</button>`
 		: `<b>${L(def.en, def.zh)}</b>`;
 	return `<div class="panel"><div class="panel-head">${head}</div><div class="panel-body" id="panel-body">${panelBody()}</div></div>`;
 };
@@ -1646,11 +1691,15 @@ const cleanUp = () => {
 				: `<p class="note">${L("No filler words left", "没有语气词了")}</p>`
 		}</div>`;
 };
+const txOffer = () =>
+	S.tx.offer && !S.shown.has("captions")
+		? `<div class="tx-offer">${icon("captions")}<span class="grow">${L("Add captions to your video?", "要给视频添加字幕吗？")}</span><button class="btn primary sm" data-act="cap-offer" data-v="add">${L("Add captions", "添加字幕")}</button><button class="btn ghost sm" data-act="cap-offer" data-v="skip">${L("Not now", "暂不")}</button></div>`
+		: "";
 const transcript = () => {
 	const words = tx();
 	const title = `<b>${L("Transcript", "转写")}${S.tx.empty ? "" : `<small>${L(`${words.length} words`, `${words.length} 个词`)}</small>`}</b>`;
 	if (S.tx.empty)
-		return `<div class="panel"><div class="panel-head">${title}</div><div class="side-empty">${icon("scan-text", "lg")}<p>${L("Words spoken in this recording appear here.", "这段录制里说的话会出现在这里。")}</p><button class="line-btn" data-pact="tx-empty" data-v="false">${L("Transcribe", "转写")}</button></div></div>`;
+		return `<div class="panel"><div class="panel-head">${title}</div><div class="side-empty">${icon("scan-text", "lg")}<p>${L("Words spoken in this recording appear here.", "这段录制里说的话会出现在这里。")}</p><button class="line-btn" data-pact="tx-make">${L("Transcribe", "转写")}</button></div></div>`;
 	const range = txRange();
 	const matches = S.tx.search ? txMatches() : [];
 	const hit = matches[S.tx.hit % Math.max(1, matches.length)];
@@ -1677,7 +1726,7 @@ const transcript = () => {
 		const count = picked.length;
 		foot = `<div class="tx-foot"><span class="grow tnum">${L(`${count} ${count === 1 ? "word" : "words"} · ${(count * 0.8).toFixed(1)} s`, `${count} 个词 · ${(count * 0.8).toFixed(1)} s`)}</span><button class="ib" data-act="tx-cut">${picked.every((w) => w.cut) ? `${icon("rotate-ccw")}${L("Restore", "恢复")}` : `${icon("scissors")}${L("Cut", "剪掉")}`}<span class="kbd">Del</span></button></div>`;
 	}
-	return `<div class="panel"><div class="panel-head">${title}<button class="ib" data-act="tx-add" title="${pick("Add caption at playhead", "在播放头处添加字幕")}" aria-label="${pick("Add caption at playhead", "在播放头处添加字幕")}">${icon("plus")}</button><button class="ib ${S.menu === "capdl" ? "on" : ""}" data-act="menu" data-m="capdl" title="${pick("Download captions", "下载字幕")}" aria-label="${pick("Download captions", "下载字幕")}">${icon("download")}</button><button class="ib ${S.tx.search ? "on" : ""}" data-act="tx-search" title="${pick("Find", "查找")}  Ctrl+F">${icon("search")}</button><button class="ib ${S.tx.clean ? "on" : ""}" data-act="tx-clean">${icon("eraser")}${L("Clean up", "清理")}</button></div>${search}${S.tx.clean ? cleanUp() : ""}${S.tx.note ? `<div class="tx-note">${icon("info")}<span class="grow">${L(...S.tx.note)}</span></div>` : ""}<div class="panel-body tx-body" id="panel-body">${paragraphs}</div>${foot}</div>`;
+	return `<div class="panel"><div class="panel-head">${title}<button class="ib" data-act="tx-add" title="${pick("Add caption at playhead", "在播放头处添加字幕")}" aria-label="${pick("Add caption at playhead", "在播放头处添加字幕")}">${icon("plus")}</button><button class="ib ${S.menu === "capdl" ? "on" : ""}" data-act="menu" data-m="capdl" title="${pick("Download captions", "下载字幕")}" aria-label="${pick("Download captions", "下载字幕")}">${icon("download")}</button><button class="ib ${S.tx.search ? "on" : ""}" data-act="tx-search" title="${pick("Find", "查找")}  Ctrl+F">${icon("search")}</button><button class="ib ${S.tx.clean ? "on" : ""}" data-act="tx-clean">${icon("eraser")}${L("Clean up", "清理")}</button></div>${search}${S.tx.clean ? cleanUp() : ""}${txOffer()}${S.tx.note ? `<div class="tx-note">${icon("info")}<span class="grow">${L(...S.tx.note)}</span></div>` : ""}<div class="panel-body tx-body" id="panel-body">${paragraphs}</div>${foot}</div>`;
 };
 const SIDE = [
 	["style", "Style", "样式"],
@@ -1691,12 +1740,12 @@ const side = () => {
 			? `${rail()}${panel()}`
 			: tab === "transcript"
 				? transcript()
-				: `<div class="panel"><div class="panel-head"><b>${L("Clips", "片段")}<small>${L(`${clipSegs.length} clips`, `${clipSegs.length} 个片段`)}</small></b></div><div class="panel-body" id="panel-body">${clipsPanel()}</div></div>`;
+				: `<div class="panel"><div class="panel-head"><b>${L("Clips", "片段")}<small>${L(`${clips().length} clips`, `${clips().length} 个片段`)}</small></b></div><div class="panel-body" id="panel-body">${clipsPanel()}</div></div>`;
 	return `<div class="side"><div class="side-tabs"><div class="seg block">${SIDE.map(([v, en, zh]) => `<button class="${tab === v ? "on" : ""}" data-act="side" data-v="${v}">${L(en, zh)}</button>`).join("")}</div></div><div class="side-body">${body}</div></div>`;
 };
 
 const titlebar = () => `<div class="titlebar">
-	<span class="name">Product demo<em>.ever</em></span>
+	<span class="name">${S.blank ? L("Untitled", "未命名") : "Product demo"}<em>.ever</em></span>
 	<button class="ib" title="${pick("Show in Explorer", "在资源管理器中显示")}">${icon("folder")}</button>
 	<button class="ib" data-act="dialog" data-d="delete" title="${pick("Delete recording", "删除录制")}">${icon("trash")}</button>
 	<span class="grow"></span>
@@ -1704,7 +1753,7 @@ const titlebar = () => `<div class="titlebar">
 	<button class="ib" title="${pick("Redo", "重做")} Ctrl+Y">${icon("redo-2")}</button>
 	<span class="sep"></span>
 	<button class="ib ${S.menu === "presets" ? "on" : ""}" data-act="menu" data-m="presets">${icon("bookmark")}${L("Presets", "预设")}${icon("chevron-down")}</button>
-	<button class="export-btn" data-act="export">${L("Export", "导出")}</button>
+	<button class="export-btn" data-act="export" ${slateOn() ? "disabled" : ""}>${L("Export", "导出")}</button>
 	<span class="caption">${glyphs.minimize}</span><span class="caption">${glyphs.maximize}</span><span class="caption">${glyphs.close}</span>
 </div>`;
 
@@ -1766,29 +1815,89 @@ const audioOnlyCanvas = () =>
 	S.v.aoVis
 		? `<div class="canvas" id="canvas">${aoVisual()}<div class="cap-line">${L("Now open the library", "现在打开资源库")}</div></div>`
 		: `<div class="ao-card">${icon("volume-2", "lg")}<h4>${L("Audio only", "仅音频")}</h4><p>${L("This recording has no video.", "这段录制没有视频。")}</p><div class="acts"><button class="btn" data-act="export">${L("Export audio", "导出音频")}</button><button class="line-btn" data-act="ao-vis">${L("Add visuals", "添加视觉效果")}</button></div></div>`;
-const canvas = () =>
-	S.audioOnly
-		? audioOnlyCanvas()
-		: `<div class="canvas ${S.shapeTool === null ? "" : "draw"}" id="canvas"><div class="screen">${scene}</div><div class="bubble"></div>${shapeLayer()}<div class="cap-line">${L("Now open the library", "现在打开资源库")}</div></div>`;
+const capAt = () => {
+	const list = laneList(TRACKS.find((t) => t.id === "captions"));
+	const at = list.findIndex((seg) => seg.s <= S.t && S.t < seg.e);
+	if (at >= 0) return at;
+	const next = list.findIndex((seg) => seg.s > S.t);
+	return next >= 0 ? next : 0;
+};
+const capPlace = () => {
+	const manual = (S.v.capPos ?? 5) === 0;
+	const size = S.v.capSize ?? 24;
+	const font = `font-size:calc(3.2cqh * ${size / 24});`;
+	if (manual)
+		return `${font}left:${S.v.capX ?? 50}%;top:${S.v.capY ?? 85}%;bottom:auto;transform:translate(-50%,-50%);`;
+	const slot = (S.v.capPos ?? 5) - 1;
+	const col = slot % 3;
+	const top = slot < 3;
+	const x = ["6%", "50%", "94%"][col];
+	const shift = ["0", "-50%", "-100%"][col];
+	return `${font}left:${x};${top ? "top:8%;bottom:auto;" : "bottom:8%;"}transform:translateX(${shift});`;
+};
+const capLine = () => {
+	if (!S.shown.has("captions") || (S.tx.empty && !S.manual.length)) return "";
+	const live = S.view !== "export";
+	const picked = live && S.sel?.track === "captions";
+	const handles = picked
+		? ["tl", "tr", "bl", "br"]
+				.map((h) => `<i class="h ${h}" data-h="${h}"></i>`)
+				.join("")
+		: "";
+	return `<div class="cap-line ${picked ? "sel" : ""}" data-cap="${capPreset(liveGet)}" ${live ? `data-act="cap-select"` : ""} style="${capPlace()}">${L("Now open the library", "现在打开资源库")}${handles}</div>`;
+};
+const maskLayer = () => {
+	if (S.view === "export" || S.sel?.track !== "mask") return "";
+	const style = S.v.mE ?? 2;
+	return `<div class="mask-box ${["blur", "pixel", "solid"][style]}"><i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i class="h br"></i></div>`;
+};
+const blankCanvas = () => {
+	const text = S.shown.has("text")
+		? `<div class="blank-title">${L("Product demo", "Product demo")}</div>`
+		: "";
+	const image = S.shown.has("image")
+		? `<div class="blank-image">${icon("image", "lg")}</div>`
+		: "";
+	return `<div class="canvas" id="canvas">${image}${text}</div>`;
+};
+const canvas = () => {
+	if (S.audioOnly) return audioOnlyCanvas();
+	if (S.blank && !S.bc.length) return blankCanvas();
+	return `<div class="canvas ${S.shapeTool === null ? "" : "draw"}" id="canvas"><div class="screen">${scene}<i class="fr"></i></div>${S.blank ? "" : '<div class="bubble"></div>'}${shapeLayer()}${maskLayer()}${capLine()}</div>`;
+};
 const stage = () => `<div class="stage">${canvas()}</div>`;
+const bgFill = (get) =>
+	get("bgKind", 4) === 3
+		? get("c1", "#1F3FD8")
+		: `linear-gradient(135deg,${get("c1", "#1F3FD8")},${get("c2", "#C98FA7")})`;
+const inkOn = (hex) => {
+	const n = Number.parseInt(hex.slice(1), 16);
+	const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+	return lum > 0.6 ? "#1E1F24" : "#FFFFFF";
+};
+const previewVars = (get, scale = 1) => ({
+	"--ink": get("bgKind", 4) === 3 ? inkOn(get("c1", "#1F3FD8")) : "#FFFFFF",
+	"--bg-fill": bgFill(get),
+	"--pad": `${get("padding", 10) * 0.9}${get("padStyle", 0) === 1 ? "cqh" : "%"}`,
+	"--round": `${get("rounding", 8) * 0.5 * scale}px`,
+	"--shadow": get("shadow", 74) / 200,
+	"--edge": get("border", false) ? "1px solid rgb(128 128 128 / 0.55)" : "none",
+});
+const capPreset = (get) => (get("capPreset", 5) === 5 ? "soft" : "plain");
+const lookGet = (look) => (k, d) => look.v[k] ?? d;
+const liveGet = (k, d) =>
+	(S.hoverLook === null ? undefined : LOOKS[S.hoverLook].v[k]) ?? S.v[k] ?? d;
 const applyPreview = (root = document) => {
-	const canvases = root.querySelectorAll(".canvas");
-	const bgKind = S.v.bgKind ?? 4;
-	const fill =
-		bgKind === 3
-			? (S.v.c1 ?? "#1F3FD8")
-			: `linear-gradient(135deg,${S.v.c1 ?? "#1F3FD8"},${S.v.c2 ?? "#C98FA7"})`;
+	const canvases = root.querySelectorAll(".canvas:not(.look-prev)");
 	for (const node of canvases) {
-		node.style.setProperty("--bg-fill", fill);
-		node.style.setProperty(
-			"--pad",
-			`${(S.v.padding ?? 10) * 0.9}${S.v.padStyle === 1 ? "cqh" : "%"}`,
-		);
-		node.style.setProperty("--round", `${(S.v.rounding ?? 8) * 0.5}px`);
-		node.style.setProperty("--shadow", (S.v.shadow ?? 74) / 200);
+		for (const [name, value] of Object.entries(previewVars(liveGet)))
+			node.style.setProperty(name, value);
 		node.style.setProperty("--cam", `${(S.v.camSize ?? 30) * 0.55}%`);
+		node.dataset.frame = liveGet("frame", 0);
 		const bubble = node.querySelector(".bubble");
 		if (bubble) bubble.hidden = Boolean(S.v.camHide);
+		const cap = node.querySelector(".cap-line");
+		if (cap) cap.dataset.cap = capPreset(liveGet);
 	}
 };
 
@@ -1801,12 +1910,15 @@ const transport = () => `<div class="transport">
 	</span>
 	<span class="grow end"><button class="ib speed ${S.menu === "speed" || S.speed !== 2 ? "on" : ""}" data-act="menu" data-m="speed" title="${pick("Preview speed", "预览速度")}  &lt; &gt;">${SPEEDS[S.speed]}</button></span>
 </div>`;
+const tlSlateTools = () => `<div class="tl-tools">
+	<button class="ib ${S.menu === "tracks" ? "on" : ""}" data-act="menu" data-m="tracks">${icon("plus")}${L("Add track", "添加轨道")}</button>
+</div>`;
 const tlTools = () => `<div class="tl-tools">
 	<button class="ib ${S.split ? "on" : ""}" data-act="split" title="S">${icon("scissors")}${S.split ? L("Done splitting", "完成分割") : L("Split", "分割")}</button>
 	<button class="ib" data-act="delete-sel" title="Delete" ${S.sel ? "" : "disabled"}>${icon("trash")}${L("Delete", "删除")}</button>
 	<span class="sep"></span>
 	<button class="ib ${S.menu === "tracks" ? "on" : ""}" data-act="menu" data-m="tracks">${icon("plus")}${L("Add track", "添加轨道")}</button>
-	<button class="ib ${S.menu === "marks" ? "on" : ""}" data-act="menu" data-m="marks" title="M">${icon("flag")}${L(`Chapter marks · ${CHAPTERS.length}`, `章节标记 · ${CHAPTERS.length}`)}</button>
+	<button class="ib ${S.menu === "marks" ? "on" : ""}" data-act="menu" data-m="marks" title="M">${icon("flag")}${L(`Chapter marks · ${chapters().length}`, `章节标记 · ${chapters().length}`)}</button>
 	<span class="grow"></span>
 	<button class="ib" data-act="tlzoom" data-v="-1" title="Ctrl −">${icon("zoom-out")}</button>
 	<input class="zoomer" type="range" min="1" max="6" step="0.5" value="${S.zoom}" style="--p:${percent(S.zoom, 1, 6)}%" data-range="__zoom" aria-label="${pick("Timeline zoom", "时间轴缩放")}">
@@ -1823,9 +1935,14 @@ const wave = (width = 900) => {
 	}
 	return `<svg class="wave" viewBox="0 0 ${width} 16" preserveAspectRatio="none" aria-hidden="true">${bars.join("")}</svg>`;
 };
-const laneList = (t) => (t.id === "captions" && S.tx.empty ? S.manual : t.segs);
+const laneList = (t) =>
+	t.id === "video"
+		? clips()
+		: t.id === "captions" && S.tx.empty
+			? S.manual
+			: t.segs;
 const laneSegs = (t) =>
-	t.id === "video" && S.noClips
+	t.id === "video" && (S.noClips || (S.blank && !S.bc.length))
 		? `<div class="lane-empty">${FE.doodle("TICK", { width: 22, still: true })}${L("No clips yet", "还没有片段")}</div>`
 		: t.id === "keyboard" && S.keysEmpty
 			? `<div class="lane-empty"><span title="${pick("Turns the key presses saved with this recording into segments", "把这段录制保存的按键变成片段")}">${L("Keys pressed in this recording appear here", "这段录制里按下的键会出现在这里")}</span><button class="lane-gen" data-act="keys-gen" ${S.keysGen ? "disabled" : ""}>${S.keysGen ? L("Generating…", "正在生成…") : L("Generate keyboard segments", "生成按键片段")}</button></div>`
@@ -1845,7 +1962,7 @@ const laneSegs = (t) =>
 							return `<button class="seg-b ${on ? "on" : ""} ${tiny ? "tiny" : ""} ${clip ? "clip" : ""}" data-act="select" data-track="${t.id}" data-i="${i}" style="${fill}left:${(seg.s / TOTAL) * 100}%;width:calc(${((seg.e - seg.s) / TOTAL) * 100}% - 1px)">${body}</button>`;
 						})
 						.join("") +
-					(t.id === "video"
+					(t.id === "video" && !S.blank
 						? [1, 2]
 								.map((i) => {
 									const left = `left:${(clipSegs[i].s / TOTAL) * 100}%`;
@@ -1875,22 +1992,25 @@ const trackList = () => {
 		(t) => S.shown.has(t.id) && (!S.audioOnly || AO_LANES.includes(t.id)),
 	);
 };
-const CHAPTERS = [0.2, 0.55, 0.8].map((share) => Math.round(TOTAL * share));
+const CHAPTER_MARKS = [0.2, 0.55, 0.8].map((share) =>
+	Math.round(TOTAL * share),
+);
+const chapters = () => (S.blank ? [] : CHAPTER_MARKS);
 const timeline = (height) => {
 	const marks = [];
 	for (let s = 0; s <= TOTAL; s += S.zoom >= 3 ? 10 : 30) marks.push(s);
-	const rows = trackList()
+	const rows = (slateOn() ? [] : trackList())
 		.map(
 			(t) =>
 				`<div class="tl-row ${t.big ? "big" : ""} ${t.id === "audio" ? "mid" : ""}"><span class="gutter">${icon(S.audioOnly && t.id === "video" ? "mic" : t.icon)}${S.audioOnly && t.id === "video" ? L("Recording", "录音") : L(t.en, t.zh)}</span><div class="lane" data-act="lane">${laneSegs(t)}</div></div>`,
 		)
 		.join("");
 	return `<div class="timeline ${S.split ? "split" : ""}" style="height:${height}px">
-		${tlTools()}
+		${slateOn() ? tlSlateTools() : tlTools()}
 		<div class="tl-scroll" id="tl-scroll"><div class="tl-inner" id="tl-inner" style="width:${S.zoom * 100}%">
-			<div class="tl-row ruler"><span class="gutter"></span><div class="lane" data-act="lane">${marks.map((s) => `<span class="tick" style="left:${(s / TOTAL) * 100}%">${fmt(s)}</span>`).join("")}${CHAPTERS.map((s) => `<i class="chapter-mark" style="left:${(s / TOTAL) * 100}%"></i>`).join("")}</div></div>
+			<div class="tl-row ruler"><span class="gutter"></span><div class="lane" data-act="lane">${marks.map((s) => `<span class="tick" style="left:${(s / TOTAL) * 100}%">${fmt(s)}</span>`).join("")}${slateOn() ? "" : chapters().map((s) => `<i class="chapter-mark" style="left:${(s / TOTAL) * 100}%"></i>`).join("")}</div></div>
 			${rows}
-			<i class="playhead" id="playhead"></i>
+			${slateOn() ? "" : '<i class="playhead" id="playhead"></i>'}
 		</div></div>
 	</div>`;
 };
@@ -1919,13 +2039,55 @@ const rail = () =>
 			return `<button class="${!inspected() && S.tab === id ? "on" : ""}" data-act="tab" data-v="${id}" title="${pick(tab.en, tab.zh)}" aria-label="${pick(tab.en, tab.zh)}">${icon(tab.icon)}</button>`;
 		})
 		.join("")}</div>`;
-const layout = () => `<div class="ed-body"><div class="col">
+const SLATE_ROWS = [
+	["text", "Add text", "添加文字", "Titles and callouts", "标题和标注"],
+	[
+		"audio",
+		"Add music",
+		"添加音乐",
+		"From the library or a file",
+		"来自音乐库或文件",
+	],
+	[
+		"image",
+		"Add an image",
+		"添加图片",
+		"Logos, screenshots, overlays",
+		"标志、截图、叠加图",
+	],
+];
+const slateNote = () =>
+	S.slateState === "unsupported"
+		? `<p class="slate-note" role="status">${icon("info")}${L("Drop a video, image or sound file to add it", "拖入视频、图片或声音文件来添加")}</p>`
+		: S.slateState === "sound"
+			? `<p class="slate-note warn" role="status">${icon("triangle-alert")}${L("Couldn't add that sound file. Try another file.", "无法添加这个声音文件。换一个文件再试。")}</p>`
+			: "";
+const slate = (out = false) => `<div class="slate ${S.slateState === "drag" ? "over" : ""} ${out ? "out" : ""}" id="${out ? "slate-out" : "slate"}">
+	<div class="slate-in">
+		<h3>${L("Start your video", "开始制作视频")}</h3>
+		<p>${L("Pick something to add, or drop files here.", "选一项添加，或把文件拖到这里。")}</p>
+		<div class="menu-anchor lead"><button class="btn primary ${S.menu === "addclips" || S.menu === "recpick" ? "on" : ""}" data-act="menu" data-m="addclips">${icon("plus")}${L("Add clips", "添加片段")}</button>${addClipsMenu()}</div>
+		<div class="slate-list">${SLATE_ROWS.map(([id, en, zh, dEn, dZh]) => {
+			const t = TRACKS.find((x) => x.id === id);
+			return `<button class="slate-row" data-act="add" data-v="${id}"><span class="tt" style="background:var(--track-${TRACK_FILL[id]})">${icon(t.icon)}</span><span class="grow"><b>${L(en, zh)}</b><small>${L(dEn, dZh)}</small></span></button>`;
+		}).join("")}</div>
+		${slateNote()}
+	</div>
+</div>`;
+const layout = () => {
+	if (slateOn())
+		return `<div class="ed-body"><div class="col">
+	<div class="row-top"><div class="player">${slate()}</div></div>
+	<div class="grip"></div>${timeline(260)}
+</div></div>`;
+	return `<div class="ed-body ${S.ease ? "ease" : ""}"><div class="col">
 	<div class="row-top">
-		<div class="player">${toolbar()}${stage()}${transport()}</div>
+		<div class="player">${S.ghost ? slate(true) : ""}${toolbar()}${stage()}${transport()}</div>
 		${side()}
 	</div>
 	<div class="grip"></div>${timeline(260)}
 </div></div>`;
+};
 
 const optGroup = (key, titleEn, titleZh, opts, disabled = []) =>
 	`<h5>${L(titleEn, titleZh)}</h5><div class="opts">${opts
@@ -2097,17 +2259,206 @@ const exportPage = () => `<div class="ex-page">
 	<div class="ex-body"><div class="ex-left"><div class="canvas-wrap">${canvas()}</div>${stats(false)}</div>
 	<div class="ex-side">${S.exStage === "form" ? exportForm() + cta() : exportStateBody()}</div></div>
 </div>`;
+const LOOKS = [
+	{
+		n: ["Smooth Demo", "平滑演示"],
+		d: [
+			"A drifting color field, gentle zooms and a big, calm cursor.",
+			"缓缓流动的色场、柔和缩放和大而平稳的光标。",
+		],
+		v: {
+			bgKind: 5,
+			c1: "#4F6BFF",
+			c2: "#C98FA7",
+			padding: 12,
+			rounding: 14,
+			shadow: 80,
+			frame: 0,
+			border: false,
+			curStyle: 3,
+			curMove: 1,
+			curSize: 150,
+			capPreset: 5,
+		},
+	},
+	{
+		n: ["Mac Native", "原生 Mac"],
+		d: ["A macOS window on a Tahoe wallpaper.", "Tahoe 壁纸上的 macOS 窗口。"],
+		v: {
+			bgKind: 4,
+			c1: "#5AA0E8",
+			c2: "#E48FB0",
+			padding: 9,
+			rounding: 10,
+			shadow: 85,
+			frame: 1,
+			border: false,
+			curStyle: 3,
+			curMove: 1,
+			curSize: 100,
+			capPreset: 5,
+		},
+	},
+	{
+		n: ["Midnight", "午夜"],
+		d: ["A deep, dark backdrop with a crisp edge.", "深色背景和清晰的边缘。"],
+		v: {
+			bgKind: 3,
+			c1: "#0B0D14",
+			padding: 8,
+			rounding: 6,
+			shadow: 40,
+			frame: 0,
+			border: true,
+			curStyle: 0,
+			curMove: 1,
+			curSize: 100,
+			capPreset: 4,
+		},
+	},
+	{
+		n: ["Minimal", "极简"],
+		d: [
+			"A quiet off-white canvas and nothing extra.",
+			"安静的米白画布，没有多余内容。",
+		],
+		v: {
+			bgKind: 3,
+			c1: "#F4F2EC",
+			padding: 6,
+			rounding: 4,
+			shadow: 20,
+			frame: 0,
+			border: false,
+			curStyle: 0,
+			curMove: 2,
+			curSize: 100,
+			capPreset: 4,
+		},
+	},
+	{
+		n: ["Launch Day", "发布日"],
+		d: [
+			"A vivid gradient, snappy zooms and bold captions.",
+			"鲜艳的渐变、利落的缩放和醒目的字幕。",
+		],
+		v: {
+			bgKind: 4,
+			c1: "#FF4D6D",
+			c2: "#FFB020",
+			padding: 10,
+			rounding: 12,
+			shadow: 90,
+			frame: 0,
+			border: false,
+			curStyle: 0,
+			curMove: 3,
+			curSize: 120,
+			capPreset: 3,
+		},
+	},
+	{
+		n: ["Tutorial", "教程"],
+		d: [
+			"Slow, steady zooms and a slow, easy cursor.",
+			"缓慢平稳的缩放和从容的光标。",
+		],
+		v: {
+			bgKind: 3,
+			c1: "#DCE4F2",
+			padding: 10,
+			rounding: 8,
+			shadow: 55,
+			frame: 0,
+			border: false,
+			curStyle: 0,
+			curMove: 0,
+			curSize: 130,
+			capPreset: 0,
+		},
+	},
+	{
+		n: ["Web Product", "网页产品"],
+		d: [
+			"A browser window for site and app demos.",
+			"用于网站和应用演示的浏览器窗口。",
+		],
+		v: {
+			bgKind: 3,
+			c1: "#D6DDF5",
+			padding: 8,
+			rounding: 8,
+			shadow: 70,
+			frame: 3,
+			border: false,
+			curStyle: 0,
+			curMove: 1,
+			curSize: 100,
+			capPreset: 5,
+		},
+	},
+	{
+		n: ["Retro Desk", "复古桌面"],
+		d: ["Warm beige and a flat, quiet frame.", "暖米色和平整安静的边框。"],
+		v: {
+			bgKind: 3,
+			c1: "#E3D5BC",
+			padding: 9,
+			rounding: 2,
+			shadow: 0,
+			frame: 0,
+			border: true,
+			curStyle: 1,
+			curMove: 2,
+			curSize: 100,
+			capPreset: 0,
+		},
+	},
+];
+const LOOK_DEFAULTS = {
+	bgKind: 4,
+	c1: "#1F3FD8",
+	c2: "#C98FA7",
+	padding: 10,
+	rounding: 8,
+	shadow: 74,
+	frame: 0,
+	border: false,
+	curStyle: 0,
+	curMove: 2,
+	curSize: 100,
+	capPreset: 5,
+};
+const wornLook = () =>
+	LOOKS.findIndex((look) =>
+		Object.entries(look.v).every(
+			([k, x]) =>
+				(k === "capPreset" && !S.shown.has("captions")) ||
+				(k === "c2" && look.v.bgKind === 3) ||
+				(S.v[k] ?? LOOK_DEFAULTS[k]) === x,
+		),
+	);
+const lookCard = (look, i, worn) => {
+	const vars = Object.entries(previewVars(lookGet(look), 0.13))
+		.map(([name, value]) => `${name}:${value}`)
+		.join(";");
+	return `<button class="look ${worn === i ? "on" : ""}" data-act="look" data-v="${i}" data-look="${i}" title="${pick(look.d[0], look.d[1])}"><span class="canvas look-prev" data-frame="${look.v.frame}" style="${vars}"><span class="screen">${scene}<i class="fr"></i></span></span><span class="look-name">${L(look.n[0], look.n[1])}</span></button>`;
+};
 const menus = {
+	addclips: () => "",
+	recpick: () => "",
 	capdl: () =>
 		`<div class="pop menu" style="right:132px;top:126px;width:220px"><div class="t">${L("Download captions", "下载字幕")}</div><button data-act="cap-save" data-v="srt"><span class="grow">SubRip (.srt)</span></button><button data-act="cap-save" data-v="vtt"><span class="grow">WebVTT (.vtt)</span></button></div>`,
 	aspect: () =>
 		`<div class="pop menu" style="left:8px;top:84px;width:200px">${aspects.map((a, i) => `<button data-act="aspect" data-v="${i}"><span class="grow">${L(a[0], a[1])}</span>${S.aspect === i ? icon("check") : ""}</button>`).join("")}</div>`,
 	snapshot: () =>
 		`<div class="pop menu" style="left:190px;top:84px;width:200px"><button data-act="close"><span class="grow">${L("Save to library", "保存到资源库")}</span></button><button data-act="close"><span class="grow">${L("Copy to clipboard", "复制到剪贴板")}</span></button></div>`,
-	presets: () =>
-		`<div class="pop menu" style="right:110px;top:44px;width:288px"><button data-act="close"><span class="grow">${L("Default", "默认")}</span>${icon("check")}</button><button data-act="close"><span class="grow">${L("Tutorial look", "教程风格")}</span>${icon("settings")}</button><hr><button data-act="close">${icon("plus")}${L("Create new preset", "新建预设")}</button></div>`,
+	presets: () => {
+		const worn = wornLook();
+		return `<div class="pop menu looks-menu" style="right:110px;top:44px;width:384px"><div class="t">${L("Looks", "风格")}</div><div class="looks">${LOOKS.map((look, i) => lookCard(look, i, worn)).join("")}</div><hr><div class="t">${L("Your presets", "我的预设")}</div><button data-act="close"><span class="grow">${L("Default", "默认")}</span>${icon("check")}</button><button data-act="close"><span class="grow">${L("Client demo", "客户演示")}</span>${icon("settings")}</button><hr><button data-act="close">${icon("plus")}${L("Create new preset", "新建预设")}</button></div>`;
+	},
 	tracks: () =>
-		`<div class="pop menu" style="right:96px;bottom:264px"><div class="tracks">${TRACKS.filter(
+		`<div class="pop menu" style="${slateOn() ? "left:8px" : "right:96px"};bottom:264px"><div class="tracks">${TRACKS.filter(
 			(t) => t.id !== "video" && t.id !== "zoom",
 		)
 			.map(
@@ -2116,7 +2467,7 @@ const menus = {
 			)
 			.join("")}</div></div>`,
 	marks: () =>
-		`<div class="pop menu marks" style="left:8px;bottom:264px;width:320px"><div class="marks-head"><b>${L("Chapter marks", "章节标记")}</b><button class="ib" data-act="close" title="${pick("Add chapter mark", "添加章节标记")}  M">${icon("plus")}</button></div>${CHAPTERS.map(
+		`<div class="pop menu marks" style="left:8px;bottom:264px;width:320px"><div class="marks-head"><b>${L("Chapter marks", "章节标记")}</b><button class="ib" data-act="close" title="${pick("Add chapter mark", "添加章节标记")}  M">${icon("plus")}</button></div>${chapters().map(
 			(s, i) =>
 				`<div class="mark-row"><span class="tnum">${fmt(s)}</span><span class="grow">${i === 0 ? L("Intro", "开场") : L(`Chapter mark ${i + 1}`, `章节标记 ${i + 1}`)}</span><button class="ib" data-act="close" title="${pick("Rename", "重命名")}">${icon("pencil")}</button><button class="ib" data-act="close" title="${pick("Move to playhead", "移到播放头")}">${icon("arrow-left-right")}</button><button class="ib" data-act="close" title="${pick("Delete", "删除")}">${icon("trash")}</button></div>`,
 		).join(
@@ -2168,7 +2519,7 @@ const menus = {
 		</div>${sub}`;
 	},
 	clip: () => {
-		const c = clipSegs[S.menuClip ?? 0];
+		const c = clips()[S.menuClip ?? 0];
 		return `<div class="pop menu" style="left:300px;bottom:150px;width:300px">
 			<div class="t">${L(c.l[0], c.l[1])} · ${fmt(c.e - c.s)}</div>
 			<div class="t">${L("Speed", "速度")}</div><div class="speed">${["0.25x", "0.5x", "1x", "1.5x", "2x", "4x", "8x"].map((s) => `<button class="${c.speed === s ? "on" : ""}" data-act="speed" data-v="${s}">${s}</button>`).join("")}</div>
@@ -2236,17 +2587,34 @@ const renderViewRow = () => {
 			S.view === "export"
 				? ""
 				: `<div class="seg">${[
-						[false, "Screen recording", "屏幕录制"],
-						[true, "Audio only", "仅音频"],
+						["screen", "Screen recording", "屏幕录制"],
+						["audio", "Audio only", "仅音频"],
+						["blank", "Blank project", "空白项目"],
 					]
 						.map(
 							([v, en, zh]) =>
-								`<button class="${Boolean(S.audioOnly) === v ? "on" : ""}" data-pact="kind" data-v="${v}">${L(en, zh)}</button>`,
+								`<button class="${(S.audioOnly ? "audio" : S.blank ? "blank" : "screen") === v ? "on" : ""}" data-pact="kind" data-v="${v}">${L(en, zh)}</button>`,
 						)
 						.join("")}</div>`
 		}
 		${
-			S.view === "export"
+			S.view === "export" || !S.blank
+				? ""
+				: `<div class="seg">${[
+						["idle", "Slate", "起始页"],
+						["drag", "Dragging files", "拖入文件"],
+						["unsupported", "Unsupported file", "不支持的文件"],
+						["sound", "Sound failed", "声音失败"],
+						["edited", "After the first edit", "第一次编辑之后"],
+					]
+						.map(
+							([v, en, zh]) =>
+								`<button class="${(S.slate ? S.slateState : "edited") === v ? "on" : ""}" data-pact="slate" data-v="${v}">${L(en, zh)}</button>`,
+						)
+						.join("")}</div>`
+		}
+		${
+			S.view === "export" || S.blank
 				? ""
 				: `<div class="seg">${[
 						[false, "With clips", "有片段"],
@@ -2259,7 +2627,7 @@ const renderViewRow = () => {
 						.join("")}</div>`
 		}
 		${
-			S.view === "export" || S.audioOnly
+			S.view === "export" || S.audioOnly || S.blank
 				? ""
 				: `<div class="seg">${[
 						[false, "Keyboard segments", "有按键片段"],
@@ -2273,9 +2641,8 @@ const renderViewRow = () => {
 		}
 		${
 			S.view !== "export" &&
-			S.side === "style" &&
-			S.tab === "captions" &&
-			!inspected() &&
+			((S.side === "style" && S.tab === "captions" && !inspected()) ||
+				S.side === "transcript") &&
 			!S.tx.empty
 				? `<div class="seg">${[
 						[true, "Captions on", "字幕已开启"],
@@ -2315,6 +2682,7 @@ const fit = () => {
 	wrap.style.height = `${800 * scale}px`;
 };
 const render = () => {
+	S.hoverLook = null;
 	const prior = document.getElementById("panel-body")?.scrollTop ?? 0;
 	const priorTl = document.getElementById("tl-scroll")?.scrollTop ?? 0;
 	const stacked = display() === "stacked";
@@ -2325,8 +2693,20 @@ const render = () => {
 		${S.menu ? menus[S.menu]() : ""}
 		${S.dialog ? dialogs[S.dialog]() : ""}
 	</div></div>`;
+	S.ghost = false;
+	S.ease = false;
 	const panelNode = document.getElementById("panel-body");
 	if (panelNode) panelNode.scrollTop = prior;
+	if (panelNode && S.scrollTo) {
+		const head = panelNode.querySelector(`[data-g="${S.scrollTo}"]`);
+		if (head)
+			panelNode.scrollTop =
+				head.getBoundingClientRect().top -
+				panelNode.getBoundingClientRect().top +
+				panelNode.scrollTop -
+				4;
+		S.scrollTo = null;
+	}
 	const tl = document.getElementById("tl-scroll");
 	if (tl) tl.scrollTop = priorTl;
 	applyPreview();
@@ -2337,10 +2717,70 @@ const render = () => {
 	root.dataset.lang = FE.state.lang;
 };
 
+const endSlate = () => {
+	S.slate = false;
+	S.slateState = "idle";
+	S.ghost = true;
+	S.ease = true;
+};
+const addCanvas = () => {
+	const last = S.bc.at(-1);
+	const n = S.bc.length + 1;
+	const from = last ? last.e : 0;
+	S.bc.push({
+		s: from,
+		e: Math.min(TOTAL, from + (last ? 40 : 72)),
+		l: last ? [`Clip ${n}`, `片段 ${n}`] : ["Canvas", "画布"],
+		speed: "1x",
+	});
+};
+const addItem = (kind) => {
+	const first = slateOn();
+	if (kind === "clip") {
+		if (S.blank) addCanvas();
+	} else {
+		S.shown.add(kind);
+		S.sel = { track: kind, i: 0 };
+		S.side = "style";
+	}
+	S.menu = null;
+	S.recNote = false;
+	if (first) endSlate();
+};
 const act = (el, event) => {
 	const a = el.dataset.act;
 	const d = el.dataset;
 	switch (a) {
+		case "add":
+			addItem(d.v);
+			break;
+		case "rec-pick":
+			if (RECORDINGS[Number(d.v)][3]) S.recNote = true;
+			else addItem("clip");
+			break;
+		case "look": {
+			const look = LOOKS[Number(d.v)];
+			const next = { ...look.v };
+			if (!S.shown.has("captions")) delete next.capPreset;
+			Object.assign(S.v, next);
+			S.hoverLook = null;
+			break;
+		}
+		case "cap-select":
+			S.sel = { track: "captions", i: capAt() };
+			S.side = "style";
+			S.menu = null;
+			break;
+		case "cap-style":
+			S.sel = null;
+			S.side = "style";
+			S.tab = "captions";
+			S.scrollTo = "Style样式";
+			break;
+		case "cap-offer":
+			if (d.v === "add") S.shown.add("captions");
+			S.tx.offer = false;
+			break;
 		case "tab":
 			S.tab = d.v;
 			S.sel = null;
@@ -2540,6 +2980,7 @@ const act = (el, event) => {
 			break;
 		}
 		case "menu":
+			S.recNote = false;
 			S.menu = S.menu === d.m ? null : d.m;
 			if (d.kind) S.sp.kind = d.kind;
 			S.sp.sub = null;
@@ -2562,9 +3003,10 @@ const act = (el, event) => {
 		case "toggle-track":
 			if (S.shown.has(d.v)) S.shown.delete(d.v);
 			else S.shown.add(d.v);
+			if (slateOn()) endSlate();
 			break;
 		case "speed":
-			clipSegs[S.menuClip].speed = d.v;
+			clips()[S.menuClip].speed = d.v;
 			break;
 		case "seek":
 			S.t = Number(d.v);
@@ -2677,17 +3119,50 @@ const pact = (el) => {
 		S.keysGen = false;
 		if (S.keysEmpty) S.shown.add("keyboard");
 	}
-	if (d.pact === "tx-empty") S.tx.empty = d.v === "true";
+	if (d.pact === "tx-empty") {
+		S.tx.empty = d.v === "true";
+		S.tx.offer = false;
+	}
+	if (d.pact === "tx-make") {
+		S.tx.empty = false;
+		S.tx.offer = !S.shown.has("captions");
+	}
+	if (d.pact === "slate") {
+		if (d.v === "edited") {
+			S.slate = false;
+			S.slateState = "idle";
+			if (!S.bc.length) addCanvas();
+		} else {
+			S.slate = true;
+			S.slateState = d.v;
+		}
+		S.menu = null;
+	}
 	if (d.pact === "cap-shown") {
 		if (d.v === "true") S.shown.add("captions");
 		else S.shown.delete("captions");
 	}
 	if (d.pact === "kind") {
-		S.audioOnly = d.v === "true";
+		const wasBlank = S.blank;
+		S.audioOnly = d.v === "audio";
+		S.blank = d.v === "blank";
 		S.sel = null;
 		S.menu = null;
 		S.ex.format = S.audioOnly ? 3 : 0;
 		if (S.audioOnly && !AO_TABS.includes(S.tab)) S.tab = "audio";
+		if (S.blank) {
+			S.savedShown ??= S.shown;
+			S.shown = new Set(["video"]);
+			S.slate = true;
+			S.slateState = "idle";
+			S.bc = [];
+			S.side = "style";
+			S.view = "edit";
+		} else if (wasBlank) {
+			S.shown = S.savedShown ?? S.shown;
+			S.savedShown = null;
+			S.slate = false;
+		}
 	}
 	render();
 };
@@ -2707,6 +3182,10 @@ document.addEventListener("input", (event) => {
 	const key = el.dataset?.range;
 	if (!key) return;
 	const value = Number(el.value);
+	if (S.hoverLook !== null) {
+		S.hoverLook = null;
+		applyPreview();
+	}
 	if (key === "__zoom") {
 		S.zoom = value;
 		el.style.setProperty("--p", `${percent(value, 1, 6)}%`);
@@ -2776,6 +3255,83 @@ document.addEventListener("keydown", (event) => {
 	const input = document.getElementById("w-edit");
 	input?.focus();
 	input?.select();
+});
+document.addEventListener("mouseover", (event) => {
+	const card = event.target.closest?.(".look");
+	const next = card ? Number(card.dataset.look) : null;
+	if (next === S.hoverLook) return;
+	S.hoverLook = next;
+	applyPreview();
+});
+let drag = null;
+document.addEventListener("pointerdown", (event) => {
+	const cap = event.target.closest?.(".cap-line[data-act]");
+	if (!cap) return;
+	const rect = cap.getBoundingClientRect();
+	drag = {
+		cap,
+		frame: cap.closest(".canvas").getBoundingClientRect(),
+		handle: event.target.closest(".h")?.dataset.h ?? null,
+		x: event.clientX,
+		y: event.clientY,
+		cx: rect.left + rect.width / 2,
+		cy: rect.top + rect.height / 2,
+		size: S.v.capSize ?? 24,
+		moved: false,
+	};
+	cap.setPointerCapture(event.pointerId);
+});
+document.addEventListener("pointermove", (event) => {
+	if (!drag) return;
+	const dx = event.clientX - drag.x;
+	const dy = event.clientY - drag.y;
+	if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+	drag.moved = true;
+	if (drag.handle) {
+		const was = Math.hypot(drag.x - drag.cx, drag.y - drag.cy) || 1;
+		const now = Math.hypot(event.clientX - drag.cx, event.clientY - drag.cy);
+		S.v.capSize = Math.min(100, Math.max(12, Math.round(drag.size * (now / was))));
+	} else {
+		const { frame } = drag;
+		S.v.capPos = 0;
+		S.v.capX = Math.min(
+			100,
+			Math.max(0, Math.round(((drag.cx + dx - frame.left) / frame.width) * 1000) / 10),
+		);
+		S.v.capY = Math.min(
+			100,
+			Math.max(0, Math.round(((drag.cy + dy - frame.top) / frame.height) * 1000) / 10),
+		);
+	}
+	drag.cap.setAttribute("style", capPlace());
+});
+document.addEventListener("pointerup", () => {
+	drag = null;
+});
+document.addEventListener("dragover", (event) => {
+	const target = event.target.closest?.("#slate");
+	if (!target) return;
+	event.preventDefault();
+	target.classList.add("over");
+});
+document.addEventListener("dragleave", (event) => {
+	const target = event.target.closest?.("#slate");
+	if (target && !target.contains(event.relatedTarget))
+		target.classList.remove("over");
+});
+document.addEventListener("drop", (event) => {
+	if (!event.target.closest?.("#slate")) return;
+	event.preventDefault();
+	const kinds = [...event.dataTransfer.files].map((file) =>
+		file.type.split("/")[0],
+	);
+	const kind = ["video", "image", "audio"].find((k) => kinds.includes(k));
+	if (!kind) {
+		S.slateState = "unsupported";
+		return render();
+	}
+	addItem(kind === "video" ? "clip" : kind === "audio" ? "audio" : "image");
+	render();
 });
 window.addEventListener("resize", fit);
 
@@ -2853,6 +3409,13 @@ const renderDocs = () => {
 				"全宽，默认 260 高，用上方的手柄调整",
 			],
 		],
+		[
+			["Slate", "起始页"],
+			[
+				"Blank project only. Fills the player's place: the preview toolbar, preview, transport and side panel are not drawn, and the timeline is 260 high with the ruler and Add track only. Editor chrome, never rendered into an export",
+				"仅空白项目。占据播放器的位置：预览工具栏、预览、播放条和侧边面板都不画，时间轴仍是 260 高，只有标尺和添加轨道。属于编辑器界面，不会画进导出",
+			],
+		],
 	]);
 	table("timeline-table", "doc", [
 		[
@@ -2872,6 +3435,13 @@ const renderDocs = () => {
 		[
 			["Audio track", "音频轨"],
 			["44 high with a waveform", "44 高，带波形"],
+		],
+		[
+			["Canvas clip", "画布片段"],
+			[
+				"The first clip added to a blank project, whatever its source, is named Canvas; later ones are Clip 2, Clip 3. It is the only clip track so far, written as track one so a second clip track (the Comparison track) can sit under it later; nothing is drawn for that track now",
+				"空白项目里加入的第一个片段，不论来源，都叫“画布”；之后的叫片段 2、片段 3。目前只有这一条片段轨，按“第一条”来写，以后对比轨可以放在它下面；现在不画对比轨",
+			],
 		],
 		[
 			["Thin tracks", "细轨道"],
@@ -2975,6 +3545,41 @@ const renderDocs = () => {
 			[
 				"Blue completion bar with ALL_SET, Open file and Back to editor.",
 				"蓝色完成横条加 ALL_SET，打开文件和返回编辑器。",
+			],
+		],
+		[
+			["Blank project slate", "空白项目起始页"],
+			[
+				"Pick Blank project in the view row. The slate shows until the first edit: Add clips (a menu that lists its sources and can grow), then Add text, Add music, Add an image. Files dropped on it are imported by kind; dragging over it gives it an accent border. Export stays off. The first edit fades it out and eases in the panel and timeline, instantly with reduced motion; it never comes back.",
+				"在视图行选“空白项目”。起始页一直显示到第一次编辑：添加片段（菜单列出各个来源，以后可以加）、添加文字、添加音乐、添加图片。拖入的文件按类型导入；拖到上面时边框变成强调色。导出保持关闭。第一次编辑后它淡出，面板和时间轴缓入，减少动态效果时直接切换，之后不再出现。",
+			],
+		],
+		[
+			["Slate notices", "起始页提示"],
+			[
+				"One line under the list: Drop a video, image or sound file to add it, for a file that is none of those; Couldn't add that sound file. Try another file., when the sound cannot be read. Either goes at the next try. Choosing an Untitled project under From a recording says This project has no recording to add as a clip and adds nothing.",
+				"列表下方一行：拖入的文件不是视频、图片或声音时提示“拖入视频、图片或声音文件来添加”；声音读不了时提示“无法添加这个声音文件。换一个文件再试。”，下一次操作后消失。在“来自录制”里选未命名项目时提示“这个项目里没有可添加的录制”，不添加任何内容。",
+			],
+		],
+		[
+			["Looks", "风格"],
+			[
+				"Presets menu › Looks: eight live miniatures, four across, name under each and a sentence in its tooltip. Pointing at one shows it on the video without saving or an undo step, and leaving puts the project back; an edit made meanwhile keeps the edit and ends the preview. A click applies it as one undo step. The card of the look the project still matches is outlined.",
+				"预设菜单 › 风格：八张实时缩略卡，每行四张，名称在卡下，一句说明在提示里。指到一张上，视频里就显示它，不保存也没有撤销步骤，移开后项目恢复原样；期间做了编辑，会保留编辑并结束预览。点击应用，算一个撤销步骤。项目仍与某个风格一致时，那张卡有强调色描边。",
+			],
+		],
+		[
+			["Caption on the preview", "预览里的字幕"],
+			[
+				"A caption at any placement takes hover and click where it is drawn and shows a box with corner handles when selected. Dragging the box moves it and switches Placement to Manual at that spot; dragging a corner handle scales the text within the Size slider's 12 to 100. Select a caption to see it.",
+				"任何位置的字幕都在画出来的地方响应悬停和点击，选中后显示带四角手柄的框。拖动框移动字幕，并把位置切成手动；拖四角手柄在大小滑块的 12 到 100 范围内缩放。选中一条字幕就能看到。",
+			],
+		],
+		[
+			["Add captions offer", "添加字幕提示"],
+			[
+				"After Transcribe in the Transcript tab, when the video shows no captions, a slim strip above the words asks Add captions to your video? with Add captions and Not now. Either button dismisses it, and it does not come back. Pick No transcript yet, set Captions off, then Transcribe.",
+				"在转写页按“转写”之后，如果视频没有显示字幕，文字上方出现一条窄条：“要给视频添加字幕吗？”，有“添加字幕”和“暂不”。按哪个都会收起，之后不再出现。可在视图行选“还没有转写”、字幕未开启，再按“转写”。",
 			],
 		],
 	];
@@ -3215,6 +3820,48 @@ const renderDocs = () => {
 		[
 			["Presets", "预设"],
 			["Title bar", "标题栏"],
+		],
+		[
+			["New blank project", "新建空白项目"],
+			[
+				"File menu › New blank project, and the library toolbar's New menu (plus button beside Import, one item: Blank project). Both make an Untitled Studio project with no recording and open it in the editor on the slate. The File menu has no picture on this page. In the library it is an ordinary project card named Untitled",
+				"文件菜单 ›“新建空白项目”，以及资源库工具条的“新建”菜单（导入旁的加号按钮，一项：空白项目）。两处都新建一个没有录制的“未命名”工作室项目，并在编辑器里打开起始页。文件菜单在这张页面上没有画面。在资源库里它是普通的项目卡片，名称“未命名”",
+			],
+		],
+		[
+			["Add clips", "添加片段"],
+			[
+				"Slate and Clips tab: Add clips opens a list of sources, today From a recording and From an MP4 file; images go in with Add an image. From a recording lists library projects; an Untitled blank project is refused with This project has no recording to add as a clip. The list is one array, so a Comparison track entry can be added later",
+				"起始页和片段页：“添加片段”打开来源列表，目前是“来自录制”和“来自 MP4 文件”；图片用“添加图片”。“来自录制”列出资源库项目；选“未命名”的空白项目会被拒绝，提示“这个项目里没有可添加的录制”。来源列表是一个数组，以后可以加入对比轨的入口",
+			],
+		],
+		[
+			["Looks: what one sets", "风格会改什么"],
+			[
+				"Background, padding, rounding, shadow, border, frame, how zooms move, the cursor's style, and the caption style when the project has captions. Timeline, camera, audio and everything else stay as they are. Smooth Demo, Mac Native, Midnight, Minimal, Launch Day, Tutorial, Web Product, Retro Desk",
+				"背景、内边距、圆角、阴影、描边、外框、缩放的运动方式、光标样式，以及项目有字幕时的字幕样式。时间轴、摄像头、音频和其他一切保持不变。平滑演示、原生 Mac、午夜、极简、发布日、教程、网页产品、复古桌面",
+			],
+		],
+		[
+			["Caption style Soft", "字幕样式“柔和”"],
+			[
+				"Captions › Style › the tile Soft: a rounded charcoal card with a soft shadow, its sentence in the tile's tooltip. New projects start with it; a project saved earlier keeps the style it was saved with",
+				"字幕 › 样式 ›“柔和”图块：圆角炭灰色卡片，带柔和阴影，说明写在图块的提示里。新项目默认使用；之前保存的项目保持保存时的样式",
+			],
+		],
+		[
+			["Caption style button", "字幕样式按钮"],
+			[
+				"In the header of a selected caption's inspector, before Delete: opens the Captions tab scrolled to its Style block",
+				"选中字幕的检查器头部，在“删除”之前：打开字幕页并滚动到样式组",
+			],
+		],
+		[
+			["Mask style: Blur, Pixelate, Solid", "遮罩样式：模糊、像素化、纯色"],
+			[
+				"Mask inspector. New masks start in Solid, which covers its whole box; Amount belongs to Blur and Pixelate and is hidden for Solid",
+				"遮罩检查器。新遮罩默认是纯色，盖住整个框；强度只属于模糊和像素化，选纯色时隐藏",
+			],
 		],
 		[
 			[

@@ -238,6 +238,7 @@ const art = (index) => {
 		'<rect width="320" height="180" fill="#E9E6DF"/><rect x="20" y="20" width="84" height="140" rx="6" fill="#FFFFFF"/><rect x="116" y="20" width="184" height="64" rx="6" fill="#FFFFFF"/><rect x="116" y="96" width="88" height="64" rx="6" fill="#4B7F6B"/><rect x="212" y="96" width="88" height="64" rx="6" fill="#D88C4A"/><rect x="32" y="34" width="60" height="8" rx="2" fill="#B7B3A8"/><rect x="32" y="52" width="48" height="8" rx="2" fill="#D3CFC4"/><rect x="32" y="70" width="56" height="8" rx="2" fill="#D3CFC4"/><rect x="130" y="36" width="120" height="10" rx="2" fill="#4B4A45"/><rect x="130" y="56" width="150" height="6" rx="2" fill="#C9C5BA"/>',
 		'<rect width="320" height="180" fill="#3F5E5A"/><circle cx="238" cy="58" r="30" fill="#E8C468"/><path d="M0 180V120l70-44 62 40 56-30 132 70v24z" fill="#264D47"/><path d="M0 180v-30l96-30 88 26 136-16v50z" fill="#1A3531"/>',
 		'<rect width="320" height="180" fill="#5B4B8A"/><rect x="42" y="34" width="236" height="112" rx="8" fill="#17171C"/><rect x="58" y="50" width="204" height="64" rx="4" fill="#2C2B3A"/><rect x="58" y="124" width="204" height="6" rx="3" fill="#3C3B4C"/><rect x="58" y="124" width="84" height="6" rx="3" fill="#F2F1EC"/><path d="M150 68l26 14-26 14z" fill="#F2F1EC"/>',
+		'<rect width="320" height="180" fill="#2B3A55"/>',
 	];
 	return `<svg class="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${scenes[index]}</svg>`;
 };
@@ -652,6 +653,10 @@ class MainWindow {
 			menu === "import"
 				? `<div class="menu"><button data-a="import">${L("Import video", "导入视频")}</button><button data-a="import">${L("Import audio", "导入音频")}</button><button data-a="import">${L("Import image", "导入图片")}</button></div>`
 				: "";
+		const newMenu =
+			menu === "new"
+				? `<div class="menu"><button data-a="new-blank">${L("Blank project", "空白项目")}</button></div>`
+				: "";
 		const sideOpen = !this.s.sideHidden && (!this.s.narrow || this.s.sideShown);
 		return `<div class="toolbar">
 			<button class="btn ghost icon" data-a="toggle-side" title="${pick(sideOpen ? "Hide sidebar" : "Show sidebar", sideOpen ? "隐藏侧栏" : "显示侧栏")}  Ctrl+\\">${icon("panel-left")}</button>
@@ -659,6 +664,7 @@ class MainWindow {
 			<div class="pop-anchor"><button class="btn ghost" data-a="menu" data-v="status">${icon("list-filter")}${L("Status", "状态")}${status.length ? `<span class="badge klein">${status.length}</span>` : ""}</button>${statusMenu}</div>
 			<span class="spacer"></span>
 			<label class="input">${icon("search")}<input data-keep="search" value="${query}" placeholder="${pick("Search", "搜索")}" data-ph-en="Search" data-ph-zh="搜索"></label>
+			<div class="pop-anchor end"><button class="btn ghost icon" data-a="menu" data-v="new" title="${pick("New", "新建")}">${icon("plus")}</button>${newMenu}</div>
 			<div class="pop-anchor end"><button class="btn ghost icon" data-a="menu" data-v="import" title="${pick("Import", "导入")}">${icon("import")}</button>${importMenu}</div>
 			<div class="pop-anchor end"><button class="btn ghost icon" data-a="menu" data-v="sort" title="${pick("Sort", "排序")}">${icon(dir === 1 ? "arrow-up-wide-narrow" : "arrow-down-wide-narrow")}</button>${sortMenu}</div>
 			<div class="seg"><button class="${view === "grid" ? "on" : ""}" data-a="view" data-v="grid" title="${pick("Grid", "网格")}  Ctrl+1">${icon("layout-grid", "sm")}</button><button class="${view === "list" ? "on" : ""}" data-a="view" data-v="list" title="${pick("List", "列表")}  Ctrl+2">${icon("list", "sm")}</button></div>
@@ -1468,6 +1474,13 @@ class MainWindow {
 				return this.set({ view: v, ...close });
 			case "menu":
 				return this.set({ menu: this.s.menu === v ? null : v, context: null });
+			case "new-blank":
+				return this.set({
+					items: [blank, ...this.s.items.filter((item) => item.id !== blank.id)],
+					selected: [blank.id],
+					anchor: blank.id,
+					menu: null,
+				});
 			case "status": {
 				const { status } = this.s;
 				return this.set({
@@ -1996,9 +2009,29 @@ const tabRow = (id, tabs, on) => {
 	});
 };
 
+const blank = {
+	id: 100,
+	get name() {
+		return pick("Untitled", "未命名");
+	},
+	kind: "studio",
+	dur: "0:00",
+	size: "12 KB",
+	mb: 0.01,
+	res: "1920 × 1080",
+	fps: 60,
+	group: "today",
+	time: "10:58",
+	art: 5,
+	tracks: ["No recording", "无录制"],
+	exports: [],
+	fresh: true,
+};
 const presets = {
 	project: { selected: [1], anchor: 1 },
 	instant: { selected: [2], anchor: 2 },
+	new: { menu: "new" },
+	blank: { items: [blank, ...ITEMS], selected: [100], anchor: 100 },
 	none: {},
 	batch: { selected: [1, 2, 5, 7], anchor: 7 },
 	sort: { sort: "name", dir: 1, menu: "sort" },
@@ -2039,6 +2072,8 @@ tabRow(
 	[
 		["project", "Studio selected", "选中工作室项目"],
 		["instant", "Instant with a copy", "带压缩副本的即时录制"],
+		["new", "New menu", "新建菜单"],
+		["blank", "Blank project", "空白项目"],
 		["none", "Nothing selected", "无选中"],
 		["batch", "Several selected", "批量"],
 		["queue", "Compressing", "压缩队列"],
@@ -2423,6 +2458,12 @@ const folderRows = [
 		"示例智能文件夹",
 		"The first time the library opens, it adds four smart folders as examples: Last 7 days, To export this week, Large files (over 500 MB) and Untouched for a month (older than 30 days, not exported). They are ordinary smart folders: rename, edit or delete them. A deleted example never comes back. Type and Status stay in the toolbar, so no example repeats them.",
 		"资源库第一次打开时加上四个示例智能文件夹：最近 7 天、本周待导出、大文件（大于 500 MB）、一个月没动（早于 30 天且未导出）。它们就是普通的智能文件夹，可以改名、改规则、删除；删掉的不会再回来。类型和状态在工具条里已经有了，示例不重复它们。",
+	],
+	[
+		"New blank project",
+		"新建空白项目",
+		"The plus button beside Import opens the New menu, which has one item for now: Blank project (空白项目). It makes an Untitled Studio project with no recording and opens it in the editor on its slate. File › New blank project (File menu, no picture here) does the same. Until something is added the card is an ordinary project card, 0:00 long; the editor's From a recording refuses it.",
+		"导入旁边的加号按钮打开“新建”菜单，目前只有一项：空白项目。它新建一个没有录制的“未命名”工作室项目，并在编辑器里打开起始页。文件 ›“新建空白项目”（文件菜单，这里没有画面）做同样的事。在添加内容之前，卡片就是一张普通的项目卡片，时长 0:00；编辑器的“来自录制”不接受它。",
 	],
 	[
 		"Search, type tabs, Status, sort",

@@ -58,6 +58,10 @@ _Avoid_: Preset (alone), project template, theme
 A saved look for one item on the timeline, such as a text, mask, caption or shape, offered when the user adds or restyles that kind of item. 样式预设 in Chinese.
 _Avoid_: Preset (alone), item template
 
+**Look**:
+A ready-made appearance chosen from the editor's Presets menu: it sets the background, padding, rounding, shadow, border, frame, how zooms move, the cursor's style and, when the project has captions, the caption style, and leaves the timeline, camera, audio and everything else alone. 风格 in Chinese.
+_Avoid_: Theme, template, filter
+
 **Blank project**:
 A Studio project made without a recording, opened on a slate to add clips, text, music and images. Its placeholder screen is never drawn; the first clip added replaces it. 空白项目 in Chinese.
 _Avoid_: Empty project, new project (alone)
