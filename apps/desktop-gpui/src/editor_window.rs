@@ -12863,10 +12863,6 @@ impl EditorWindow {
         if !self.project_ready() {
             return;
         }
-        // While playing, the drawn line runs ahead by the wall-clock elapsed
-        // since the last applied sample so the 60Hz ticker's redraws land
-        // between events instead of on them -- but only once this play epoch
-        // has actually produced a sample (`playhead_extrapolation`).
         let mut playhead_view = {
             let mut view = self.view;
             let ahead = playhead_extrapolation(
