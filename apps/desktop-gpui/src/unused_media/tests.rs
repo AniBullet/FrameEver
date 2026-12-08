@@ -1447,3 +1447,58 @@ fn rolling_back_restores_only_the_chapter_markers() {
         ]
     );
 }
+
+fn comparison_on(recording: u32) -> Value {
+    json!({ "clips": [{ "recordingSegment": recording, "start": 0.0, "trimStart": 0.0, "trimEnd": 4.0 }] })
+}
+
+#[test]
+fn a_recording_only_the_comparison_track_plays_is_kept() {
+    let mut config = config_json();
+    config["timeline"]["segments"] = json!([clip(0, 1.0, 9.0), clip(2, 0.5, 7.5)]);
+    config["timeline"]["comparison"] = comparison_on(1);
+    assert_eq!(skip_for(meta_json(3), config), Skip::NothingUnused);
+}
+
+#[test]
+fn the_close_check_counts_the_comparison_track_as_use() {
+    let segment = |duration: f64| frameever_rendering::SegmentRecordings {
+        display: frameever_rendering::Video {
+            duration,
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            start_time: 0.0,
+        },
+        camera: None,
+        mic: None,
+        system_audio: None,
+    };
+    let recordings = ProjectRecordingsMeta {
+        segments: vec![segment(10.0), segment(6.0), segment(8.0)],
+    };
+    let mut config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
+    assert!(Request::new(&config, &recordings, false).is_some());
+    config.timeline.as_mut().unwrap().comparison =
+        Some(serde_json::from_value(comparison_on(1)).unwrap());
+    assert!(Request::new(&config, &recordings, false).is_none());
+}
+
+#[test]
+fn comparison_clips_follow_their_recording_when_an_earlier_one_goes() {
+    let mut config = config_json();
+    config["timeline"]["segments"] = json!([clip(0, 1.0, 9.0)]);
+    config["timeline"]["comparison"] = comparison_on(2);
+    let fixture = Fixture::with(meta_json(3), config);
+    let plan = fixture.plan().unwrap();
+    assert_eq!(plan.removed, vec![1]);
+    let comparison = plan
+        .config
+        .timeline
+        .as_ref()
+        .unwrap()
+        .comparison
+        .as_ref()
+        .unwrap();
+    assert_eq!(comparison.clips[0].recording_clip, 1);
+}

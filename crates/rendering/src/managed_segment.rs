@@ -463,6 +463,7 @@ impl ManagedRecordingSegmentDecoders {
             recording_time,
             segment_has_camera: self.camera.is_some(),
             display_placeholder: self.display_placeholder,
+            comparison: None,
         })
     }
 

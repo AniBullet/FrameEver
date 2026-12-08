@@ -88,6 +88,7 @@ fn segment_noun(noun: &'static str) -> &'static str {
         "text" => tc!("segment noun", "text"),
         "scene" => tc!("segment noun", "scene"),
         "3D" => tc!("segment noun", "3D"),
+        "comparison" => tc!("segment noun", "comparison clip"),
         other => other,
     }
 }
@@ -4133,6 +4134,20 @@ impl EditorWindow {
                         .child(self.panel_header("scene", "scene", indices.len(), cx))
                         .into_any_element()
                 }
+            }
+            TrackKind::Comparison => {
+                let indices = count(
+                    timeline
+                        .comparison
+                        .as_ref()
+                        .map_or(0, |track| track.clips.len()),
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(self.panel_header("comparison", "comparison", indices.len(), cx))
+                    .into_any_element()
             }
             // A clip selection never reaches here -- `sidebarSelection()`
             // filters it out.

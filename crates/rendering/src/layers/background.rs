@@ -916,6 +916,7 @@ mod gradient_resize_tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
+            comparison: None,
         };
         let mut project = ProjectConfiguration::default();
         project.cursor.hide = true;

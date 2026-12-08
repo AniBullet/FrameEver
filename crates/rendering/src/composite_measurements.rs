@@ -210,6 +210,7 @@ async fn preview_frames(constants: &RenderVideoConstants) -> (Vec<u8>, f64, f64)
             recording_time: time,
             segment_has_camera: false,
             display_placeholder: false,
+            comparison: None,
         };
         let uniforms = ProjectUniforms::new(
             constants, &project, frame, FPS, OUTPUT, &cursor, &frames, duration, &zoom,

@@ -622,4 +622,13 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Split at marks", "按标记分割"),
     ("Cut from the timeline", "已从时间轴剪掉"),
     ("Move to playhead", "移到播放头"),
+    ("Add clip", "添加片段"),
+    ("Remove track", "移除轨道"),
+    ("Remove comparison track", "移除对比轨"),
+    ("Compare clips", "对比片段"),
+    ("Two clips side by side", "两个片段并排"),
+    (
+        "Play a second clip beside your recording to compare them.",
+        "在录制旁边同时播放第二个片段，方便对比。",
+    ),
 ];

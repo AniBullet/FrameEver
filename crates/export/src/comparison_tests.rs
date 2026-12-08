@@ -1,0 +1,449 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+use ffmpeg::util::rational::Rational;
+use frameever_enc_ffmpeg::h264::H264Encoder;
+use frameever_media_info::{Pixel, VideoInfo};
+use frameever_project::{
+    BackgroundSource, ComparisonClip, ComparisonTrack, ProjectConfiguration, XY,
+};
+
+use crate::{
+    ExporterBase,
+    mp4::{ExportCodec, ExportCompression, Mp4ExportSettings},
+};
+
+pub(crate) const RED: [u8; 3] = [255, 0, 0];
+pub(crate) const BLUE: [u8; 3] = [0, 0, 255];
+pub(crate) const YELLOW: [u8; 3] = [255, 255, 0];
+pub(crate) const BACKGROUND: [u8; 3] = [40, 40, 40];
+pub(crate) const FPS: u32 = 30;
+pub(crate) const OUTPUT: (u32, u32) = (640, 360);
+
+fn yuv(rgb: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = rgb.map(f32::from);
+    let y = 16.0 + 0.183 * r + 0.614 * g + 0.062 * b;
+    let u = 128.0 - 0.101 * r - 0.339 * g + 0.439 * b;
+    let v = 128.0 + 0.439 * r - 0.399 * g - 0.040 * b;
+    [y, u, v].map(|value| value.round().clamp(0.0, 255.0) as u8)
+}
+
+pub(crate) fn write_clip(
+    path: &Path,
+    width: u32,
+    height: u32,
+    seconds: f64,
+    colour_at: impl Fn(f64) -> [u8; 3],
+) {
+    let info = VideoInfo {
+        pixel_format: Pixel::YUV420P,
+        width,
+        height,
+        time_base: Rational(1, 1_000_000),
+        frame_rate: Rational(FPS as i32, 1),
+    };
+    let mut output = ffmpeg::format::output_as(path, "mp4").unwrap();
+    let mut encoder = H264Encoder::builder(info)
+        .with_encoder_priority_override(&["libx264"])
+        .build(&mut output)
+        .unwrap();
+    output.write_header().unwrap();
+    for index in 0..(seconds * f64::from(FPS)).round() as u32 {
+        let time = f64::from(index) / f64::from(FPS);
+        let mut frame = ffmpeg::frame::Video::new(info.pixel_format, width, height);
+        for (plane, value) in yuv(colour_at(time)).into_iter().enumerate() {
+            frame.data_mut(plane).fill(value);
+        }
+        encoder
+            .queue_frame(frame, Duration::from_secs_f64(time), &mut output)
+            .unwrap();
+    }
+    encoder.flush(&mut output).unwrap();
+    output.write_trailer().unwrap();
+}
+
+pub(crate) fn write_tone(path: &Path, hertz: f32, amplitude: f32, seconds: f32) {
+    let rate = 48_000.0;
+    let frames = (rate * seconds) as usize;
+    let mut data = Vec::with_capacity(frames * 4);
+    for index in 0..frames {
+        let value = amplitude * (std::f32::consts::TAU * hertz * index as f32 / rate).sin();
+        let value = (value * f32::from(i16::MAX)) as i16;
+        data.extend(value.to_le_bytes());
+        data.extend(value.to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + data.len());
+    wav.extend(b"RIFF");
+    wav.extend((36 + data.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(48_000u32.to_le_bytes());
+    wav.extend((48_000u32 * 4).to_le_bytes());
+    wav.extend(4u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    std::fs::write(path, wav).unwrap();
+}
+
+pub(crate) struct Fixture {
+    pub dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        ffmpeg::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        write_clip(&dir.path().join("a.mp4"), 320, 180, 3.0, |_| RED);
+        write_clip(&dir.path().join("b.mp4"), 320, 180, 3.0, |time| {
+            if time < 1.0 { BLUE } else { YELLOW }
+        });
+        write_tone(&dir.path().join("a.wav"), 440.0, 0.25, 3.0);
+        write_tone(&dir.path().join("b.wav"), 1760.0, 0.25, 3.0);
+        std::fs::write(
+            dir.path().join("recording-meta.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "pretty_name": "Comparison export test",
+                "segments": [
+                    {
+                        "display": {"path": "a.mp4", "fps": FPS},
+                        "mic": {"path": "a.wav"}
+                    },
+                    {
+                        "display": {"path": "b.mp4", "fps": FPS},
+                        "mic": {"path": "b.wav"}
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let fixture = Self { dir };
+        fixture.write_config(|_| {});
+        fixture
+    }
+
+    pub fn write_config(&self, edit: impl FnOnce(&mut ProjectConfiguration)) {
+        let mut config: ProjectConfiguration = serde_json::from_value(serde_json::json!({
+            "timeline": {
+                "segments": [
+                    { "recordingSegment": 0, "start": 0.0, "end": 3.0, "timescale": 1.0 }
+                ],
+                "zoomSegments": []
+            }
+        }))
+        .unwrap();
+        config.background.source = BackgroundSource::Color {
+            value: BACKGROUND.map(u16::from),
+            alpha: 255,
+        };
+        config.background.padding = 0.0;
+        config.background.rounding = 0.0;
+        config.background.shadow = 0.0;
+        config.background.advanced_shadow = None;
+        edit(&mut config);
+        config.write(self.dir.path()).unwrap();
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.path().to_path_buf()
+    }
+}
+
+pub(crate) fn comparison_clip(
+    recording_clip: u32,
+    start: f64,
+    trim_start: f64,
+    trim_end: f64,
+) -> ComparisonClip {
+    ComparisonClip {
+        recording_clip,
+        start,
+        trim_start,
+        trim_end,
+        name: None,
+        muted: false,
+        volume: 1.0,
+    }
+}
+
+pub(crate) fn with_comparison(config: &mut ProjectConfiguration, clips: Vec<ComparisonClip>) {
+    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack {
+        clips,
+        ..Default::default()
+    });
+}
+
+pub(crate) async fn export(fixture: &Fixture, name: &str) -> PathBuf {
+    let output = fixture.dir.path().join(name);
+    let base = ExporterBase::builder(fixture.path())
+        .with_output_path(output)
+        .with_force_ffmpeg_decoder(true)
+        .build_for_mp4(Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap();
+    Mp4ExportSettings {
+        fps: FPS,
+        resolution_base: XY::new(OUTPUT.0, OUTPUT.1),
+        compression: ExportCompression::Maximum,
+        custom_bpp: None,
+        force_ffmpeg_decoder: true,
+        optimize_filesize: false,
+        codec: ExportCodec::H264,
+    }
+    .export_prepared(base, |_| true)
+    .await
+    .unwrap()
+}
+
+pub(crate) struct Decoded {
+    pub width: u32,
+    pub height: u32,
+    pub frames: Vec<(f64, Vec<u8>)>,
+}
+
+impl Decoded {
+    pub fn at(&self, time: f64) -> &[u8] {
+        let index = self
+            .frames
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (a.0 - time).abs().total_cmp(&(b.0 - time).abs()))
+            .map(|(index, _)| index)
+            .unwrap();
+        &self.frames[index].1
+    }
+
+    pub fn pixel(&self, time: f64, x: f32, y: f32) -> [u8; 3] {
+        let column = ((x * self.width as f32) as u32).min(self.width - 1);
+        let row = ((y * self.height as f32) as u32).min(self.height - 1);
+        let offset = ((row * self.width + column) * 3) as usize;
+        let frame = self.at(time);
+        [frame[offset], frame[offset + 1], frame[offset + 2]]
+    }
+}
+
+pub(crate) fn decode_video(path: &Path) -> Decoded {
+    let mut input = ffmpeg::format::input(path).unwrap();
+    let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
+    let index = stream.index();
+    let time_base = f64::from(stream.time_base());
+    let mut decoder = ffmpeg::codec::Context::from_parameters(stream.parameters())
+        .unwrap()
+        .decoder()
+        .video()
+        .unwrap();
+    let (width, height) = (decoder.width(), decoder.height());
+    let mut scaler = ffmpeg::software::scaling::Context::get(
+        decoder.format(),
+        width,
+        height,
+        ffmpeg::format::Pixel::RGB24,
+        width,
+        height,
+        ffmpeg::software::scaling::Flags::BILINEAR,
+    )
+    .unwrap();
+    let mut frames = Vec::new();
+    let mut take = |decoder: &mut ffmpeg::decoder::Video| {
+        let mut decoded = ffmpeg::frame::Video::empty();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            let mut rgb = ffmpeg::frame::Video::empty();
+            scaler.run(&decoded, &mut rgb).unwrap();
+            let stride = rgb.stride(0);
+            let data = rgb.data(0);
+            let mut packed = Vec::with_capacity((width * height * 3) as usize);
+            for row in 0..height as usize {
+                packed.extend_from_slice(&data[row * stride..row * stride + width as usize * 3]);
+            }
+            let time = decoded.pts().unwrap_or(0) as f64 * time_base;
+            frames.push((time, packed));
+        }
+    };
+    for (stream, packet) in input.packets() {
+        if stream.index() == index {
+            decoder.send_packet(&packet).unwrap();
+            take(&mut decoder);
+        }
+    }
+    decoder.send_eof().unwrap();
+    take(&mut decoder);
+    Decoded {
+        width,
+        height,
+        frames,
+    }
+}
+
+pub(crate) fn decode_audio(path: &Path) -> (u32, Vec<f32>) {
+    let mut input = ffmpeg::format::input(path).unwrap();
+    let stream = input.streams().best(ffmpeg::media::Type::Audio).unwrap();
+    let index = stream.index();
+    let mut decoder = ffmpeg::codec::Context::from_parameters(stream.parameters())
+        .unwrap()
+        .decoder()
+        .audio()
+        .unwrap();
+    let rate = decoder.rate();
+    let mut samples = Vec::new();
+    let mut take = |decoder: &mut ffmpeg::decoder::Audio| {
+        let mut frame = ffmpeg::frame::Audio::empty();
+        while decoder.receive_frame(&mut frame).is_ok() {
+            match frame.format() {
+                ffmpeg::format::Sample::F32(_) => {
+                    samples.extend_from_slice(&frame.plane::<f32>(0)[..frame.samples()])
+                }
+                ffmpeg::format::Sample::I16(_) => samples.extend(
+                    frame.plane::<i16>(0)[..frame.samples()]
+                        .iter()
+                        .map(|value| f32::from(*value) / f32::from(i16::MAX)),
+                ),
+                other => panic!("unexpected sample format {other:?}"),
+            }
+        }
+    };
+    for (stream, packet) in input.packets() {
+        if stream.index() == index {
+            decoder.send_packet(&packet).unwrap();
+            take(&mut decoder);
+        }
+    }
+    decoder.send_eof().unwrap();
+    take(&mut decoder);
+    (rate, samples)
+}
+
+pub(crate) fn tone_level(rate: u32, samples: &[f32], from: f64, to: f64, hertz: f32) -> f32 {
+    let slice = &samples[(from * f64::from(rate)) as usize..(to * f64::from(rate)) as usize];
+    let step = std::f32::consts::TAU * hertz / rate as f32;
+    let (mut real, mut imaginary) = (0.0f32, 0.0f32);
+    for (index, value) in slice.iter().enumerate() {
+        let angle = step * index as f32;
+        real += value * angle.cos();
+        imaginary += value * angle.sin();
+    }
+    2.0 * (real * real + imaginary * imaginary).sqrt() / slice.len() as f32
+}
+
+pub(crate) fn is_colour(pixel: [u8; 3], expected: [u8; 3]) -> bool {
+    pixel
+        .iter()
+        .zip(expected)
+        .all(|(actual, expected)| (i32::from(*actual) - i32::from(expected)).abs() < 60)
+}
+
+const STACK: usize = 32 * 1024 * 1024;
+
+fn run(future: impl std::future::Future<Output = ()> + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(STACK)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(future);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_project_without_a_comparison_track_exports_its_clip_full_frame() {
+    run(async {
+        let fixture = Fixture::new();
+        let video = decode_video(&export(&fixture, "plain.mp4").await);
+        for (x, y) in [(0.05, 0.05), (0.5, 0.5), (0.95, 0.95), (0.7, 0.3)] {
+            assert!(
+                is_colour(video.pixel(1.0, x, y), RED),
+                "({x}, {y}) is {:?}",
+                video.pixel(1.0, x, y)
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn side_by_side_shows_the_first_video_left_and_the_comparison_right() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_comparison(config, vec![comparison_clip(1, 0.5, 0.0, 1.0)]);
+        });
+        let video = decode_video(&export(&fixture, "side-by-side.mp4").await);
+
+        for time in [0.2, 1.0, 2.0] {
+            assert!(
+                is_colour(video.pixel(time, 0.25, 0.5), RED),
+                "left at {time}: {:?}",
+                video.pixel(time, 0.25, 0.5)
+            );
+        }
+        assert!(
+            is_colour(video.pixel(1.0, 0.75, 0.5), BLUE),
+            "right during the comparison: {:?}",
+            video.pixel(1.0, 0.75, 0.5)
+        );
+        for time in [0.2, 1.8] {
+            assert!(
+                is_colour(video.pixel(time, 0.75, 0.5), BACKGROUND),
+                "right at {time} where the comparison is not playing: {:?}",
+                video.pixel(time, 0.75, 0.5)
+            );
+        }
+        assert!(
+            is_colour(video.pixel(1.0, 0.5, 0.5), BACKGROUND),
+            "the gap between the halves shows the background: {:?}",
+            video.pixel(1.0, 0.5, 0.5)
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_trimmed_comparison_clip_plays_from_its_trim_start() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_comparison(config, vec![comparison_clip(1, 0.0, 1.0, 2.0)]);
+        });
+        let video = decode_video(&export(&fixture, "trimmed.mp4").await);
+        assert!(
+            is_colour(video.pixel(0.3, 0.75, 0.5), YELLOW),
+            "{:?}",
+            video.pixel(0.3, 0.75, 0.5)
+        );
+        assert!(
+            is_colour(video.pixel(1.5, 0.75, 0.5), BACKGROUND),
+            "{:?}",
+            video.pixel(1.5, 0.75, 0.5)
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn the_export_carries_only_the_first_videos_sound() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_comparison(config, vec![comparison_clip(1, 0.0, 0.0, 2.0)]);
+        });
+        let (rate, samples) = decode_audio(&export(&fixture, "sound.mp4").await);
+        let first = tone_level(rate, &samples, 0.5, 1.5, 440.0);
+        let second = tone_level(rate, &samples, 0.5, 1.5, 1760.0);
+        assert!(first > 0.1, "the first video's tone is {first}");
+        assert!(second < 0.02, "the comparison's tone is {second}");
+    });
+}

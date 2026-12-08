@@ -2,8 +2,9 @@ use frameever_project::{
     ClipOffsets, ClipTransitionType, ProjectConfiguration, TimelineFrameMapping, XY,
 };
 use frameever_rendering::{
-    DecodedFrame, DecodedSegmentFrames, PrecomputedCursorTimeline, ProjectUniforms,
-    RecordingSegmentDecoders, RenderVideoConstants, ZoomTransformTimeline,
+    ComparisonFetch, ComparisonTarget, DecodedFrame, DecodedSegmentFrames,
+    PrecomputedCursorTimeline, ProjectUniforms, RecordingSegmentDecoders, RenderVideoConstants,
+    ZoomTransformTimeline, comparison_target, fetch_comparison,
 };
 use frameever_utils::operation_diagnostics::{Field, Operation};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -464,6 +465,12 @@ struct PrefetchDecodeRequest {
     hide_camera: bool,
     is_initial: bool,
     transition: Option<TransitionDecodeRequest>,
+    comparison: Option<ComparisonDecodeRequest>,
+}
+
+struct ComparisonDecodeRequest {
+    decoders: RecordingSegmentDecoders,
+    target: ComparisonTarget,
 }
 
 type PrefetchDecodeResult = (
@@ -485,9 +492,10 @@ async fn decode_prefetched_frame(request: PrefetchDecodeRequest) -> PrefetchDeco
         hide_camera,
         is_initial,
         transition,
+        comparison,
     } = request;
     let primary = async {
-        if is_initial {
+        let mut frames = if is_initial {
             decoders
                 .get_frames_initial(segment_time as f32, !hide_camera, true, offsets)
                 .await
@@ -495,7 +503,17 @@ async fn decode_prefetched_frame(request: PrefetchDecodeRequest) -> PrefetchDeco
             decoders
                 .get_frames(segment_time as f32, !hide_camera, true, offsets)
                 .await
+        }?;
+        if let Some(comparison) = comparison {
+            let how = if is_initial {
+                ComparisonFetch::Initial
+            } else {
+                ComparisonFetch::Playback
+            };
+            frames.comparison =
+                fetch_comparison(comparison.target, &comparison.decoders, how).await;
         }
+        Some(frames)
     };
     let transition = async {
         let transition = transition?;
@@ -860,6 +878,15 @@ impl Playback {
                             &prefetch_segment_medias,
                             prefetch_time,
                         );
+                        let comparison = comparison_target(&cached_project, prefetch_time)
+                            .and_then(|target| {
+                                prefetch_segment_medias
+                                    .get(target.recording_clip as usize)
+                                    .map(|media| ComparisonDecodeRequest {
+                                        decoders: media.decoders.clone(),
+                                        target,
+                                    })
+                            });
 
                         if let Ok(mut in_flight_guard) = prefetch_in_flight.write() {
                             in_flight_guard.insert(frame_num);
@@ -875,6 +902,7 @@ impl Playback {
                             hide_camera,
                             is_initial,
                             transition,
+                            comparison,
                         })));
                     }
 
@@ -2362,6 +2390,7 @@ mod tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
+            comparison: None,
         }
     }
 

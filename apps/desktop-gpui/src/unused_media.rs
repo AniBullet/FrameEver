@@ -57,8 +57,8 @@ impl Request {
             return None;
         }
         let mut used = vec![false; count];
-        for clip in &timeline.segments {
-            if let Some(used) = used.get_mut(clip.recording_clip as usize) {
+        for recording in played_recordings(timeline) {
+            if let Some(used) = used.get_mut(recording as usize) {
                 *used = true;
             }
         }
@@ -87,6 +87,21 @@ impl Request {
     pub(crate) fn from_probes(probes: Vec<SegmentProbe>) -> Self {
         Self { probes }
     }
+}
+
+fn played_recordings(
+    timeline: &frameever_project::TimelineConfiguration,
+) -> impl Iterator<Item = u32> + '_ {
+    timeline
+        .segments
+        .iter()
+        .map(|clip| clip.recording_clip)
+        .chain(
+            timeline
+                .comparison
+                .iter()
+                .flat_map(|track| track.clips.iter().map(|clip| clip.recording_clip)),
+        )
 }
 
 fn keep_blank_canvas(used: &mut [bool], blank: bool) {
@@ -468,9 +483,9 @@ pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan,
         .filter(|timeline| !timeline.segments.is_empty())
         .ok_or(Skip::NoTimeline)?;
     let mut used = vec![false; count];
-    for clip in &timeline.segments {
+    for recording in played_recordings(timeline) {
         *used
-            .get_mut(clip.recording_clip as usize)
+            .get_mut(recording as usize)
             .ok_or(Skip::ClipOutOfRange)? = true;
     }
     keep_blank_canvas(&mut used, inner.blank);
@@ -570,6 +585,12 @@ pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan,
         for clip in &mut timeline.segments {
             clip.recording_clip =
                 remap_index(clip.recording_clip, &removed).ok_or(Skip::Invalid)?;
+        }
+        if let Some(comparison) = timeline.comparison.as_mut() {
+            for clip in &mut comparison.clips {
+                clip.recording_clip =
+                    remap_index(clip.recording_clip, &removed).ok_or(Skip::Invalid)?;
+            }
         }
     }
     new_config

@@ -511,6 +511,7 @@ mod tests {
                     image_segments: Vec::new(),
                     shape_segments: Vec::new(),
                     camera3d_segments: Vec::new(),
+                    comparison: None,
                 }),
                 clips: (0..count)
                     .map(|index| ClipConfiguration {

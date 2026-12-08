@@ -927,6 +927,7 @@ mod fixture {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
             }),
             clips: vec![ClipConfiguration {
                 index: 0,

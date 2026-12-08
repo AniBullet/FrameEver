@@ -16,6 +16,8 @@ use crate::DisplayNotch;
 #[cfg(test)]
 mod clip_transition_tests;
 #[cfg(test)]
+mod saved_before_comparison_tests;
+#[cfg(test)]
 mod saved_before_input_display_tests;
 
 #[derive(Type, Serialize, Deserialize, Clone, Debug, Default)]
@@ -1312,6 +1314,21 @@ pub fn clamp_timeline_to_sources(project: &mut ProjectConfiguration, recording_d
             segment.end = duration.max(segment.start);
         }
     }
+    for clip in timeline
+        .comparison
+        .iter_mut()
+        .flat_map(|track| track.clips.iter_mut())
+    {
+        let Some(&duration) = recording_durations.get(clip.recording_clip as usize) else {
+            continue;
+        };
+        if duration.is_finite()
+            && duration > 0.0
+            && clip.trim_end > duration + MAX_CLIP_OVERRUN_SECS
+        {
+            clip.trim_end = duration.max(clip.trim_start);
+        }
+    }
 }
 
 // Clip speeds are 0.25x to 8x in the editor. A damaged project's zero,
@@ -2323,6 +2340,8 @@ pub struct TimelineConfiguration {
     // easy to second-guess, and the editor TypeScript hardcodes this name.
     #[serde(default, rename = "camera3dSegments")]
     pub camera3d_segments: Vec<Camera3DSegment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::ComparisonTrack>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4412,6 +4431,7 @@ mod tests {
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
         }
     }
 
@@ -5917,6 +5937,7 @@ mod tests {
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
             }),
             ..Default::default()
         };
@@ -6027,6 +6048,7 @@ mod tests {
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
             }),
             ..Default::default()
         };

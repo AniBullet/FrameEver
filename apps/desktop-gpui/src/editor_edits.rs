@@ -376,7 +376,7 @@ pub fn min_segment_duration(kind: TrackKind, secs_per_pixel: f64) -> f64 {
     let (seconds, pixels): (f64, f64) = match kind {
         TrackKind::Clip => (1., 100.),
         TrackKind::Zoom => (1., 40.),
-        TrackKind::Scene => (1., 80.),
+        TrackKind::Scene | TrackKind::Comparison => (1., 80.),
         TrackKind::ThreeD => (1., 40.),
         TrackKind::Text | TrackKind::Style | TrackKind::Image => (1., 80.),
         TrackKind::Mask => (1., 80.),
@@ -516,6 +516,34 @@ pub fn audio_trim_start_bounds(segment: &AudioTrackSegment, bounds: DragBounds) 
     DragBounds {
         min,
         max: bounds.max.max(segment.start).max(min),
+    }
+}
+
+pub fn comparison_trim_start_bounds(
+    clip: &frameever_project::ComparisonClip,
+    bounds: DragBounds,
+) -> DragBounds {
+    let min = bounds.min.max(clip.start - clip.trim_start);
+    DragBounds {
+        min,
+        max: bounds.max.max(clip.start).max(min),
+    }
+}
+
+pub fn comparison_trim_end_bounds(
+    clip: &frameever_project::ComparisonClip,
+    source_duration: Option<f64>,
+    bounds: DragBounds,
+) -> DragBounds {
+    let min = bounds.min.min(clip.end());
+    let max = source_duration
+        .filter(|duration| *duration > 0.)
+        .map_or(bounds.max, |duration| {
+            bounds.max.min(clip.start + duration - clip.trim_start)
+        });
+    DragBounds {
+        min,
+        max: max.max(min),
     }
 }
 
@@ -781,6 +809,33 @@ fn uuid_like() -> u64 {
         .finish()
 }
 
+impl TrackSegmentOps for frameever_project::ComparisonClip {
+    fn trim_start_to(&mut self, value: f64) {
+        let moved = (value - self.start).min(self.duration());
+        let trim_start = (self.trim_start + moved).max(0.);
+        self.start += trim_start - self.trim_start;
+        self.trim_start = trim_start;
+    }
+    fn start(&self) -> f64 {
+        self.start
+    }
+    fn end(&self) -> f64 {
+        frameever_project::ComparisonClip::end(self)
+    }
+    fn set_start(&mut self, value: f64) {
+        self.start = value;
+    }
+    fn set_end(&mut self, value: f64) {
+        self.trim_end = self.trim_start + (value - self.start).max(0.);
+    }
+    fn split_tail(&self, at: f64) -> Self {
+        let mut tail = self.clone();
+        tail.start = self.start + at;
+        tail.trim_start = self.trim_start + at;
+        tail
+    }
+}
+
 /// `sortTrackSegments` (`ED/timelineTracks.ts:13-21`): by lane, then start,
 /// then end. Run after every mutation that can move a segment, exactly where
 /// the source runs it.
@@ -876,6 +931,14 @@ macro_rules! with_track {
                 let $segments = &mut $timeline.scene_segments;
                 $body
             }
+            TrackKind::Comparison => {
+                let mut none = Vec::new();
+                let $segments = match &mut $timeline.comparison {
+                    Some(track) => &mut track.clips,
+                    None => &mut none,
+                };
+                $body
+            }
             TrackKind::ThreeD => {
                 let $segments = &mut $timeline.camera3d_segments;
                 $body
@@ -931,6 +994,10 @@ pub fn segment_count(timeline: &TimelineConfiguration, kind: TrackKind) -> usize
         TrackKind::Clip => timeline.segments.len(),
         TrackKind::Zoom => timeline.zoom_segments.len(),
         TrackKind::Scene => timeline.scene_segments.len(),
+        TrackKind::Comparison => timeline
+            .comparison
+            .as_ref()
+            .map_or(0, |track| track.clips.len()),
         TrackKind::ThreeD => timeline.camera3d_segments.len(),
         TrackKind::Style => timeline.style_segments.len(),
         TrackKind::Image => timeline.image_segments.len(),
@@ -2050,6 +2117,7 @@ pub fn ensure_timeline(project: &mut ProjectConfiguration, clip_display_duration
         keyboard_segments: Vec::new(),
         audio_segments: Vec::new(),
         camera3d_segments: Vec::new(),
+        comparison: None,
         style_segments: Vec::new(),
         image_segments: Vec::new(),
         shape_segments: Vec::new(),

@@ -1,5 +1,7 @@
 pub mod audio;
 pub mod audio_project;
+#[cfg(test)]
+mod comparison_tests;
 pub mod compress;
 pub mod estimates;
 pub mod gif;
@@ -413,6 +415,7 @@ pub fn synthesize_default_timeline(
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
         });
     }
 }
@@ -456,6 +459,7 @@ pub fn make_cursor_only_project(mut project_config: ProjectConfiguration) -> Pro
     project_config.input_display = None;
 
     if let Some(timeline) = project_config.timeline.as_mut() {
+        timeline.comparison = None;
         timeline.mask_segments.clear();
         timeline.image_segments.clear();
         for style in &mut timeline.style_segments {
@@ -614,6 +618,25 @@ mod cursor_only_tests {
         };
 
         assert!(make_cursor_only_project(project).input_display.is_none());
+    }
+
+    #[test]
+    fn cursor_only_leaves_out_the_comparison_track() {
+        let project = ProjectConfiguration {
+            timeline: Some(
+                serde_json::from_value(serde_json::json!({
+                    "segments": [], "zoomSegments": [],
+                    "comparison": { "clips": [
+                        { "recordingSegment": 1, "start": 0.0, "trimStart": 0.0, "trimEnd": 2.0 }
+                    ] }
+                }))
+                .expect("timed configuration"),
+            ),
+            ..Default::default()
+        };
+
+        let cursor_only = make_cursor_only_project(project);
+        assert!(cursor_only.timeline.expect("timeline").comparison.is_none());
     }
 
     #[test]

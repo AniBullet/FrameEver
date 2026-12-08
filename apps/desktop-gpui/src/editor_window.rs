@@ -79,6 +79,7 @@ use crate::{
 
 mod blank_start;
 mod chapter_marks;
+mod comparison;
 mod frame;
 mod loading;
 mod scenes;
@@ -691,6 +692,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
             style_segments: Vec::new(),
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
@@ -2857,6 +2859,11 @@ impl EditorWindow {
     fn rebuild_timeline(&mut self, cx: &mut Context<Self>) {
         dismiss_indexed_sidebar_menu(&mut self.sidebar.menu);
         self.close_stale_transition_popover();
+        self.tracks.comparison = self
+            .project
+            .timeline
+            .as_ref()
+            .is_some_and(|timeline| timeline.comparison.is_some());
         let mic = std::mem::take(&mut self.timeline.mic_waveforms);
         let system = std::mem::take(&mut self.timeline.system_waveforms);
         let waveform_paths = self.timeline.waveform_paths.clone();
@@ -3427,6 +3434,7 @@ impl EditorWindow {
         self.project = config;
         self.preview_comparing = false;
         let restored = TrackLanes::from_project(&self.project, self.has_camera);
+        self.tracks.comparison = restored.comparison;
         self.tracks.caption = restored.caption;
         self.tracks.keyboard = restored.keyboard;
         self.synchronize_caption_track(false);
@@ -5440,6 +5448,9 @@ impl EditorWindow {
                 } else if kind == TrackKind::Audio {
                     cx.stop_propagation();
                     self.open_audio_picker(lane, cx);
+                } else if kind == TrackKind::Comparison {
+                    cx.stop_propagation();
+                    self.open_comparison_menu(event.position, press_time, false, cx);
                 } else if kind == TrackKind::Caption {
                     cx.stop_propagation();
                     let length = (1.0_f64).max(secs_per_pixel * 80.);
@@ -5529,6 +5540,20 @@ impl EditorWindow {
         } else {
             None
         };
+        let comparison_clip = if kind == TrackKind::Comparison {
+            self.project
+                .timeline
+                .as_ref()
+                .and_then(|timeline| timeline.comparison.as_ref())
+                .and_then(|track| track.clips.get(index))
+        } else {
+            None
+        };
+        let comparison_source_duration = comparison_clip.and_then(|clip| {
+            self.clip_display_durations
+                .get(clip.recording_clip as usize)
+                .copied()
+        });
         let kind_of_drag = match (kind, hit) {
             // The clip's handles: recording-domain, no promotion threshold, no
             // selection on release.
@@ -5547,9 +5572,13 @@ impl EditorWindow {
                 let bounds = edits::trim_start_bounds(segments, lane, index, min, total);
                 Some(DragKind::TrimStart {
                     start,
-                    bounds: audio_segment.map_or(bounds, |segment| {
-                        edits::audio_trim_start_bounds(segment, bounds)
-                    }),
+                    bounds: if let Some(clip) = comparison_clip {
+                        edits::comparison_trim_start_bounds(clip, bounds)
+                    } else {
+                        audio_segment.map_or(bounds, |segment| {
+                            edits::audio_trim_start_bounds(segment, bounds)
+                        })
+                    },
                 })
             }
             (_, Hit::Handle { start: false, .. }) => {
@@ -5557,9 +5586,13 @@ impl EditorWindow {
                 let bounds = edits::trim_end_bounds(segments, lane, index, min, total);
                 Some(DragKind::TrimEnd {
                     end,
-                    bounds: audio_segment.map_or(bounds, |segment| {
-                        edits::audio_trim_end_bounds(segment, bounds)
-                    }),
+                    bounds: if let Some(clip) = comparison_clip {
+                        edits::comparison_trim_end_bounds(clip, comparison_source_duration, bounds)
+                    } else {
+                        audio_segment.map_or(bounds, |segment| {
+                            edits::audio_trim_end_bounds(segment, bounds)
+                        })
+                    },
                 })
             }
             (_, Hit::Body { .. }) => Some(DragKind::Move {
@@ -9415,6 +9448,12 @@ impl EditorWindow {
                 self.tracks.keyboard = next;
             }
             TrackKind::Scene => self.tracks.scene = next,
+            TrackKind::Comparison => {
+                if next {
+                    self.add_comparison_track(window, cx);
+                }
+                return;
+            }
             // Showing the lane is all the tile does: an empty lane draws its
             // own two openings, and hiding one that has shots keeps them.
             TrackKind::ThreeD => self.tracks.three_d = next,
@@ -9473,6 +9512,7 @@ impl EditorWindow {
                 self.add_overlay_segment(kind, window, cx);
             }
             TrackKind::Shape => self.add_shape_at_playhead(window, cx),
+            TrackKind::Comparison => self.add_comparison_track(window, cx),
             _ => {}
         }
         cx.notify();
@@ -13172,6 +13212,7 @@ impl EditorWindow {
                 TrackKind::Zoom | TrackKind::ThreeD | TrackKind::Scene => {
                     (!model.segments(kind).is_empty()).then_some(t!("Clear all"))
                 }
+                TrackKind::Comparison => Some(t!("Remove track")),
             };
             rows = rows.child(
                 div()
@@ -13216,7 +13257,10 @@ impl EditorWindow {
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             if f32::from(event.position.x) < timeline::content_left() {
-                                if can_reorder {
+                                if kind == TrackKind::Comparison {
+                                    let start = this.playhead;
+                                    this.open_comparison_menu(event.position, start, true, cx);
+                                } else if can_reorder {
                                     this.begin_lane_reorder(track_row, event.position, window, cx);
                                 } else {
                                     this.select_lane_header(kind, lane, cx);
@@ -13654,6 +13698,9 @@ impl EditorWindow {
                                                 | TrackKind::ThreeD
                                                 | TrackKind::Scene => {
                                                     this.clear_track_segments(kind, window, cx);
+                                                }
+                                                TrackKind::Comparison => {
+                                                    this.remove_comparison_track(window, cx);
                                                 }
                                                 TrackKind::Clip => {}
                                             }
@@ -15336,6 +15383,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
                 style_segments: Vec::new(),
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
@@ -15454,6 +15502,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
                 style_segments: Vec::new(),
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
@@ -15746,6 +15795,7 @@ mod tests {
                     edits::default_camera3d_segment(0.0, 2.0),
                     edits::default_camera3d_segment(2.0, 4.0),
                 ],
+                comparison: None,
             }),
             ..Default::default()
         };
@@ -16637,6 +16687,7 @@ mod tests {
             ],
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
         }
     }
 

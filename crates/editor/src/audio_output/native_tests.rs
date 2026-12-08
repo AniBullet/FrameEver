@@ -432,6 +432,7 @@ fn preparing_test_sources(
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
             transitions: Vec::new(),
         }),
         clips: vec![frameever_project::ClipConfiguration::default()],

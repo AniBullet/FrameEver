@@ -387,7 +387,7 @@ async fn render_source_frame(
         .iter()
         .find(|v| v.index == segment.recording_clip);
 
-    let segment_frames = segment_media
+    let mut segment_frames = segment_media
         .decoders
         .get_frames(
             segment_time as f32,
@@ -397,6 +397,15 @@ async fn render_source_frame(
         )
         .await
         .ok_or_else(|| ExportError::Other("Failed to decode frame".to_string()))?;
+    if !cursor_only {
+        segment_frames.comparison = frameever_rendering::decode_comparison(
+            project_config,
+            frame_time,
+            |clip| segments.get(clip as usize).map(|media| media.decoders),
+            frameever_rendering::ComparisonFetch::Export { initial: true },
+        )
+        .await;
+    }
 
     let frame_number = (frame_time * fps as f64).floor() as u32;
 

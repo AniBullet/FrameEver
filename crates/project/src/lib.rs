@@ -2,6 +2,7 @@ mod animated_gradient;
 mod audio_only;
 pub mod auto_zoom;
 mod caption_timing;
+mod comparison;
 mod configuration;
 pub mod cursor;
 pub mod filler_words;
@@ -18,6 +19,7 @@ pub use caption_timing::{
     MAX_CAPTION_WORD_DURATION, caption_text_from_words, derive_caption_track_segments,
     held_tail_clip, is_cjk, is_cjk_punctuation, source_caption_id, synchronize_captions,
 };
+pub use comparison::*;
 pub use configuration::*;
 pub use cursor::*;
 pub use input_display::{InputDisplay, InputDisplayStyle};

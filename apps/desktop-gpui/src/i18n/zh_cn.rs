@@ -40,6 +40,8 @@ pub static CONTEXTUAL: &[(&str, &str, &str)] = &[
     ("segment noun", "text", "文本"),
     ("segment noun", "scene", "场景"),
     ("segment noun", "3D", "3D"),
+    ("segment noun", "comparison clip", "对比片段"),
+    ("track", "Compare", "对比轨"),
     ("library menu", "View", "视图"),
     ("text align", "Left", "靠左"),
     ("screenshot tool", "Spotlight", "聚光灯"),

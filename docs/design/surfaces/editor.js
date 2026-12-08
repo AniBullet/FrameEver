@@ -23,6 +23,7 @@ Object.assign(window.FRAMEEVER_ICONS, {
 		'<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
 	mask: '<rect width="18" height="18" x="3" y="3" rx="2" stroke-dasharray="3 3"/>',
 	bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+	move: '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
 });
 
 const glyphs = {
@@ -797,6 +798,22 @@ groups.background = () => [
 	gr("Blur", "模糊", [sl("bgBlur", "Background blur", "背景模糊", 0, 100, 0)]),
 ];
 
+const audioBase = groups.audio;
+groups.audio = () =>
+	cmpOn()
+		? [
+				gr("Clip track", "片段轨", [
+					tg("cmpMuteA", "Mute", "静音"),
+					sl("cmpVolA", "Volume", "音量", 0, 200, 100, "%"),
+				]),
+				gr("Comparison track", "对比轨", [
+					tg("cmpMuteB", "Mute", "静音", true),
+					sl("cmpVolB", "Volume", "音量", 0, 200, 100, "%"),
+				]),
+				...audioBase(),
+			]
+		: audioBase();
+
 const timing = [
 	{ t: "kv", en: "Start", zh: "开始", v: "0:18.2" },
 	{ t: "kv", en: "End", zh: "结束", v: "0:34.0" },
@@ -994,10 +1011,61 @@ const SEL = {
 			]),
 		],
 	},
+	cmplay: {
+		en: "Comparison layout",
+		zh: "对比布局",
+		g: () => {
+			const kind = S.cmp.layouts[S.sel.i].kind;
+			return [
+				gr("Layout", "布局", [
+					{ t: "cmpkinds" },
+					...(kind === 2
+						? [sl("cmpSize", "Inset size", "画中画大小", 15, 50, 30, "%")]
+						: kind <= 3
+							? [sl("cmpDiv", "Divider", "分隔线", 10, 90, 50, "%")]
+							: []),
+					...(kind === 2 ? [{ t: "cmpcorner" }] : []),
+					sl("cmpI", "Transition in", "入场过渡", 0, 2, 0.3, " s", 0.05),
+					sl("cmpO", "Transition out", "出场过渡", 0, 2, 0.3, " s", 0.05),
+				]),
+				cmpFraming("a"),
+				cmpFraming("b"),
+			];
+		},
+	},
+	cmpclip: {
+		en: "Comparison clip",
+		zh: "对比片段",
+		g: () => {
+			const c = S.cmp.clips[S.sel.i];
+			return [
+				gr("Clip", "片段", [
+					{ t: "kv", en: "Source", zh: "来源", v: pick(c.l[0], c.l[1]) },
+					{ t: "kv", en: "Start", zh: "开始", v: fmt(c.s) },
+					{ t: "kv", en: "End", zh: "结束", v: fmt(c.e) },
+					{ t: "kv", en: "Duration", zh: "时长", v: `${c.e - c.s} s` },
+				]),
+				gr("Audio", "音频", [
+					tg("cmpClipMute", "Mute", "静音", true),
+					sl("cmpClipVol", "Volume", "音量", 0, 200, 100, "%"),
+				]),
+			];
+		},
+	},
 	scene: {
 		en: "Scene",
 		zh: "场景",
 		g: () => [
+			...(cmpOn() && S.cmp.layouts.some((x) => x.s < 190 && x.e > 150)
+				? [
+						gr("Comparison", "对比", [
+							nt(
+								"A comparison layout is active here, so the camera is drawn as in Default.",
+								"这里有对比布局生效，摄像头按默认场景绘制。",
+							),
+						]),
+					]
+				: []),
 			gr("Camera layout", "摄像头布局", [
 				ti(
 					"scL",
@@ -1361,6 +1429,9 @@ const S = {
 	exDrawn: false,
 	noClips: false,
 	blank: false,
+	cmp: null,
+	cmpHov: null,
+	menuAt: null,
 	slate: false,
 	slateState: "idle",
 	bc: [],
@@ -1438,6 +1509,166 @@ const percent = (value, min, max) =>
 	((Number(value) - Number(min)) / (Number(max) - Number(min))) * 100;
 S.sp.def = S.sp.list[0];
 const inspected = () => (S.sel && S.sel.track !== "video" ? S.sel : null);
+
+const CMP_KINDS = O(
+	["Side by side", "并排"],
+	["Top and bottom", "上下"],
+	["Picture in picture", "画中画"],
+	["Wipe", "擦除"],
+	["Main only", "仅主轨"],
+	["Comparison only", "仅对比"],
+);
+const CMP_TIPS = O(
+	["Two panes, split at the divider", "两个画面以分隔线为界左右排开"],
+	["Two panes, one above the other", "两个画面上下排开"],
+	["Comparison in a corner over Main", "对比画面放在主轨上方的一角"],
+	["One frame, split at the divider", "同一画面以分隔线为界"],
+	["Main alone, full frame", "只显示主轨，占满画面"],
+	["Comparison alone, full frame", "只显示对比，占满画面"],
+);
+const CMP_CORNERS = O(
+	["Top left", "左上"],
+	["Top right", "右上"],
+	["Bottom left", "左下"],
+	["Bottom right", "右下"],
+);
+const cmpSample = () => ({
+	clips: [{ s: 30, e: 190, l: ["Product demo 2", "Product demo 2"] }],
+	layouts: [
+		{ s: 0, e: 30, kind: 4 },
+		{ s: 60, e: 90, kind: 1 },
+		{ s: 90, e: 120, kind: 3 },
+		{ s: 120, e: 150, kind: 2 },
+		{ s: 150, e: 175, kind: 5 },
+	],
+});
+const sceneB = scene
+	.replaceAll("#F2F1EC", "#EAF1EE")
+	.replaceAll("#D9D6CB", "#CBDCD3")
+	.replaceAll("#E2725B", "#4B7F6B")
+	.replaceAll("#3E7CB1", "#E0B04C");
+const cmpScene = (half) => (half === "b" ? sceneB : scene);
+const cmpOn = () => Boolean(S.cmp) && !S.audioOnly;
+const cmpLayoutAt = (t) => S.cmp.layouts.find((x) => t >= x.s && t < x.e);
+const cmpHasB = (t) => S.cmp.clips.some((c) => t >= c.s && t < c.e);
+const cmpParams = () => ({
+	d: S.v.cmpDiv ?? 50,
+	size: S.v.cmpSize ?? 30,
+	corner: S.v.cmpCorner ?? 1,
+	fit: [(S.v.cmpFa ?? 0) === 1, (S.v.cmpFb ?? 0) === 1],
+	zoom: [(S.v.cmpZa ?? 100) / 100, (S.v.cmpZb ?? 100) / 100],
+});
+const cmpRects = (kind, p) => {
+	const full = { l: 0, t: 0, w: 100, h: 100, o: 1 };
+	const gap = 1.6;
+	const gapV = (gap * 16) / 9;
+	if (kind === 0)
+		return {
+			a: { ...full, w: p.d - gap / 2 },
+			b: { ...full, l: p.d + gap / 2, w: 100 - p.d - gap / 2 },
+			bar: "v",
+		};
+	if (kind === 1)
+		return {
+			a: { ...full, h: p.d - gapV / 2 },
+			b: { ...full, t: p.d + gapV / 2, h: 100 - p.d - gapV / 2 },
+			bar: "h",
+		};
+	if (kind === 2) {
+		const mx = 3;
+		const my = (mx * 16) / 9;
+		return {
+			a: full,
+			b: {
+				l: p.corner % 2 ? 100 - p.size - mx : mx,
+				t: p.corner < 2 ? my : 100 - p.size - my,
+				w: p.size,
+				h: p.size,
+				o: 1,
+			},
+			bar: "",
+		};
+	}
+	if (kind === 3)
+		return {
+			a: full,
+			b: { ...full, clip: `inset(0 0 0 ${p.d}%)` },
+			bar: "v",
+		};
+	if (kind === 4) return { a: full, b: { ...full, o: 0 }, bar: "" };
+	return { a: { ...full, o: 0 }, b: full, bar: "" };
+};
+const cmpPlace = (root, kind, p, state) => {
+	const f = cmpRects(kind, p);
+	if (kind === 3 && state.empty[1])
+		f.a = { ...f.a, clip: `inset(0 ${100 - p.d}% 0 0)` };
+	["a", "b"].forEach((half, i) => {
+		const el = root.querySelector(`.cp.${half}`);
+		const r = f[half];
+		el.style.left = `${r.l}%`;
+		el.style.top = `${r.t}%`;
+		el.style.width = `${r.w}%`;
+		el.style.height = `${r.h}%`;
+		el.style.opacity = r.o;
+		el.style.pointerEvents = r.o ? "auto" : "none";
+		el.querySelector(".cp-in").style.clipPath = r.clip ?? "inset(0 0 0 0%)";
+		el.classList.toggle("empty", state.empty[i]);
+		el.classList.toggle("hov", state.hov === half);
+		el.classList.toggle("fit", p.fit[i]);
+		el.classList.toggle("cover", kind === 3 && half === "b");
+		const svg = el.querySelector("svg");
+		svg?.setAttribute(
+			"preserveAspectRatio",
+			p.fit[i] ? "xMidYMid meet" : "xMidYMid slice",
+		);
+		if (svg) svg.style.transform = `scale(${p.zoom[i]})`;
+	});
+	const bar = root.querySelector(".cmp-div");
+	bar.className = `cmp-div ${state.empty[1] ? "" : f.bar}`;
+	if (f.bar === "v") {
+		bar.style.left = `${p.d}%`;
+		bar.style.top = "0";
+	} else if (f.bar === "h") {
+		bar.style.top = `${p.d}%`;
+		bar.style.left = "0";
+	}
+};
+const cmpApply = () => {
+	const root = document.getElementById("cmp");
+	if (!root || !cmpOn()) return;
+	const lay = cmpLayoutAt(S.t);
+	cmpPlace(root, lay ? lay.kind : 0, cmpParams(), {
+		empty: [!clips().length, !cmpHasB(S.t)],
+		hov: S.cmpHov,
+	});
+};
+const cmpName = (half) =>
+	half === "a" ? L("Main", "主轨") : L("Comparison", "对比");
+const cmpAdd = (m) =>
+	`<div class="cp-add"><div class="menu-anchor"><button class="btn primary" data-act="menu" data-m="${m}" data-where="pane">${icon("plus")}${L("Add clip", "添加片段")}</button>${m === "addclips" ? addClipsMenu() : ""}</div></div>`;
+const cmpPane = (half, add = "") =>
+	`<div class="cp ${half}" title="${pick("Drag to reframe, scroll to zoom", "拖动调整取景，滚轮缩放")}"><div class="cp-in">${cmpScene(half)}</div><span class="cp-chip">${icon("move")}${cmpName(half)}</span>${add}</div>`;
+const cmpLayer = (id = "", add = false) =>
+	`<div class="cmp" ${id ? `id="${id}"` : ""}>${cmpPane("a", add && !clips().length ? cmpAdd("addclips") : "")}${cmpPane("b", add && !S.cmp.clips.length ? cmpAdd("cmpadd") : "")}<i class="cmp-div"><b>${icon("arrow-left-right")}</b></i></div>`;
+const cmpGlyph = (kind) =>
+	`<span class="lg k${kind}"><i></i><i></i></span>`;
+const cmpFraming = (half) =>
+	gr(
+		half === "a" ? "Main framing" : "Comparison framing",
+		half === "a" ? "主轨取景" : "对比取景",
+		[
+			sg(`cmpF${half}`, O(["Fill", "填充"], ["Fit", "适应"])),
+			sl(`cmpZ${half}`, "Zoom", "缩放", 100, 300, 100, "%"),
+			bt("Reset framing", "重置取景", ["cmp-reset", half]),
+		],
+	);
+const addCmpClip = (l) => {
+	const last = S.cmp.clips.at(-1);
+	const s = Math.min(TOTAL - 5, last ? last.e : Math.round(S.t));
+	S.cmp.clips.push({ s, e: Math.min(TOTAL, s + 60), l });
+	S.sel = { track: "cmpclip", i: S.cmp.clips.length - 1 };
+	S.side = "style";
+};
 const tx = () => TX[FE.state.lang === "en" ? "en" : "zh"];
 const txRange = () =>
 	S.tx.sel
@@ -1601,6 +1832,12 @@ const row = (c) => {
 			return `<div class="f"><span>${L(c.en, c.zh)}</span><div class="ctl tnum">0 ms <button class="ib">−10</button><button class="ib">+10</button></div></div>`;
 		case "stops":
 			return `<div class="f full"><span>${L("Colours, 2 to 5 stops", "颜色，2 到 5 个色标")}</span><div class="ctl"><div class="tile" style="width:100%;min-height:20px;padding:0;background:linear-gradient(90deg,#4785ff,#ff4766,#ffd400)"></div></div></div>`;
+		case "cmpkinds": {
+			const kind = S.cmp.layouts[S.sel.i].kind;
+			return `<div class="tiles">${CMP_KINDS.map((o, i) => `<button class="tile ${kind === i ? "on" : ""}" data-act="cmp-kind" data-v="${i}" title="${pick(...CMP_TIPS[i])}">${cmpGlyph(i)}${L(o[0], o[1])}</button>`).join("")}</div>`;
+		}
+		case "cmpcorner":
+			return `<div class="f"><span>${L("Corner", "角落")}</span><div class="ctl"><div class="corner">${CMP_CORNERS.map((o, i) => `<button class="${(S.v.cmpCorner ?? 1) === i ? "on" : ""}" data-act="set" data-k="cmpCorner" data-v="${i}" aria-label="${pick(o[0], o[1])}" title="${pick(o[0], o[1])}"></button>`).join("")}</div></div></div>`;
 		case "orbit":
 			return `<div class="f full"><span>${L("Drag to orbit", "拖动环绕")}</span><div class="ctl"><div class="tile" style="width:100%;min-height:96px">${icon("box", "lg")}</div></div></div>`;
 		case "list":
@@ -1660,11 +1897,16 @@ const RECORDINGS = [
 	["Onboarding walk", "Onboarding walk", "1:58", false],
 	["Untitled", "未命名", "", true],
 ];
-const addClipsMenu = () => {
-	if (S.menu === "recpick")
-		return `<div class="pop menu inline"><div class="t">${L("From a recording", "来自录制")}</div>${RECORDINGS.map(([en, zh, dur, blank], i) => `<button data-act="rec-pick" data-v="${i}"><span class="grow">${L(en, zh)}</span><em class="tnum">${dur}</em></button>`).join("")}${S.recNote ? `<p class="note warn">${L("This project has no recording to add as a clip", "这个项目里没有可添加的录制")}</p>` : ""}</div>`;
-	if (S.menu === "addclips")
-		return `<div class="pop menu inline">${ADD_CLIPS.map(([id, ic, en, zh]) => (id === "recording" ? `<button data-act="menu" data-m="recpick">${icon(ic)}<span class="grow">${L(en, zh)}</span>${icon("chevron-right")}</button>` : `<button data-act="add" data-v="clip">${icon(ic)}<span class="grow">${L(en, zh)}</span></button>`)).join("")}</div>`;
+const addClipsMenu = (m = "addclips", style = "") => {
+	const b = m === "cmpadd";
+	const rec = b ? "cmprec" : "recpick";
+	const open = style
+		? `<div class="pop menu" style="${style}">`
+		: '<div class="pop menu inline">';
+	if (S.menu === rec)
+		return `${open}<div class="t">${L("From a recording", "来自录制")}</div>${RECORDINGS.map(([en, zh, dur], i) => `<button data-act="${b ? "cmp-clip" : "rec-pick"}" data-v="${i}"><span class="grow">${L(en, zh)}</span><em class="tnum">${dur}</em></button>`).join("")}${S.recNote ? `<p class="note warn">${L("This project has no recording to add as a clip", "这个项目里没有可添加的录制")}</p>` : ""}</div>`;
+	if (S.menu === m)
+		return `${open}${ADD_CLIPS.map(([id, ic, en, zh]) => (id === "recording" ? `<button data-act="menu" data-m="${rec}" data-where="${S.menuAt ?? ""}">${icon(ic)}<span class="grow">${L(en, zh)}</span>${icon("chevron-right")}</button>` : `<button data-act="${b ? "cmp-clip" : "add"}" data-v="${b ? "mp4" : "clip"}">${icon(ic)}<span class="grow">${L(en, zh)}</span></button>`)).join("")}</div>`;
 	return "";
 };
 const clipsPanel = () => `<div class="grp-body" style="padding-top:8px">
@@ -1924,12 +2166,12 @@ const blankCanvas = () => {
 	const image = S.shown.has("image")
 		? `<div class="blank-image">${icon("image", "lg")}</div>`
 		: "";
-	return `<div class="canvas" id="canvas">${image}${text}</div>`;
+	return `<div class="canvas" id="canvas">${cmpOn() ? cmpLayer("cmp", true) : ""}${image}${text}</div>`;
 };
 const canvas = () => {
 	if (S.audioOnly) return audioOnlyCanvas();
 	if (S.blank && !S.bc.length) return blankCanvas();
-	return `<div class="canvas ${S.shapeTool === null ? "" : "draw"}" id="canvas"><div class="screen">${scene}<i class="fr"></i></div>${S.blank ? "" : '<div class="bubble"></div>'}${shapeLayer()}${maskLayer()}${capLine()}</div>`;
+	return `<div class="canvas ${S.shapeTool === null ? "" : "draw"}" id="canvas">${cmpOn() ? cmpLayer("cmp", true) : `<div class="screen">${scene}<i class="fr"></i></div>`}${S.blank ? "" : '<div class="bubble"></div>'}${shapeLayer()}${maskLayer()}${capLine()}</div>`;
 };
 const stage = () => `<div class="stage">${canvas()}</div>`;
 const bgFill = (get) =>
@@ -1965,6 +2207,7 @@ const applyPreview = (root = document) => {
 		const cap = node.querySelector(".cap-line");
 		if (cap) cap.dataset.cap = capPreset(liveGet);
 	}
+	cmpApply();
 };
 
 const transport = () => `<div class="transport">
@@ -2058,6 +2301,30 @@ const trackList = () => {
 		(t) => S.shown.has(t.id) && (!S.audioOnly || AO_LANES.includes(t.id)),
 	);
 };
+const cmpClipLane = () =>
+	S.cmp.clips.length
+		? S.cmp.clips
+				.map((c, i) => {
+					const on = S.sel?.track === "cmpclip" && S.sel.i === i;
+					const muted = S.v.cmpClipMute ?? true;
+					return `<button class="seg-b clip ${on ? "on" : ""}" data-act="select" data-track="cmpclip" data-i="${i}" style="left:${(c.s / TOTAL) * 100}%;width:calc(${((c.e - c.s) / TOTAL) * 100}% - 1px)"><span class="strip"></span><span class="strip-wave">${wave()}</span><b class="chip">${L(c.l[0], c.l[1])}${muted ? icon("volume-x") : ""}</b></button>`;
+				})
+				.join("")
+		: `<button class="lane-empty lane-add" data-act="menu" data-m="cmpadd" data-where="lane">${icon("plus")}${L("Add clip", "添加片段")}</button>`;
+const cmpLayoutLane = () =>
+	(S.cmp.layouts.length
+		? ""
+		: `<span class="lane-empty">${L("Default: side by side", "默认：并排")}</span>`) +
+	S.cmp.layouts
+		.map((x, i) => {
+			const on = S.sel?.track === "cmplay" && S.sel.i === i;
+			const edge = (k) =>
+				`<i class="blend ${k}" style="width:${6 + (S.v[k === "in" ? "cmpI" : "cmpO"] ?? 0.3) * 10}px"></i>`;
+			return `<button class="seg-b lay ${on ? "on" : ""}" data-act="select" data-track="cmplay" data-i="${i}" style="background:var(--track-scene);color:var(--white);left:${(x.s / TOTAL) * 100}%;width:calc(${((x.e - x.s) / TOTAL) * 100}% - 1px)">${edge("in")}<b>${L(...CMP_KINDS[x.kind])}</b>${edge("out")}</button>`;
+		})
+		.join("");
+const cmpRows = () =>
+	`<div class="tl-row mid cmp-row"><button class="gutter gbtn ${S.menu === "cmptrack" ? "on" : ""}" data-act="menu" data-m="cmptrack" title="${pick("Comparison track", "对比轨")}">${icon("columns-2")}<span>${L("Compare", "对比轨")}</span>${icon("chevron-down")}</button><div class="lane" data-act="lane">${cmpClipLane()}</div></div><div class="tl-row lay-row"><span class="gutter">${icon("layout-grid")}${L("Layout", "布局")}</span><div class="lane" data-act="lay-add" title="${pick("Click to add a layout", "点击添加布局")}">${cmpLayoutLane()}</div></div>`;
 const CHAPTER_MARKS = [0.2, 0.55, 0.8].map((share) =>
 	Math.round(TOTAL * share),
 );
@@ -2068,7 +2335,7 @@ const timeline = (height) => {
 	const rows = (slateOn() ? [] : trackList())
 		.map(
 			(t) =>
-				`<div class="tl-row ${t.big ? "big" : ""} ${t.id === "audio" ? "mid" : ""}"><span class="gutter">${icon(S.audioOnly && t.id === "video" ? "mic" : t.icon)}${S.audioOnly && t.id === "video" ? L("Recording", "录音") : L(t.en, t.zh)}</span><div class="lane" data-act="lane">${laneSegs(t)}</div></div>`,
+				`<div class="tl-row ${t.big ? "big" : ""} ${t.id === "audio" ? "mid" : ""}"><span class="gutter">${icon(S.audioOnly && t.id === "video" ? "mic" : t.icon)}${S.audioOnly && t.id === "video" ? L("Recording", "录音") : L(t.en, t.zh)}</span><div class="lane" data-act="lane">${laneSegs(t)}</div></div>${t.id === "video" && cmpOn() ? cmpRows() : ""}`,
 		)
 		.join("");
 	return `<div class="timeline ${S.split ? "split" : ""}" style="height:${height}px">
@@ -2081,6 +2348,7 @@ const timeline = (height) => {
 	</div>`;
 };
 const placePlayhead = () => {
+	cmpApply();
 	const inner = document.getElementById("tl-inner");
 	const head = document.getElementById("playhead");
 	if (!inner || !head) return;
@@ -2133,7 +2401,7 @@ const slate = (out = false) => `<div class="slate ${S.slateState === "drag" ? "o
 		<h3>${L("Start your video", "开始制作视频")}</h3>
 		<p>${L("Pick something to add, or drop files here.", "选一项添加，或把文件拖到这里。")}</p>
 		<div class="menu-anchor lead"><button class="btn primary ${S.menu === "addclips" || S.menu === "recpick" ? "on" : ""}" data-act="menu" data-m="addclips">${icon("plus")}${L("Add clips", "添加片段")}</button>${addClipsMenu()}</div>
-		<div class="slate-list">${SLATE_ROWS.map(([id, en, zh, dEn, dZh]) => {
+		<div class="slate-list"><button class="slate-row" data-act="cmp-start"><span class="tt" style="background:var(--track-scene)">${icon("columns-2")}</span><span class="grow"><b>${L("Compare clips", "对比片段")}</b><small>${L("Two clips side by side", "两个片段并排")}</small></span></button>${SLATE_ROWS.map(([id, en, zh, dEn, dZh]) => {
 			const t = TRACKS.find((x) => x.id === id);
 			return `<button class="slate-row" data-act="add" data-v="${id}"><span class="tt" style="background:var(--track-${TRACK_FILL[id]})">${icon(t.icon)}</span><span class="grow"><b>${L(en, zh)}</b><small>${L(dEn, dZh)}</small></span></button>`;
 		}).join("")}</div>
@@ -2513,6 +2781,22 @@ const lookCard = (look, i, worn) => {
 const menus = {
 	addclips: () => "",
 	recpick: () => "",
+	cmpadd: () =>
+		addClipsMenu(
+			"cmpadd",
+			S.menuAt === "pane"
+				? "left:480px;top:305px;width:220px"
+				: "left:128px;bottom:140px;width:220px",
+		),
+	cmprec: () =>
+		addClipsMenu(
+			"cmpadd",
+			S.menuAt === "pane"
+				? "left:480px;top:305px;width:220px"
+				: "left:128px;bottom:140px;width:220px",
+		),
+	cmptrack: () =>
+		`<div class="pop menu" style="left:12px;bottom:140px;width:240px"><button data-act="menu" data-m="cmpadd" data-where="lane">${icon("plus")}<span class="grow">${L("Add clip", "添加片段")}</span></button><hr><button class="danger" data-act="cmp-remove">${icon("trash")}<span class="grow">${L("Remove comparison track", "移除对比轨")}</span></button></div>`,
 	capdl: () =>
 		`<div class="pop menu" style="right:132px;top:126px;width:220px"><div class="t">${L("Download captions", "下载字幕")}</div><button data-act="cap-save" data-v="srt"><span class="grow">SubRip (.srt)</span></button><button data-act="cap-save" data-v="vtt"><span class="grow">WebVTT (.vtt)</span></button></div>`,
 	aspect: () =>
@@ -2524,7 +2808,7 @@ const menus = {
 		return `<div class="pop menu looks-menu" style="right:110px;top:44px;width:384px"><div class="t">${L("Looks", "风格")}</div><div class="looks">${LOOKS.map((look, i) => lookCard(look, i, worn)).join("")}</div><hr><div class="t">${L("Your presets", "我的预设")}</div><button data-act="close"><span class="grow">${L("Default", "默认")}</span>${icon("check")}</button><button data-act="close"><span class="grow">${L("Client demo", "客户演示")}</span>${icon("settings")}</button><hr><button data-act="close">${icon("plus")}${L("Create new preset", "新建预设")}</button></div>`;
 	},
 	tracks: () =>
-		`<div class="pop menu" style="${slateOn() ? "left:8px" : "right:96px"};bottom:264px"><div class="tracks">${TRACKS.filter(
+		`<div class="pop menu" style="${slateOn() ? "left:8px" : "right:96px"};bottom:264px"><div class="tracks">${S.audioOnly ? "" : `<button class="${cmpOn() ? "on" : ""}" data-act="cmp-track" title="${pick("Comparison track", "对比轨")}">${icon("clapperboard")}${L("Clip", "片段")}</button>`}${TRACKS.filter(
 			(t) => t.id !== "video" && t.id !== "zoom",
 		)
 			.map(
@@ -2689,6 +2973,20 @@ const renderViewRow = () => {
 						.map(
 							([v, en, zh]) =>
 								`<button class="${S.noClips === v ? "on" : ""}" data-pact="clips" data-v="${v}">${L(en, zh)}</button>`,
+						)
+						.join("")}</div>`
+		}
+		${
+			S.view === "export" || S.audioOnly || slateOn()
+				? ""
+				: `<div class="seg">${[
+						["off", "No comparison track", "没有对比轨"],
+						["empty", "Empty comparison track", "对比轨为空"],
+						["on", "With comparison clips", "有对比片段"],
+					]
+						.map(
+							([v, en, zh]) =>
+								`<button class="${(S.cmp ? (S.cmp.clips.length ? "on" : "empty") : "off") === v ? "on" : ""}" data-pact="cmp" data-v="${v}">${L(en, zh)}</button>`,
 						)
 						.join("")}</div>`
 		}
@@ -3026,10 +3324,66 @@ const act = (el, event) => {
 		case "tx-listen":
 			S.t = Math.max(0, Number(d.v) - 1.5);
 			break;
-		case "deselect":
 		case "delete-sel":
+			cmpDeleteSel();
 			S.sel = null;
 			break;
+		case "deselect":
+			S.sel = null;
+			break;
+		case "cmp-track":
+			if (!S.cmp) {
+				S.cmp = { clips: [], layouts: [] };
+				if (slateOn()) endSlate();
+			}
+			S.menu = null;
+			break;
+		case "cmp-start":
+			S.cmp = { clips: [], layouts: [] };
+			S.menu = null;
+			endSlate();
+			break;
+		case "cmp-remove":
+			S.cmp = null;
+			if (["cmpclip", "cmplay"].includes(S.sel?.track)) S.sel = null;
+			S.menu = null;
+			break;
+		case "cmp-clip":
+			if (d.v !== "mp4" && RECORDINGS[Number(d.v)][3]) {
+				S.recNote = true;
+				break;
+			}
+			addCmpClip(
+				d.v === "mp4"
+					? ["Clip.mp4", "Clip.mp4"]
+					: [RECORDINGS[Number(d.v)][0], RECORDINGS[Number(d.v)][1]],
+			);
+			S.menu = null;
+			S.recNote = false;
+			break;
+		case "cmp-kind":
+			S.cmp.layouts[S.sel.i].kind = Number(d.v);
+			break;
+		case "cmp-reset":
+			delete S.v[`cmpF${d.v}`];
+			delete S.v[`cmpZ${d.v}`];
+			break;
+		case "lay-add": {
+			const rect = el.getBoundingClientRect();
+			const at = ((event.clientX - rect.left) / rect.width) * TOTAL;
+			const next = S.cmp.layouts.find((x) => x.s > at);
+			const end = Math.min(next ? next.s : TOTAL, at + 20);
+			if (end - at < 4) break;
+			S.cmp.layouts.push({ s: Math.round(at), e: Math.round(end), kind: 0 });
+			S.cmp.layouts.sort((x, y) => x.s - y.s);
+			S.sel = {
+				track: "cmplay",
+				i: S.cmp.layouts.findIndex((x) => x.s === Math.round(at)),
+			};
+			S.menu = null;
+			S.side = "style";
+			break;
+		}
 		case "lane":
 			S.sel = null;
 			S.menu = null;
@@ -3062,6 +3416,7 @@ const act = (el, event) => {
 		}
 		case "menu":
 			S.recNote = false;
+			S.menuAt = d.where ?? null;
 			S.menu = S.menu === d.m ? null : d.m;
 			if (d.kind) S.sp.kind = d.kind;
 			S.sp.sub = null;
@@ -3148,6 +3503,10 @@ const act = (el, event) => {
 	}
 	render();
 };
+const cmpDeleteSel = () => {
+	if (S.sel?.track === "cmpclip") S.cmp.clips.splice(S.sel.i, 1);
+	if (S.sel?.track === "cmplay") S.cmp.layouts.splice(S.sel.i, 1);
+};
 const cutSelection = () => {
 	const range = txRange();
 	if (!range) return;
@@ -3190,6 +3549,96 @@ const tick = (now) => {
 	last = now ?? 0;
 	requestAnimationFrame(tick);
 };
+const setKind = (v) => {
+	const wasBlank = S.blank;
+	S.audioOnly = v === "audio";
+	S.blank = v === "blank";
+	S.sel = null;
+	S.menu = null;
+	S.ex.format = S.audioOnly ? 3 : 0;
+	if (S.audioOnly && !AO_TABS.includes(S.tab)) S.tab = "audio";
+	if (S.blank) {
+		S.savedShown ??= S.shown;
+		S.shown = new Set(["video"]);
+		S.slate = true;
+		S.slateState = "idle";
+		S.bc = [];
+		S.side = "style";
+		S.view = "edit";
+	} else if (wasBlank) {
+		S.shown = S.savedShown ?? S.shown;
+		S.savedShown = null;
+		S.slate = false;
+	}
+};
+const CMP_SCENES = [
+	["tracks", "Add track popover", "添加轨道弹窗", () => {
+		S.cmp = null;
+		S.menu = "tracks";
+	}],
+	["empty", "Empty row", "空对比轨", () => {
+		S.cmp = { clips: [], layouts: [] };
+	}],
+	["add", "Add clip menu", "添加片段菜单", () => {
+		S.cmp = { clips: [], layouts: [] };
+		S.menu = "cmpadd";
+		S.menuAt = "lane";
+	}],
+	["side", "Side by side", "并排", () => {
+		S.cmp = cmpSample();
+		S.t = 48;
+	}],
+	["top", "Top and bottom", "上下", () => {
+		S.cmp = cmpSample();
+		S.t = 75;
+		S.sel = { track: "cmplay", i: 1 };
+		S.cmpHov = "b";
+	}],
+	["pip", "Picture in picture", "画中画", () => {
+		S.cmp = cmpSample();
+		S.t = 135;
+		S.sel = { track: "cmplay", i: 3 };
+	}],
+	["wipe", "Wipe", "擦除", () => {
+		S.cmp = cmpSample();
+		S.t = 105;
+		S.sel = { track: "cmplay", i: 2 };
+	}],
+	["ended", "Comparison ended", "对比已结束", () => {
+		S.cmp = cmpSample();
+		S.t = 205;
+	}],
+	["clip", "Comparison clip", "对比片段", () => {
+		S.cmp = cmpSample();
+		S.t = 48;
+		S.sel = { track: "cmpclip", i: 0 };
+	}],
+	["audio", "Track audio", "轨道音频", () => {
+		S.cmp = cmpSample();
+		S.t = 48;
+		S.tab = "audio";
+	}],
+	["header", "Row menu", "对比轨菜单", () => {
+		S.cmp = cmpSample();
+		S.menu = "cmptrack";
+	}],
+	["blank", "Blank project start", "空白项目起始页", () => {
+		S.cmp = null;
+	}],
+];
+const cmpGo = (id) => {
+	const wantBlank = id === "blank";
+	if (S.audioOnly || S.blank !== wantBlank)
+		setKind(wantBlank ? "blank" : "screen");
+	S.view = "edit";
+	S.sel = null;
+	S.menu = null;
+	S.cmpHov = null;
+	S.side = "style";
+	if (S.tab === "audio") S.tab = "background";
+	for (const key of Object.keys(S.v)) if (key.startsWith("cmp")) delete S.v[key];
+	CMP_SCENES.find(([k]) => k === id)[3]();
+};
 const pact = (el) => {
 	const d = el.dataset;
 	if (d.pact === "display") S.display = d.v;
@@ -3223,27 +3672,20 @@ const pact = (el) => {
 		if (d.v === "true") S.shown.add("captions");
 		else S.shown.delete("captions");
 	}
-	if (d.pact === "kind") {
-		const wasBlank = S.blank;
-		S.audioOnly = d.v === "audio";
-		S.blank = d.v === "blank";
+	if (d.pact === "kind") setKind(d.v);
+	if (d.pact === "cmp") {
+		S.cmp =
+			d.v === "off"
+				? null
+				: d.v === "empty"
+					? { clips: [], layouts: [] }
+					: cmpSample();
 		S.sel = null;
 		S.menu = null;
-		S.ex.format = S.audioOnly ? 3 : 0;
-		if (S.audioOnly && !AO_TABS.includes(S.tab)) S.tab = "audio";
-		if (S.blank) {
-			S.savedShown ??= S.shown;
-			S.shown = new Set(["video"]);
-			S.slate = true;
-			S.slateState = "idle";
-			S.bc = [];
-			S.side = "style";
-			S.view = "edit";
-		} else if (wasBlank) {
-			S.shown = S.savedShown ?? S.shown;
-			S.savedShown = null;
-			S.slate = false;
-		}
+	}
+	if (d.pact === "cmp-go") {
+		cmpGo(d.v);
+		document.getElementById("stage").scrollIntoView({ block: "start" });
 	}
 	render();
 };
@@ -3293,6 +3735,11 @@ document.addEventListener("keydown", (event) => {
 	}
 	if (event.key === "<" || event.key === ">") {
 		stepSpeed(event.key === ">" ? 1 : -1);
+		render();
+	}
+	if (event.key === "Delete" && ["cmpclip", "cmplay"].includes(S.sel?.track)) {
+		cmpDeleteSel();
+		S.sel = null;
 		render();
 	}
 	if (event.key === "Delete" && S.side === "transcript" && S.tx.sel) {
@@ -3414,11 +3861,352 @@ document.addEventListener("drop", (event) => {
 	addItem(kind === "video" ? "clip" : kind === "audio" ? "audio" : "image");
 	render();
 });
+let divDrag = null;
+document.addEventListener("pointerdown", (event) => {
+	const knob = event.target.closest?.("#cmp .cmp-div b");
+	if (!knob) return;
+	const root = knob.closest(".cmp");
+	root.classList.add("dragging");
+	divDrag = { root, vertical: knob.parentElement.classList.contains("h") };
+	knob.setPointerCapture(event.pointerId);
+});
+document.addEventListener("pointermove", (event) => {
+	if (!divDrag) return;
+	const rect = divDrag.root.getBoundingClientRect();
+	const share = divDrag.vertical
+		? (event.clientY - rect.top) / rect.height
+		: (event.clientX - rect.left) / rect.width;
+	S.v.cmpDiv = Math.min(90, Math.max(10, Math.round(share * 100)));
+	cmpApply();
+	const range = document.getElementById("r-cmpDiv");
+	if (range) {
+		range.value = S.v.cmpDiv;
+		range.style.setProperty("--p", `${percent(range.value, range.min, range.max)}%`);
+		range.nextElementSibling.textContent = `${S.v.cmpDiv}%`;
+	}
+});
+document.addEventListener("pointerup", () => {
+	divDrag?.root.classList.remove("dragging");
+	divDrag = null;
+});
 window.addEventListener("resize", fit);
 
 const table = (id, cls, rows) => {
 	document.getElementById(id).innerHTML =
 		`<table class="${cls}"><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i ? "" : "dim"}">${Array.isArray(c) ? L(c[0], c[1]) : c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+};
+const CMP_DEFAULTS = {
+	d: 50,
+	size: 30,
+	corner: 1,
+	fit: [false, false],
+	zoom: [1, 1],
+};
+const CMP_GAL = [
+	[0, ["Side by side", "并排"], ["The default. Drag the divider to give one side more room.", "默认布局。拖动分隔线，让一侧占得更多。"], {}],
+	[1, ["Top and bottom", "上下"], ["For wide videos that would lose their edges side by side.", "宽屏视频并排会被裁掉两边，上下排开更合适。"], {}],
+	[2, ["Picture in picture", "画中画"], ["The comparison sits in a corner over Main. The slider sets its size.", "对比画面放在主轨上方的一角，滑块调整大小。"], {}],
+	[3, ["Wipe", "擦除"], ["One frame split at the divider: Main on the left, Comparison on the right.", "同一画面以分隔线为界：左边主轨，右边对比。"], {}],
+	[4, ["Main only", "仅主轨"], ["Main alone, full frame. Use it before the comparison starts.", "只显示主轨，占满画面，适合对比开始之前。"], {}],
+	[5, ["Comparison only", "仅对比"], ["Comparison alone, full frame.", "只显示对比，占满画面。"], {}],
+	[0, ["Comparison not playing", "对比未播放"], ["Before it starts or after it ends the pane shows the background, not a frozen frame.", "开始之前或结束之后，这一格显示背景，不会停在某一帧。"], { empty: true }],
+	[0, ["Fit", "适应"], ["Nothing is cropped and the rest is borders. Fill crops from the centre instead.", "不裁剪，其余部分留边。“填充”则从中心裁剪。"], { fit: [false, true] }],
+];
+const renderCmpDocs = () => {
+	const heads = {
+		"t-cmp": ["Comparison track", "对比轨"],
+		"l-cmp": [
+			"A second video that plays beside the main one. Press a state to load it into the editor above.",
+			"在主视频旁同时播放的第二个视频。按一个状态，上面的编辑器就会切到它。",
+		],
+		"cmp-layouts": ["Layouts", "对比布局"],
+		"cmp-timeline": ["Timeline", "时间轴"],
+		"cmp-inspector": ["Inspector", "检查器"],
+		"cmp-preview": ["On the preview", "在预览上"],
+		"cmp-audio": ["Audio", "音频"],
+		"cmp-rules": ["Rules", "规则"],
+		"cmp-start": ["Blank project start", "空白项目起点"],
+		"cmp-compare": ["Compared with", "对比参考"],
+	};
+	for (const [id, text] of Object.entries(heads))
+		document.getElementById(id).innerHTML = L(text[0], text[1]);
+	document.getElementById("cmp-go").innerHTML = CMP_SCENES.map(
+		([v, en, zh]) =>
+			`<button class="btn" data-pact="cmp-go" data-v="${v}">${L(en, zh)}</button>`,
+	).join("");
+	const gal = document.getElementById("cmp-gal");
+	gal.innerHTML = CMP_GAL.map(
+		([, name, text]) =>
+			`<figure class="gcard"><div class="canvas cmp-mini">${cmpLayer()}</div><figcaption><b>${L(name[0], name[1])}</b><p>${L(text[0], text[1])}</p></figcaption></figure>`,
+	).join("");
+	gal.querySelectorAll(".cmp-mini").forEach((node, i) => {
+		const [kind, , , opt] = CMP_GAL[i];
+		cmpPlace(
+			node.firstElementChild,
+			kind,
+			{ ...CMP_DEFAULTS, ...opt },
+			{ empty: [false, Boolean(opt.empty)], hov: null },
+		);
+	});
+	table("cmp-timeline-t", "doc", [
+		[
+			["Add track › Clip", "添加轨道 › 片段"],
+			[
+				"Creates the comparison track. A project has one: once it exists the entry shows as added. Not offered for audio-only projects. Its tooltip names it: Comparison track.",
+				"创建对比轨。每个项目只有一条：创建后这一项显示为已添加。仅音频项目不提供。提示里写着它的名字：对比轨。",
+			],
+		],
+		[
+			["Comparison row", "对比轨行"],
+			[
+				"44 high, directly under the Clip row. Empty, it shows Add clip, which opens From a recording (the library's recordings) and From an MP4 file. Clips are bars like the video clips, with a muted speaker glyph while muted. Drag a bar to move it, drag its edges to trim, Delete removes it.",
+				"44 高，紧贴在片段轨下面。空的时候显示“添加片段”，打开“来自录制”（资源库里的录制）和“来自 MP4 文件”。片段是和视频片段一样的条，静音时带一个静音喇叭图标。拖动条来移动，拖两端来修剪，Delete 删除。",
+			],
+		],
+		[
+			["Row header", "轨道名"],
+			[
+				"Icon, name and a chevron that shows on hover. It opens the row menu: Add clip, Remove comparison track.",
+				"图标、名称和一个悬停时出现的箭头。打开这一行的菜单：添加片段、移除对比轨。",
+			],
+		],
+		[
+			["Layout lane", "布局轨"],
+			[
+				"26 high, directly under the comparison row, in the scene colour. Click empty space to add a segment, drag it to move, drag its edges to resize. The slanted ends are the transition in and out; drag one to change its length. Where no segment covers a time, Side by side applies.",
+				"26 高，紧贴在对比轨行下面，用场景的颜色。点击空白处添加一段，拖动来移动，拖两端调整长度。两端的斜角是入场和出场过渡，拖它改变时长。没有任何一段覆盖的时间，默认并排。",
+			],
+		],
+		[
+			["Changing layout", "切换布局"],
+			[
+				"Between two segments the panes slide and fade over the transition length, instantly with reduced motion. Play the preview across 1:00 to 2:30 to see it.",
+				"两段之间，画面在过渡时长内滑动和淡入淡出，减少动态效果时直接切换。把预览从 1:00 播到 2:30 就能看到。",
+			],
+		],
+		[
+			["Undo and redo", "撤销和重做"],
+			[
+				"Adding or removing the track, adding, moving, trimming and removing clips and layout segments, and every inspector change are each one step.",
+				"添加或移除对比轨，添加、移动、修剪、移除片段和布局段，以及检查器里的每次改动，各算一步。",
+			],
+		],
+	]);
+	table("cmp-inspector-t", "doc", [
+		[
+			["Layout tiles", "布局图块"],
+			[
+				"Six tiles, each with a small picture of the split: Side by side, Top and bottom, Picture in picture, Wipe, Main only, Comparison only. A sentence for each is in its tooltip.",
+				"六个图块，每个带分屏的小图：并排、上下、画中画、擦除、仅主轨、仅对比。每一个的一句说明在提示里。",
+			],
+		],
+		[
+			["Divider", "分隔线"],
+			[
+				"A 10 to 90% slider for Side by side, Top and bottom and Wipe. Hidden for Main only and Comparison only. For Picture in picture it becomes Inset size, 15 to 50%, and a four-corner picker sets the corner.",
+				"并排、上下和擦除用 10 到 90% 的滑块。仅主轨和仅对比时隐藏。画中画时它变成“画中画大小”（15 到 50%），再多一个四角选择器来选角落。",
+			],
+		],
+		[
+			["Transition in and out", "入场和出场过渡"],
+			[
+				"0 to 2 s each, 0.3 s by default, the same two rows as the Scene inspector. The edge ramps on the layout lane follow them.",
+				"各 0 到 2 秒，默认 0.3 秒，和场景检查器里的两行一样。布局轨两端的斜角跟随它们。",
+			],
+		],
+		[
+			["Main framing, Comparison framing", "主轨取景、对比取景"],
+			[
+				"One group per half. Fill crops from the centre and is the default; Fit keeps the whole picture and fills the rest with borders. Zoom is 100 to 300%. Reset framing clears the fill or fit, zoom and pan of that half.",
+				"每一格一组。“填充”从中心裁剪，是默认值；“适应”保留整幅画面，其余留边。缩放 100 到 300%。“重置取景”清除这一格的填充或适应、缩放和平移。",
+			],
+		],
+		[
+			["Comparison clip", "对比片段"],
+			[
+				"Source, start, end and duration, then Mute (on by default) and Volume.",
+				"来源、开始、结束、时长，然后是静音（默认开）和音量。",
+			],
+		],
+	]);
+	table("cmp-preview-t", "doc", [
+		[
+			["Divider handle", "分隔线手柄"],
+			[
+				"A white 24 px round handle on the divider line, for Side by side, Top and bottom and Wipe. Drag it to move the divider, 10 to 90%; the Divider slider follows. Picture in picture, Main only and Comparison only have none. Drag it in the editor above.",
+				"分隔线上的白色 24 px 圆形手柄，用于并排、上下和擦除。拖动它移动分隔线（10 到 90%），分隔线滑块跟着动。画中画、仅主轨和仅对比没有手柄。可以在上面的编辑器里拖。",
+			],
+		],
+		[
+			["Drag inside a half", "在一格里拖动"],
+			[
+				"Pans that half's picture; the cursor is a hand. Reset framing in the inspector undoes it.",
+				"平移这一格的画面，光标是手形。检查器里的“重置取景”可以还原。",
+			],
+		],
+		[
+			["Scroll over a half", "在一格上滚轮"],
+			[
+				"Zooms that half, 100 to 300%; the Zoom slider follows.",
+				"缩放这一格，100 到 300%，缩放滑块跟着动。",
+			],
+		],
+		[
+			["Hover chip", "悬停标签"],
+			[
+				"Pointing at a half outlines it and shows a chip with its name, Main or Comparison, so it is clear which half a drag will move. The chip is shown on the Comparison half in Top and bottom.",
+				"指到一格上，它会描边并显示带名称的标签（主轨或对比），这样一看就知道拖动会动哪一格。上下布局下，标签显示在对比那一格上。",
+			],
+		],
+	]);
+	table("cmp-audio-t", "doc", [
+		[
+			["Default", "默认"],
+			[
+				"Only Main plays. The comparison track is muted, so two soundtracks never clash.",
+				"默认只播放主轨。对比轨是静音的，两路声音不会打架。",
+			],
+		],
+		[
+			["Audio tab", "音频页"],
+			[
+				"With a comparison track, two groups come first: Clip track and Comparison track, each with Mute and Volume (0 to 200%). Comparison track starts muted.",
+				"有对比轨时，前面多两组：片段轨和对比轨，各有静音和音量（0 到 200%）。对比轨默认静音。",
+			],
+		],
+		[
+			["Comparison clip", "对比片段"],
+			[
+				"Its inspector has its own Mute and Volume. The clip's speaker glyph on the row shows while it is muted.",
+				"它的检查器里有自己的静音和音量。静音时，行上的片段带喇叭图标。",
+			],
+		],
+		[
+			["Export", "导出"],
+			[
+				"The export mixes the same way as the preview.",
+				"导出按和预览一样的方式混音。",
+			],
+		],
+	]);
+	table("cmp-rules-t", "doc", [
+		[
+			["One per project", "每个项目一条"],
+			[
+				"Add track › Clip shows as added once the track exists; Remove comparison track is in the row menu.",
+				"对比轨存在后，添加轨道 › 片段显示为已添加；“移除对比轨”在这一行的菜单里。",
+			],
+		],
+		[
+			["Comparison not playing", "对比未播放"],
+			[
+				"Before B starts and after it ends, its pane shows the project background, not a frozen frame. Main alone at full frame is what Main only is for. Jump to 3:25 in the editor above.",
+				"B 开始之前和结束之后，它的那一格显示项目背景，不会停在某一帧。想让主轨单独占满，用“仅主轨”。在上面的编辑器里跳到 3:25 就能看到。",
+			],
+		],
+		[
+			["Camera split-screen scene", "摄像头分屏场景"],
+			[
+				"Under an active comparison layout the comparison owns the frame and the camera is drawn as in the default scene. The Scene inspector says so; Hide camera still hides it.",
+				"对比布局生效时，对比占据画面，摄像头按默认场景绘制。场景检查器里有一行说明；仍可用“隐藏摄像头”把它藏起来。",
+			],
+		],
+		[
+			["Zoom segments", "缩放片段"],
+			[
+				"They act on the Main pane only.",
+				"它们只作用于主轨那一格。",
+			],
+		],
+		[
+			["Cursor", "光标"],
+			[
+				"A Studio recording's comparison clip draws its own cursor in its pane, with the project's cursor style.",
+				"来自工作室录制的对比片段，在它自己那一格里画自己的光标，样式用项目的光标样式。",
+			],
+		],
+		[
+			["Audio-only projects", "仅音频项目"],
+			[
+				"The Clip entry is not in Add track.",
+				"添加轨道里没有“片段”这一项。",
+			],
+		],
+		[
+			["Older projects and export", "旧项目和导出"],
+			[
+				"A project without the track looks and exports as before. With one, the export matches the preview.",
+				"没有对比轨的项目，外观和导出和以前一样。有对比轨时，导出和预览一致。",
+			],
+		],
+	]);
+	table("cmp-start-t", "doc", [
+		[
+			["Slate row", "起始页一行"],
+			[
+				"Compare clips, with Two clips side by side under it, is the first row of the slate list. Pick Blank project in the view row, or press the button Blank project start above.",
+				"“对比片段”，下面一行小字“两个片段并排”，是起始页列表的第一行。在视图行选“空白项目”，或按上面的“空白项目起始页”。",
+			],
+		],
+		[
+			["After pressing it", "按下之后"],
+			[
+				"The comparison track is created and the slate closes. The preview shows two empty halves, each with Add clip: Main uses the Add clips menu, Comparison its own menu. Both rows say how to add their first clip.",
+				"对比轨创建好，起始页关闭。预览里是两个空的格子，各有“添加片段”：主轨用“添加片段”菜单，对比用自己的菜单。两条轨道都提示如何添加第一个片段。",
+			],
+		],
+	]);
+	table("cmp-compare-t", "doc", [
+		[
+			["Editor", "编辑器"],
+			["How it does it", "做法"],
+			["What we took", "我们借鉴了什么"],
+		],
+		[
+			["Shotcut", "Shotcut"],
+			[
+				"Clips on two video tracks, each sized and placed by hand with the Size, Position & Rotate filter.",
+				"两条视频轨上各放一个片段，用“大小、位置和旋转”滤镜手动调。",
+			],
+			[
+				"No filter per track: one layout choice places both, and each half keeps position and zoom.",
+				"不用给每条轨道加滤镜：选一个布局就把两个都摆好，每一格仍可调位置和缩放。",
+			],
+		],
+		[
+			["Kdenlive", "Kdenlive"],
+			[
+				"Two tracks with compositing and a transform per clip. Its monitor has a before and after split for an effect, in the preview only.",
+				"两条轨道加合成，每个片段单独变换。监视器里有效果前后对比的分屏，只在预览里。",
+			],
+			[
+				"The wipe divider, but part of the export.",
+				"擦除的分隔线，但它是导出的一部分。",
+			],
+		],
+		[
+			["OpenShot", "OpenShot"],
+			[
+				"Each clip is scaled and placed by hand, with preset layouts in the clip menu and scale modes such as crop and best fit.",
+				"每个片段手动缩放和摆放，片段菜单里有预设布局，缩放模式有裁剪和最佳适配等。",
+			],
+			[
+				"Preset layouts as tiles, and Fill and Fit as the crop and best-fit modes.",
+				"把预设布局做成图块，用“填充”和“适应”对应裁剪和最佳适配。",
+			],
+		],
+		[
+			["DaVinci Resolve", "DaVinci Resolve"],
+			[
+				"A transform per clip on separate tracks sets position and zoom. The Color page has a split screen wipe for comparing stills.",
+				"在不同轨道上，每个片段用变换设置位置和缩放。调色页有用来比较静帧的分屏擦除。",
+			],
+			[
+				"Per-half zoom and pan, and the draggable wipe, for video clips on the timeline.",
+				"每一格的缩放和平移，以及可拖动的擦除，用在时间轴上的视频片段上。",
+			],
+		],
+	]);
 };
 const renderDocs = () => {
 	const heads = {
@@ -3520,8 +4308,8 @@ const renderDocs = () => {
 		[
 			["Canvas clip", "画布片段"],
 			[
-				"The first clip added to a blank project, whatever its source, is named Canvas; later ones are Clip 2, Clip 3. It is the only clip track so far, written as track one so a second clip track (the Comparison track) can sit under it later; nothing is drawn for that track now",
-				"空白项目里加入的第一个片段，不论来源，都叫“画布”；之后的叫片段 2、片段 3。目前只有这一条片段轨，按“第一条”来写，以后对比轨可以放在它下面；现在不画对比轨",
+				"The first clip added to a blank project, whatever its source, is named Canvas; later ones are Clip 2, Clip 3. It is the main clip track; the Comparison track sits directly under it once added (see Comparison track)",
+				"空白项目里加入的第一个片段，不论来源，都叫“画布”；之后的叫片段 2、片段 3。它是主片段轨；添加后，对比轨紧贴在它下面（见“对比轨”一节）",
 			],
 		],
 		[
@@ -3601,6 +4389,13 @@ const renderDocs = () => {
 			],
 		],
 		[
+			["Empty comparison track", "空对比轨"],
+			[
+				"The row shows Add clip. The preview keeps Main as it was and the comparison half shows the background. Pick Empty comparison track in the view row.",
+				"这一行显示“添加片段”。预览里主轨照旧，对比那一格显示背景。在视图行选“对比轨为空”。",
+			],
+		],
+		[
 			["Manual captions", "手动字幕"],
 			[
 				"With Position set to Manual, the caption on the preview is a canvas box: drag it with centre, thirds and safe-margin guides, or nudge it with the arrow keys (Shift for 10 px). Horizontal and vertical position take a typed percentage; Reset position returns it to bottom centre.",
@@ -3664,6 +4459,7 @@ const renderDocs = () => {
 			],
 		],
 	];
+	renderCmpDocs();
 	document.getElementById("states-grid").innerHTML = states
 		.map(
 			([h, b]) =>
@@ -3912,8 +4708,50 @@ const renderDocs = () => {
 		[
 			["Add clips", "添加片段"],
 			[
-				"Slate and Clips tab: Add clips opens a list of sources, today From a recording and From an MP4 file; images go in with Add an image. From a recording lists library projects; an Untitled blank project is refused with This project has no recording to add as a clip. The list is one array, so a Comparison track entry can be added later",
-				"起始页和片段页：“添加片段”打开来源列表，目前是“来自录制”和“来自 MP4 文件”；图片用“添加图片”。“来自录制”列出资源库项目；选“未命名”的空白项目会被拒绝，提示“这个项目里没有可添加的录制”。来源列表是一个数组，以后可以加入对比轨的入口",
+				"Slate and Clips tab: Add clips opens a list of sources, today From a recording and From an MP4 file; images go in with Add an image. From a recording lists library projects; an Untitled blank project is refused with This project has no recording to add as a clip. The comparison track's own Add clip menu offers the same two sources",
+				"起始页和片段页：“添加片段”打开来源列表，目前是“来自录制”和“来自 MP4 文件”；图片用“添加图片”。“来自录制”列出资源库项目；选“未命名”的空白项目会被拒绝，提示“这个项目里没有可添加的录制”。对比轨自己的“添加片段”菜单提供同样的两个来源",
+			],
+		],
+		[
+			["Comparison track: add, remove", "对比轨：添加、移除"],
+			[
+				"Add track › Clip creates it; the row header menu has Remove comparison track",
+				"添加轨道 › 片段创建它；轨道名的菜单里有“移除对比轨”",
+			],
+		],
+		[
+			["Comparison clips: from a recording or an MP4 file, move, trim, delete, mute, volume", "对比片段：来自录制或 MP4 文件、移动、修剪、删除、静音、音量"],
+			[
+				"Comparison row: Add clip menu, bars on the row, Comparison clip inspector",
+				"对比轨行：“添加片段”菜单、行上的条、对比片段检查器",
+			],
+		],
+		[
+			["Comparison layouts: six kinds, divider, inset size and corner, transitions", "对比布局：六种、分隔线、画中画大小和角落、过渡"],
+			[
+				"Layout lane and the Comparison layout inspector, with the divider handle on the preview",
+				"布局轨和对比布局检查器，预览上有分隔线手柄",
+			],
+		],
+		[
+			["Per-half framing: fill or fit, zoom, pan, reset", "每一格的取景：填充或适应、缩放、平移、重置"],
+			[
+				"Comparison layout inspector (Main framing, Comparison framing); drag and scroll on a half of the preview",
+				"对比布局检查器（主轨取景、对比取景）；在预览的一格里拖动和滚轮",
+			],
+		],
+		[
+			["Per-track audio: mute and volume", "每条轨道的音频：静音和音量"],
+			[
+				"Audio tab, groups Clip track and Comparison track",
+				"音频页，片段轨和对比轨两组",
+			],
+		],
+		[
+			["Start a comparison from a blank project", "从空白项目开始对比"],
+			[
+				"Slate › Compare clips",
+				"起始页 › 对比片段",
 			],
 		],
 		[
@@ -4108,6 +4946,7 @@ shell({
 	depth: 1,
 	sections: [
 		["live", "Editor", "编辑器"],
+		["comparison", "Comparison track", "对比轨"],
 		["layout", "Layout", "布局"],
 		["timeline", "Timeline", "时间轴"],
 		["states", "Other states", "其他状态"],

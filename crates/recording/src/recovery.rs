@@ -3066,6 +3066,7 @@ impl RecoveryManager {
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
         });
 
         config

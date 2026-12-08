@@ -80,6 +80,7 @@ fn frames() -> DecodedSegmentFrames {
         recording_time: 0.0,
         segment_has_camera: false,
         display_placeholder: false,
+        comparison: None,
     }
 }
 
@@ -770,6 +771,7 @@ async fn layers_sharing_a_pass_render_like_one_pass_per_layer() {
         )),
         segment_has_camera: true,
         display_placeholder: false,
+        comparison: None,
         ..frames()
     };
     let mut camera_only_transition = project();

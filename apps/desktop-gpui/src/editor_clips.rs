@@ -415,6 +415,15 @@ pub(crate) struct ClipDrag {
     active: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum ImportDestination {
+    #[default]
+    Main,
+    Comparison {
+        start: f64,
+    },
+}
+
 /// Everything the clips layout mode owns. Lives on [`EditorWindow`] so the
 /// mode is hidden, not destroyed, while closed -- the Tauri sidebar stays
 /// mounted with `class="hidden"` (`Editor.tsx:739-746`).
@@ -424,7 +433,9 @@ pub(crate) struct ClipsState {
     /// The import menu's anchor, while it is up. A native `Menu.popup()` in
     /// the Tauri app (`:541-556`); here the `ui::Menu` shape -- full-window
     /// backdrop, panel at the click position.
-    import_menu: Option<Point<Pixels>>,
+    pub(crate) import_menu: Option<Point<Pixels>>,
+    pub(crate) import_destination: ImportDestination,
+    pub(crate) import_menu_removes_track: bool,
     /// `importing`.
     importing: bool,
     import_cancelled: Option<Arc<AtomicBool>>,
@@ -455,6 +466,8 @@ impl Default for ClipsState {
         Self {
             open: false,
             import_menu: None,
+            import_destination: ImportDestination::Main,
+            import_menu_removes_track: false,
             importing: false,
             import_cancelled: None,
             import_reload_subscription: None,
@@ -852,6 +865,8 @@ impl EditorWindow {
                                 if this.clips.importing {
                                     return;
                                 }
+                                this.clips.import_destination = ImportDestination::Main;
+                                this.clips.import_menu_removes_track = false;
                                 this.clips.import_menu =
                                     Some(bounds.bottom_left() + gpui::point(px(0.), px(4.)));
                                 cx.notify();
@@ -1447,6 +1462,7 @@ impl EditorWindow {
     fn render_clips_import_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let origin = self.clips.import_menu?;
         let theme = self.theme;
+        let removes_track = self.clips.import_menu_removes_track;
 
         let row = |id: &str, label: &'static str| {
             div()
@@ -1505,7 +1521,12 @@ impl EditorWindow {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clips.import_menu = None;
                                             cx.notify();
-                                            this.pick_existing_recording(window, cx);
+                                            let destination = this.clips.import_destination;
+                                            this.pick_existing_recording_to(
+                                                destination,
+                                                window,
+                                                cx,
+                                            );
                                         })),
                                 )
                                 .child(
@@ -1514,9 +1535,19 @@ impl EditorWindow {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clips.import_menu = None;
                                             cx.notify();
-                                            this.pick_mp4(window, cx);
+                                            let destination = this.clips.import_destination;
+                                            this.pick_mp4_to(destination, window, cx);
                                         })),
-                                ),
+                                )
+                                .children(removes_track.then(|| {
+                                    row("clips-import-remove", t!("Remove comparison track"))
+                                        .hover(move |style| style.bg(Hsla::from(theme.secondary)))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clips.import_menu = None;
+                                            cx.notify();
+                                            this.remove_comparison_track(window, cx);
+                                        }))
+                                })),
                         ),
                 )
                 .into_any_element(),
@@ -1578,6 +1609,15 @@ impl EditorWindow {
     /// `pickCapRecording` (`:533-539`): the `.cap` picker, rooted at the
     /// recordings directory where the platform dialog supports a root.
     pub(crate) fn pick_existing_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_existing_recording_to(ImportDestination::Main, window, cx);
+    }
+
+    pub(crate) fn pick_existing_recording_to(
+        &mut self,
+        destination: ImportDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.clips.importing {
             return;
         }
@@ -1588,7 +1628,7 @@ impl EditorWindow {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
-                this.import_recording_path(path, window, cx);
+                this.import_recording_path_to(path, destination, window, cx);
             })
             .ok();
         })
@@ -1596,6 +1636,15 @@ impl EditorWindow {
     }
 
     pub(crate) fn pick_mp4(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_mp4_to(ImportDestination::Main, window, cx);
+    }
+
+    pub(crate) fn pick_mp4_to(
+        &mut self,
+        destination: ImportDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.clips.importing {
             return;
         }
@@ -1608,7 +1657,7 @@ impl EditorWindow {
                 .pick_file();
             if let Some(source) = source {
                 this.update_in(cx, |this, window, cx| {
-                    this.import_recording_path(source, window, cx);
+                    this.import_recording_path_to(source, destination, window, cx);
                 })
                 .ok();
             }
@@ -1623,6 +1672,16 @@ impl EditorWindow {
     pub(crate) fn import_recording_path(
         &mut self,
         source: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.import_recording_path_to(source, ImportDestination::Main, window, cx);
+    }
+
+    pub(crate) fn import_recording_path_to(
+        &mut self,
+        source: PathBuf,
+        destination: ImportDestination,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1652,7 +1711,7 @@ impl EditorWindow {
                 .detach();
                 return;
             }
-            self.import_mp4(source, window, cx);
+            self.import_mp4(source, destination, window, cx);
             return;
         }
         let Some(editor) = window.window_handle().downcast::<Self>() else {
@@ -1670,7 +1729,7 @@ impl EditorWindow {
                     let target = target.clone();
                     async move {
                         let _in_flight = in_flight;
-                        append_cap_project_to_editor(&target, &source)
+                        append_cap_project_with(&target, &source, destination)
                     }
                 })
                 .await;
@@ -1701,7 +1760,13 @@ impl EditorWindow {
         .detach();
     }
 
-    fn import_mp4(&mut self, source: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn import_mp4(
+        &mut self,
+        source: PathBuf,
+        destination: ImportDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = window.window_handle().downcast::<Self>() else {
             return;
         };
@@ -1724,7 +1789,11 @@ impl EditorWindow {
                     &config,
                     worker_cancelled,
                     in_flight,
-                );
+                )
+                .map(|prepared| PreparedMp4Import {
+                    destination,
+                    ..prepared
+                });
                 let _ = send.send(result);
             });
         if let Err(error) = worker {
@@ -1907,6 +1976,7 @@ struct PreparedMp4Import {
     segment: MultipleSegment,
     name: Option<String>,
     duration: f64,
+    destination: ImportDestination,
     cancelled: Arc<AtomicBool>,
     directory: PendingImportDirectory,
     _upload_lock: frameever_recording::upload_resume::UploadLock,
@@ -2017,6 +2087,7 @@ impl PreparedMp4Import {
             },
             name: imported_clip_name(source),
             duration,
+            destination: ImportDestination::Main,
             cancelled,
             directory,
             _upload_lock: upload_lock,
@@ -2051,19 +2122,29 @@ impl PreparedMp4Import {
         if config.timeline.is_none() {
             config.timeline = self.fallback_timeline.clone();
         }
-        clear_untouched_canvas(&mut config, blank, index as usize);
+        if self.destination == ImportDestination::Main {
+            clear_untouched_canvas(&mut config, blank, index as usize);
+        }
         let timeline = config.timeline.as_mut().ok_or("Missing project timeline")?;
-        timeline.segments.push(TimelineSegment {
-            recording_clip: index,
-            timescale: 1.0,
-            start: 0.0,
-            end: self.duration,
-            name: self.name.clone(),
-            speed_audio_mode: None,
-            hide_cursor: None,
-            voice_eq: None,
-            volume: None,
-        });
+        match self.destination {
+            ImportDestination::Main => timeline.segments.push(TimelineSegment {
+                recording_clip: index,
+                timescale: 1.0,
+                start: 0.0,
+                end: self.duration,
+                name: self.name.clone(),
+                speed_audio_mode: None,
+                hide_cursor: None,
+                voice_eq: None,
+                volume: None,
+            }),
+            ImportDestination::Comparison { start } => {
+                timeline
+                    .comparison
+                    .get_or_insert_with(Default::default)
+                    .add_clip(index, start, 0.0, self.duration, self.name.clone());
+            }
+        }
         add_clip_configs(&mut config, index, std::slice::from_ref(&self.segment));
         config.validate().map_err(|error| error.to_string())?;
         let backup_path = self
@@ -2496,7 +2577,18 @@ fn source_asset_path(
 }
 
 fn clear_untouched_canvas(config: &mut ProjectConfiguration, blank: bool, recordings: usize) {
-    if !crate::editor_window::blank_canvas_untouched(config, blank, false, recordings, false) {
+    let mut main_only = config.clone();
+    let mut comparison_only = std::collections::BTreeSet::new();
+    if let Some(timeline) = main_only.timeline.as_mut() {
+        if let Some(track) = timeline.comparison.take() {
+            comparison_only.extend(track.clips.iter().map(|clip| clip.recording_clip));
+        }
+        for segment in &timeline.segments {
+            comparison_only.remove(&segment.recording_clip);
+        }
+    }
+    let recordings = recordings.saturating_sub(comparison_only.len());
+    if !crate::editor_window::blank_canvas_untouched(&main_only, blank, false, recordings, false) {
         return;
     }
     if let Some(timeline) = config.timeline.as_mut() {
@@ -2600,6 +2692,7 @@ fn ensure_project_timeline<'a>(
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
             style_segments: Vec::new(),
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
@@ -3414,6 +3507,14 @@ pub(crate) fn append_cap_project_to_editor(
     target_project_path: &Path,
     source_path: &Path,
 ) -> Result<usize, String> {
+    append_cap_project_with(target_project_path, source_path, ImportDestination::Main)
+}
+
+pub(crate) fn append_cap_project_with(
+    target_project_path: &Path,
+    source_path: &Path,
+    destination: ImportDestination,
+) -> Result<usize, String> {
     if same_project_path(target_project_path, source_path) {
         return Err(t!("Cannot import a recording into itself").to_string());
     }
@@ -3478,7 +3579,9 @@ pub(crate) fn append_cap_project_to_editor(
         inner.segments.clone()
     };
     ensure_project_timeline(&mut config, target_project_path, &existing_segments)?;
-    clear_untouched_canvas(&mut config, target_blank, existing_segments.len());
+    if destination == ImportDestination::Main {
+        clear_untouched_canvas(&mut config, target_blank, existing_segments.len());
+    }
 
     let (base_index, copied_segments, source_to_target_index) = {
         let inner = ensure_multiple_segments(&mut target_meta)?;
@@ -3538,11 +3641,28 @@ pub(crate) fn append_cap_project_to_editor(
     {
         let timeline =
             ensure_project_timeline(&mut config, target_project_path, &existing_segments)?;
+        let mut comparison_at = match destination {
+            ImportDestination::Comparison { start } => start,
+            ImportDestination::Main => 0.0,
+        };
         for source_segment in source_timeline {
             let Some(target_index) = source_to_target_index.get(&source_segment.recording_clip)
             else {
                 continue;
             };
+
+            if matches!(destination, ImportDestination::Comparison { .. }) {
+                let track = timeline.comparison.get_or_insert_with(Default::default);
+                let placed = track.add_clip(
+                    *target_index,
+                    comparison_at,
+                    source_segment.start,
+                    source_segment.end,
+                    source_segment.name,
+                );
+                comparison_at = placed.end();
+                continue;
+            }
 
             timeline.segments.push(TimelineSegment {
                 recording_clip: *target_index,
@@ -4556,6 +4676,67 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_recording_imported_as_a_comparison_clip_leaves_the_main_track_alone() {
+        let target = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let source = target.root.join("source.ever");
+        let source_segment = source.join("content/segments/segment-0");
+        std::fs::create_dir_all(&source_segment).unwrap();
+        std::fs::write(source_segment.join("display.mp4"), MP4_WITHOUT_AUDIO).unwrap();
+        std::fs::copy(
+            target.project.join("recording-meta.json"),
+            source.join("recording-meta.json"),
+        )
+        .unwrap();
+        let mut source_config = target.config.clone();
+        source_config.timeline = Some(timeline(vec![segment(0, 0.1, 0.4)]));
+        source_config.write(&source).unwrap();
+        let main = |timeline: &TimelineConfiguration| {
+            timeline
+                .segments
+                .iter()
+                .map(|segment| (segment.recording_clip, segment.start, segment.end))
+                .collect::<Vec<_>>()
+        };
+        let main_before = main(target.config.timeline.as_ref().unwrap());
+
+        assert_eq!(
+            append_cap_project_with(
+                &target.project,
+                &source,
+                ImportDestination::Comparison { start: 2.0 }
+            )
+            .unwrap(),
+            1
+        );
+        let config = ProjectConfiguration::load(&target.project).unwrap();
+        let timeline = config.timeline.unwrap();
+        assert_eq!(main(&timeline), main_before);
+        let clips = timeline.comparison.unwrap().clips;
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].recording_clip, 1);
+        assert_eq!(clips[0].start, 2.0);
+        assert_eq!(clips[0].trim_start, 0.1);
+        assert_eq!(clips[0].trim_end, 0.4);
+    }
+
+    #[test]
+    fn an_mp4_imported_as_a_comparison_clip_is_not_a_main_clip() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let mut prepared = fixture.prepare(Arc::new(AtomicBool::new(false)));
+        prepared.destination = ImportDestination::Comparison { start: 1.5 };
+        let result = prepared.commit(&fixture.config).unwrap();
+        let timeline = result.timeline.as_ref().unwrap();
+        assert_eq!(timeline.segments.len(), 1);
+        let clips = &timeline.comparison.as_ref().unwrap().clips;
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].recording_clip, 1);
+        assert_eq!(clips[0].start, 1.5);
+        assert_eq!(clips[0].trim_start, 0.0);
+        assert!(clips[0].trim_end > 0.0);
+        assert_eq!(clips[0].name.as_deref(), Some("source"));
+    }
+
     fn blank_target(fixture: &ImportFixture) -> PathBuf {
         frameever_export::audio_project::create_blank_project(&fixture.root, "blank", "Blank")
             .unwrap()
@@ -4600,6 +4781,31 @@ mod tests {
             1
         );
         assert_eq!(clip_order(&blank), [1, 2]);
+    }
+
+    #[test]
+    fn a_comparison_clip_does_not_stop_the_first_main_clip_replacing_the_canvas() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        assert_eq!(
+            append_cap_project_with(
+                &blank,
+                &fixture.project,
+                ImportDestination::Comparison { start: 0.0 }
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(clip_order(&blank), [0]);
+        assert_eq!(recording_count(&blank), 2);
+        assert_eq!(
+            append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
+            1
+        );
+        assert_eq!(clip_order(&blank), [2]);
+        let config = ProjectConfiguration::load(&blank).unwrap();
+        let comparison = config.timeline.unwrap().comparison.unwrap();
+        assert_eq!(comparison.clips[0].recording_clip, 1);
     }
 
     #[test]

@@ -259,7 +259,7 @@ pub fn segment_fill(theme: &Theme, kind: TrackKind) -> Hsla {
         TrackKind::Zoom => theme.track_zoom,
         TrackKind::Caption | TrackKind::Text => theme.track_text,
         TrackKind::Audio => theme.track_audio,
-        TrackKind::Scene => theme.track_scene,
+        TrackKind::Scene | TrackKind::Comparison => theme.track_scene,
         TrackKind::Keyboard | TrackKind::Image | TrackKind::Shape => theme.track_input,
         TrackKind::Style => theme.track_style,
         TrackKind::Mask => theme.track_mask,
@@ -903,6 +903,7 @@ pub enum TrackKind {
     Zoom,
     ThreeD,
     Scene,
+    Comparison,
 }
 
 impl TrackKind {
@@ -931,6 +932,7 @@ impl TrackKind {
             Self::Zoom => t!("Zoom"),
             Self::ThreeD => "3D",
             Self::Scene => t!("Scene"),
+            Self::Comparison => tc!("track", "Compare"),
         }
     }
 
@@ -948,6 +950,7 @@ impl TrackKind {
             Self::Zoom => "icons/search.svg",
             Self::ThreeD => "icons/rotate-3d.svg",
             Self::Scene => "icons/video.svg",
+            Self::Comparison => "icons/columns-2.svg",
         }
     }
 
@@ -964,14 +967,14 @@ impl TrackKind {
             Self::Audio => track_color::AUDIO,
             Self::Zoom => track_color::ZOOM,
             Self::ThreeD => track_color::THREE_D,
-            Self::Scene => track_color::SCENE,
+            Self::Scene | Self::Comparison => track_color::SCENE,
         })
         .into()
     }
 
     pub fn picker_label(self) -> &'static str {
         match self {
-            Self::Clip => t!("Clip"),
+            Self::Clip | Self::Comparison => t!("Clip"),
             other => other.label(),
         }
     }
@@ -990,6 +993,7 @@ impl TrackKind {
             Self::Audio => t!("Add background music or import your own audio."),
             Self::Scene => t!("Switch layouts between your screen and camera."),
             Self::ThreeD => t!("Tilt the scene in 3D perspective."),
+            Self::Comparison => t!("Play a second clip beside your recording to compare them."),
         }
     }
 
@@ -1020,6 +1024,7 @@ impl TrackKind {
 }
 
 pub const ADD_TRACK_OPTIONS: &[TrackKind] = &[
+    TrackKind::Comparison,
     TrackKind::Style,
     TrackKind::Image,
     TrackKind::Caption,
@@ -1039,6 +1044,7 @@ pub struct TrackLanes {
     pub caption: bool,
     pub keyboard: bool,
     pub scene: bool,
+    pub comparison: bool,
     pub three_d: bool,
     pub text: u32,
     pub shape: u32,
@@ -1077,6 +1083,7 @@ impl TrackLanes {
                 .as_ref()
                 .is_some_and(|keyboard| keyboard.settings.enabled),
             scene: scene_available(config, has_camera),
+            comparison: timeline.is_some_and(|timeline| timeline.comparison.is_some()),
             three_d: timeline.is_some_and(|timeline| !timeline.camera3d_segments.is_empty()),
             text: timeline.map_or(0, |timeline| {
                 used_config_lane_count(timeline.text_segments.iter().map(|segment| segment.track))
@@ -1098,6 +1105,7 @@ impl TrackLanes {
             TrackKind::Caption => self.caption,
             TrackKind::Keyboard => self.keyboard,
             TrackKind::Scene => self.scene,
+            TrackKind::Comparison => self.comparison,
             TrackKind::ThreeD => self.three_d,
             TrackKind::Style => self.style > 0,
             TrackKind::Image => self.image > 0,
@@ -1173,6 +1181,11 @@ pub enum SegmentDetail {
         /// time (`TL/ClipTrack.tsx:658-666`).
         holds: Arc<[(f64, f64)]>,
         transition_in: Option<f64>,
+    },
+    Comparison {
+        name: SharedString,
+        recording_clip: u32,
+        muted: bool,
     },
     /// `TL/ZoomTrack.tsx:343-349`.
     Zoom {
@@ -1276,6 +1289,7 @@ pub struct TimelineModel {
     pub clips: Vec<Segment>,
     pub zoom: Vec<Segment>,
     pub scene: Vec<Segment>,
+    pub comparison: Vec<Segment>,
     pub three_d: Vec<Segment>,
     pub text: Vec<Segment>,
     pub shape: Vec<Segment>,
@@ -1357,6 +1371,7 @@ impl TimelineModel {
             TrackKind::Zoom => &self.zoom,
             TrackKind::ThreeD => &self.three_d,
             TrackKind::Scene => &self.scene,
+            TrackKind::Comparison => &self.comparison,
         }
     }
 
@@ -1400,6 +1415,28 @@ impl TimelineModel {
                 detail: SegmentDetail::Scene { mode: segment.mode },
             })
             .collect();
+
+        let comparison = timeline
+            .comparison
+            .as_ref()
+            .map(|track| {
+                track
+                    .clips
+                    .iter()
+                    .enumerate()
+                    .map(|(index, clip)| Segment {
+                        start: clip.start,
+                        end: clip.end(),
+                        lane: 0,
+                        detail: SegmentDetail::Comparison {
+                            name: comparison_clip_name(clip, index),
+                            recording_clip: clip.recording_clip,
+                            muted: clip.muted,
+                        },
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let three_d = timeline
             .camera3d_segments
@@ -1562,6 +1599,7 @@ impl TimelineModel {
             clips,
             zoom,
             scene,
+            comparison,
             three_d,
             text,
             shape,
@@ -1682,7 +1720,31 @@ fn build_rows(
             lane: 0,
         });
     }
+    if lanes.comparison {
+        rows.insert(
+            1,
+            TrackRow {
+                kind: TrackKind::Comparison,
+                lane: 0,
+            },
+        );
+    }
     rows
+}
+
+pub fn comparison_clip_name(
+    clip: &frameever_project::ComparisonClip,
+    index: usize,
+) -> SharedString {
+    match clip
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(name) => SharedString::from(name.to_owned()),
+        None => SharedString::from(format!("{} {}", t!("Clip"), index + 1)),
+    }
 }
 
 /// `getUsedTrackCount` (`ED/timelineTracks.ts:39-48`): the highest lane index
@@ -2927,6 +2989,10 @@ fn render_empty_track(
             kind.picker_description().trim_end_matches(['.', '。']),
             Some(t!("Add scene")),
         ),
+        TrackKind::Comparison => (
+            kind.picker_description().trim_end_matches(['.', '。']),
+            Some(t!("Add clip")),
+        ),
         _ => return None,
     };
     Some(render_empty_prompt(
@@ -3962,6 +4028,19 @@ fn label_body(
             .into_any_element(),
         (SegmentDetail::Scene { mode }, LabelTier::Glyph) => {
             label_glyph(theme, scene_icon(*mode), 14.)
+        }
+
+        (SegmentDetail::Comparison { name, muted, .. }, LabelTier::Full | LabelTier::Compact) => {
+            label_row()
+                .child(label_primary(theme).child(name.clone()))
+                .when(*muted, |this| {
+                    this.child(clip_badge(theme, "icons/volume-x.svg", t!("Muted")))
+                })
+                .child(label_secondary(theme).child(format_clip_time(segment.end - segment.start)))
+                .into_any_element()
+        }
+        (SegmentDetail::Comparison { .. }, LabelTier::Glyph) => {
+            label_glyph(theme, "icons/columns-2.svg", 14.)
         }
 
         // -- 3D: the look's own name, then how long it runs ---------------

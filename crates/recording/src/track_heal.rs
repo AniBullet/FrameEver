@@ -1245,6 +1245,7 @@ mod tests {
             keyboard_segments: vec![],
             audio_segments: vec![],
             camera3d_segments: Vec::new(),
+            comparison: None,
         };
         let config = ProjectConfiguration {
             timeline: Some(timeline),
@@ -1294,6 +1295,7 @@ mod tests {
             text_segments: vec![],
             caption_segments: vec![],
             keyboard_segments: vec![],
+            comparison: None,
             audio_segments: vec![],
             camera3d_segments: vec![Camera3DSegment {
                 start: 100.0,
@@ -1397,6 +1399,7 @@ mod tests {
             keyboard_segments: vec![],
             audio_segments: vec![],
             camera3d_segments: Vec::new(),
+            comparison: None,
         };
         let config = ProjectConfiguration {
             timeline: Some(timeline),

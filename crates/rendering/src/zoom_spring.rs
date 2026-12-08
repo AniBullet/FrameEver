@@ -1715,6 +1715,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
+                comparison: None,
             }),
             ..Default::default()
         }
@@ -3325,6 +3326,7 @@ mod tests {
             keyboard_segments: vec![],
             audio_segments: vec![],
             camera3d_segments: Vec::new(),
+            comparison: None,
         };
         let cursor = CursorEvents {
             moves: vec![
@@ -3403,6 +3405,7 @@ mod tests {
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
+            comparison: None,
         };
         let map = build_time_map(Some(&timeline));
 

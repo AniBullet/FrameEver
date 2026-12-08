@@ -7,9 +7,10 @@ use frameever_project::{
     TimelineFrameMapping, TimelineSegment, XY,
 };
 use frameever_rendering::{
-    CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline, ProjectRecordingsMeta,
-    ProjectUniforms, RecordingSegmentDecoders, RenderQuality, RenderVideoConstants,
-    SegmentVideoPaths, SharedWgpuDevice, Video, ZoomTransformTimeline, get_duration,
+    ComparisonFetch, CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline,
+    ProjectRecordingsMeta, ProjectUniforms, RecordingSegmentDecoders, RenderQuality,
+    RenderVideoConstants, SegmentVideoPaths, SharedWgpuDevice, Video, ZoomTransformTimeline,
+    get_duration,
 };
 use std::{
     collections::HashMap,
@@ -313,6 +314,27 @@ pub struct EditorInstance {
 }
 
 impl EditorInstance {
+    pub(crate) async fn with_comparison(
+        &self,
+        frames: Option<frameever_rendering::DecodedSegmentFrames>,
+        project: &ProjectConfiguration,
+        timeline_time: f64,
+        how: ComparisonFetch,
+    ) -> Option<frameever_rendering::DecodedSegmentFrames> {
+        frameever_rendering::with_comparison(
+            frames,
+            project,
+            timeline_time,
+            |clip| {
+                self.segment_medias
+                    .get(clip as usize)
+                    .map(|media| &media.decoders)
+            },
+            how,
+        )
+        .await
+    }
+
     pub async fn new(
         project_path: PathBuf,
         on_state_change: impl Fn(&EditorState) + Send + Sync + 'static,
@@ -544,6 +566,7 @@ impl EditorInstance {
                     keyboard_segments: Vec::new(),
                     audio_segments: Vec::new(),
                     camera3d_segments: Vec::new(),
+                    comparison: None,
                 });
 
                 if let Err(e) = project.write(&recording_meta.project_path) {
@@ -1355,7 +1378,7 @@ impl EditorInstance {
                         }
 
                         segment_frames_opt = async {
-                            if still_now {
+                            let frames = if still_now {
                                 segment_medias.decoders.get_frames_still(
                                     segment_time as f32,
                                     project.requires_camera(),
@@ -1369,7 +1392,13 @@ impl EditorInstance {
                                     true,
                                     clip_offsets,
                                 ).await
-                            }
+                            };
+                            self.with_comparison(
+                                frames,
+                                &project,
+                                frame_time,
+                                if still_now { ComparisonFetch::Still } else { ComparisonFetch::Initial },
+                            ).await
                         } => {
                             if preview_superseded(&preview_rx, last_presented)
                                 || (still_now && preview_rx.has_changed().unwrap_or(false))
@@ -1656,13 +1685,21 @@ impl EditorInstance {
                                         PREVIEW_RENDER_RETRY_DELAY_MS,
                                     ))
                                     .await;
-                                    next_segment_frames = segment_medias
+                                    let retried = segment_medias
                                         .decoders
                                         .get_frames(
                                             segment_time as f32,
                                             project.requires_camera(),
                                             true,
                                             clip_offsets,
+                                        )
+                                        .await;
+                                    next_segment_frames = self
+                                        .with_comparison(
+                                            retried,
+                                            &project,
+                                            frame_time,
+                                            ComparisonFetch::Playback,
                                         )
                                         .await;
                                 }

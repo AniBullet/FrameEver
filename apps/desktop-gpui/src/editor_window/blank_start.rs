@@ -11,7 +11,7 @@ const COLUMN_WIDTH: f32 = 340.;
 const SLATE_PADDING: f32 = 32.;
 const TILE_SIZE: f32 = 32.;
 const ROW_HEIGHT: f32 = 52.;
-const SECONDARY: [Action; 3] = [Action::Text, Action::Music, Action::Image];
+const ROWS: [Action; 4] = [Action::Compare, Action::Text, Action::Music, Action::Image];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum BlankStart {
@@ -30,6 +30,7 @@ pub(super) struct BlankPanel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
+    Compare,
     Text,
     Music,
     Image,
@@ -38,6 +39,7 @@ enum Action {
 impl Action {
     fn track(self) -> TrackKind {
         match self {
+            Self::Compare => TrackKind::Comparison,
             Self::Text => TrackKind::Text,
             Self::Music => TrackKind::Audio,
             Self::Image => TrackKind::Image,
@@ -46,6 +48,7 @@ impl Action {
 
     fn id(self) -> &'static str {
         match self {
+            Self::Compare => "blank-start-compare",
             Self::Text => "blank-start-text",
             Self::Music => "blank-start-music",
             Self::Image => "blank-start-image",
@@ -54,6 +57,7 @@ impl Action {
 
     fn label(self) -> &'static str {
         match self {
+            Self::Compare => t!("Compare clips"),
             Self::Text => t!("Add text"),
             Self::Music => t!("Add music"),
             Self::Image => t!("Add an image"),
@@ -62,6 +66,7 @@ impl Action {
 
     fn detail(self) -> &'static str {
         match self {
+            Self::Compare => t!("Two clips side by side"),
             Self::Text => t!("Titles and callouts"),
             Self::Music => t!("From the library or a file"),
             Self::Image => t!("Logos, screenshots, overlays"),
@@ -102,6 +107,7 @@ pub(crate) fn blank_canvas_untouched(
             && timeline.image_segments.is_empty()
             && timeline.shape_segments.is_empty()
             && timeline.camera3d_segments.is_empty()
+            && timeline.comparison.is_none()
     })
 }
 
@@ -247,7 +253,7 @@ impl EditorWindow {
                         .border_1()
                         .border_color(Hsla::from(editor.line_strong))
                         .overflow_hidden()
-                        .children(SECONDARY.into_iter().enumerate().map(|(index, action)| {
+                        .children(ROWS.into_iter().enumerate().map(|(index, action)| {
                             self.render_blank_start_row(action, index > 0, cx)
                         })),
                 )
@@ -607,6 +613,13 @@ mod tests {
                         }))
                         .unwrap(),
                     );
+                }),
+            ),
+            (
+                "comparison track",
+                Box::new(|config| {
+                    let timeline = config.timeline.as_mut().unwrap();
+                    timeline.comparison = Some(Default::default());
                 }),
             ),
             (

@@ -1,7 +1,7 @@
 use frameever_project::{
-    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ImageSegment, KeyboardTrackSegment,
-    MaskSegment, SceneSegment, ShapeSegment, StyleSegment, TextSegment, TimelineConfiguration,
-    ZoomSegment,
+    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ComparisonClip, ImageSegment,
+    KeyboardTrackSegment, MaskSegment, SceneSegment, ShapeSegment, StyleSegment, TextSegment,
+    TimelineConfiguration, ZoomSegment,
 };
 
 use super::{Selection, TrackSegmentOps, sort_track, split_id};
@@ -32,6 +32,7 @@ impl PastedSegment for TextSegment {}
 impl PastedSegment for MaskSegment {}
 impl PastedSegment for ShapeSegment {}
 impl PastedSegment for AudioTrackSegment {}
+impl PastedSegment for ComparisonClip {}
 
 impl PastedSegment for Camera3DSegment {
     fn pasted(&self, shift: f64) -> Self {
@@ -75,6 +76,18 @@ macro_rules! with_track_pair {
             }
             TrackKind::Scene => {
                 let ($segments, $copies) = (&mut $target.scene_segments, &$source.scene_segments);
+                $body
+            }
+            TrackKind::Comparison => {
+                let empty = Vec::new();
+                let $copies = match &$source.comparison {
+                    Some(track) => &track.clips,
+                    None => &empty,
+                };
+                let $segments = &mut $target
+                    .comparison
+                    .get_or_insert_with(Default::default)
+                    .clips;
                 $body
             }
             TrackKind::ThreeD => {
@@ -159,7 +172,8 @@ pub fn duplicate_segments(
     total: f64,
 ) -> Option<Selection> {
     let clipboard = copy_segments(timeline, selection)?;
-    let end = with_track!(clipboard.timeline.clone(), clipboard.track, |segments| {
+    let mut copied = clipboard.timeline.clone();
+    let end = with_track!(copied, clipboard.track, |segments| {
         segments
             .iter()
             .map(|segment| segment.end())
