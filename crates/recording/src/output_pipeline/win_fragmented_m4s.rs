@@ -12,6 +12,7 @@ use crate::{
         self,
         frame_accounting::{FrameLossCarry, LossWindow, ScreenFrameAccounting, ScreenFrameTotals},
     },
+    stop_progress::StopProgress,
 };
 use anyhow::{Context, anyhow};
 use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
@@ -206,19 +207,35 @@ fn log_frame_totals(accounting: &ScreenFrameAccounting, path: &std::path::Path) 
 const ENCODER_FINISH_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default)]
-pub struct EncoderFinishWait(Arc<OnceLock<Instant>>);
+pub struct EncoderFinishWait {
+    deadline: Arc<OnceLock<Instant>>,
+    progress: StopProgress,
+}
 
 impl EncoderFinishWait {
     pub fn wait_until(&self, deadline: Instant) {
-        if self.0.set(deadline).is_err() {
+        if self.deadline.set(deadline).is_err() {
             trace!("Encoder finish deadline was already set");
         }
     }
 
+    pub(crate) fn progress(&self) -> &StopProgress {
+        &self.progress
+    }
+
     fn limit(wait: Option<&Self>) -> Duration {
-        match wait.and_then(|wait| wait.0.get()) {
+        match wait.and_then(|wait| wait.deadline.get()) {
             Some(deadline) => deadline.saturating_duration_since(Instant::now()),
             None => ENCODER_FINISH_LIMIT,
+        }
+    }
+
+    fn watch(wait: Option<&Self>, encoder: &mut SegmentedVideoEncoder) {
+        if let Some(wait) = wait {
+            wait.progress
+                .watch_packets(encoder.packets_written_counter());
+            wait.progress
+                .watch_storage_calls(encoder.watch_storage_calls());
         }
     }
 }
@@ -318,9 +335,14 @@ fn finish_segmented_encoder_impl(
         BlockingThreadFinish::TimedOut(error) => return Err(error),
     };
 
+    let storage_stage = wait.map(|wait| {
+        wait.progress.step();
+        wait.progress.storage_stage(thread_label)
+    });
     let finalize_error = state
         .finish_encoder(finish_label, health_tx, EncoderFinishWait::limit(wait))
         .err();
+    drop(storage_stage);
 
     match (thread_error, finalize_error) {
         (None, None) => Ok(()),
@@ -539,6 +561,7 @@ impl WindowsFragmentedM4SMuxer {
             encoder.set_segment_callback(tx);
         }
         self.encoder_packets = Some(encoder.packets_written_counter());
+        EncoderFinishWait::watch(self.finish_wait.as_ref(), &mut encoder);
         let encoder = Arc::new(Mutex::new(encoder));
         let encoder_clone = encoder.clone();
 
@@ -1093,6 +1116,7 @@ impl WindowsFragmentedM4SCameraMuxer {
         {
             warn!(%error, "Camera segment bookkeeping thread unavailable, keeping it on the encoder thread");
         }
+        EncoderFinishWait::watch(self.finish_wait.as_ref(), &mut encoder);
         let encoder = Arc::new(Mutex::new(encoder));
         let encoder_clone = encoder.clone();
 

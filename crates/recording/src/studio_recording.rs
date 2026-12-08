@@ -285,6 +285,7 @@ struct LateStopInner {
     finishing: std::sync::Mutex<Option<crate::recovery::finishing::FinishingProject>>,
     inputs: std::sync::Mutex<Option<StopInputs>>,
     save_ceiling: Duration,
+    progress: std::sync::OnceLock<crate::stop_progress::StopProgress>,
 }
 
 #[cfg(windows)]
@@ -302,6 +303,7 @@ impl Default for LateStopInner {
             finishing: std::sync::Mutex::new(None),
             inputs: std::sync::Mutex::new(None),
             save_ceiling: STUDIO_SAVE_CEILING,
+            progress: std::sync::OnceLock::new(),
         }
     }
 }
@@ -366,7 +368,19 @@ impl LateStop {
             .take()
     }
 
+    fn follow(&self, progress: &crate::stop_progress::StopProgress) {
+        if self.0.progress.set(progress.clone()).is_err() {
+            trace!("Late Studio stop already follows its tracks' progress");
+        }
+        self.progress().stop_began();
+    }
+
+    fn progress(&self) -> &crate::stop_progress::StopProgress {
+        self.0.progress.get_or_init(Default::default)
+    }
+
     fn release(&self) {
+        self.progress().tracks_finished();
         drop(self.take_inputs());
         let finished = self
             .0
@@ -406,6 +420,9 @@ async fn join_watcher_by(
 }
 
 #[cfg(windows)]
+pub const STUDIO_FINISH_STALL: Duration = Duration::from_secs(5);
+
+#[cfg(windows)]
 #[derive(Clone)]
 pub struct StudioFinishing {
     terminal: Arc<WindowsStudioTerminal>,
@@ -434,6 +451,48 @@ impl StudioFinishing {
             });
         studio_stop_outcome(report)
     }
+
+    pub async fn stalled(&self) {
+        self.stalled_for(STUDIO_FINISH_STALL).await;
+    }
+
+    async fn stalled_for(&self, window: Duration) {
+        self.terminal
+            .late_stop
+            .progress()
+            .stalled(self.recording_dir.clone(), window)
+            .await;
+    }
+}
+
+#[cfg(windows)]
+type StudioAudioMuxer<M> = crate::stop_progress::StopReportingMuxer<M>;
+#[cfg(not(windows))]
+type StudioAudioMuxer<M> = M;
+
+#[cfg(windows)]
+fn studio_audio_muxer_config<C>(
+    config: C,
+    encoder_preferences: &crate::capture_pipeline::EncoderPreferences,
+) -> (C, crate::stop_progress::StopProgress) {
+    (config, encoder_preferences.finish_wait().progress().clone())
+}
+
+#[cfg(not(windows))]
+fn studio_audio_muxer_config<C>(config: C) -> C {
+    config
+}
+
+#[cfg(windows)]
+async fn stop_track_or_late(
+    track: OutputPipeline,
+    late: impl FnOnce(),
+    save_by: Instant,
+    progress: &crate::stop_progress::StopProgress,
+) -> anyhow::Result<OutputPipelineStopOutcome> {
+    let stopped = track.stop_with_outcome_or_late(late, save_by).await;
+    progress.step();
+    stopped
 }
 
 fn studio_stop_outcome(report: WindowsStudioStopReport) -> StudioStopOutcome {
@@ -724,7 +783,9 @@ impl Actor {
                 let late_stop = (!discard).then(|| {
                     let preferences = &self.segment_factory.encoder_preferences;
                     let save_by = self.late_stop.save_by(preferences.stop_cut().instant());
-                    preferences.finish_wait().wait_until(save_by);
+                    let finish_wait = preferences.finish_wait();
+                    finish_wait.wait_until(save_by);
+                    self.late_stop.follow(finish_wait.progress());
                     (self.late_stop.clone(), save_by)
                 });
                 match self
@@ -1525,24 +1586,21 @@ impl Pipeline {
             Some((late_stop, recording_dir, save_by)) => {
                 let late = || late_stop.mark(recording_dir);
                 let save_by = *save_by;
+                let progress = late_stop.progress();
+                let stop =
+                    |track: OutputPipeline| stop_track_or_late(track, late, save_by, progress);
                 let (screen, microphone, camera, system_audio) =
                     (self.screen, self.microphone, self.camera, self.system_audio);
                 let stops = async {
                     futures::join!(
-                        screen.stop_with_outcome_or_late(late, save_by),
-                        OptionFuture::from(
-                            microphone.map(|s| s.stop_with_outcome_or_late(late, save_by))
-                        ),
-                        OptionFuture::from(
-                            camera.map(|s| s.stop_with_outcome_or_late(late, save_by))
-                        ),
-                        OptionFuture::from(
-                            system_audio.map(|s| s.stop_with_outcome_or_late(late, save_by))
-                        )
+                        stop(screen),
+                        OptionFuture::from(microphone.map(stop)),
+                        OptionFuture::from(camera.map(stop)),
+                        OptionFuture::from(system_audio.map(stop))
                     )
                 };
                 let mut stops = std::pin::pin!(stops);
-                tokio::select! {
+                let stopped = tokio::select! {
                     biased;
                     stopped = &mut stops => stopped,
                     () = late_stop.wait() => {
@@ -1551,7 +1609,9 @@ impl Pipeline {
                         }
                         stops.await
                     }
-                }
+                };
+                progress.tracks_finished();
+                stopped
             }
         };
 
@@ -3429,9 +3489,13 @@ async fn create_segment_pipeline(
                 .with_audio_source::<sources::Microphone>(mic_feed)
                 .with_timestamps(start_time)
                 .with_start_gate(start_gate.clone())
-                .build::<FragmentedAudioMuxer>(FragmentedAudioMuxerConfig {
-                    shared_pause_state: shared_pause_state.clone(),
-                })
+                .build::<StudioAudioMuxer<FragmentedAudioMuxer>>(studio_audio_muxer_config(
+                    FragmentedAudioMuxerConfig {
+                        shared_pause_state: shared_pause_state.clone(),
+                    },
+                    #[cfg(windows)]
+                    &encoder_preferences,
+                ))
                 .instrument(error_span!("mic-out"))
                 .await
         } else {
@@ -3461,9 +3525,13 @@ async fn create_segment_pipeline(
                 .with_timestamps(start_time)
                 .with_start_gate(start_gate.clone())
                 .with_audio_anchor(AudioAnchor::PipelineEpoch)
-                .build::<FragmentedAudioMuxer>(FragmentedAudioMuxerConfig {
-                    shared_pause_state: shared_pause_state.clone(),
-                })
+                .build::<StudioAudioMuxer<FragmentedAudioMuxer>>(studio_audio_muxer_config(
+                    FragmentedAudioMuxerConfig {
+                        shared_pause_state: shared_pause_state.clone(),
+                    },
+                    #[cfg(windows)]
+                    &encoder_preferences,
+                ))
                 .instrument(error_span!("system-audio-out"))
                 .await
         } else {
@@ -4521,6 +4589,143 @@ mod tests {
             StudioRecordingStatus::Failed { .. }
         ));
         drop(release);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_stop_reports_a_stall_when_its_tracks_show_no_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("recording.ever");
+        let path = project.as_path();
+        let SlowFinishStudio {
+            handle, release, ..
+        } = studio_with_slow_screen_finish(path).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), handle.stop_with_outcome())
+            .await
+            .expect("Stop must return at its limit while a track is still finishing");
+        let finishing = outcome.finishing.clone().unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(6),
+                finishing.stalled_for(Duration::from_secs(2)),
+            )
+            .await
+            .is_err(),
+            "a recording whose muxers report nothing must never be reported as stalled"
+        );
+        handle
+            .terminal
+            .late_stop
+            .progress()
+            .watch_packets(Arc::new(std::sync::atomic::AtomicU64::new(0)));
+        let waiting = Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            finishing.stalled_for(Duration::from_secs(3)),
+        )
+        .await
+        .expect("a track that shows no progress must be reported as stalled");
+        assert!(waiting.elapsed() >= Duration::from_secs(3));
+
+        assert!(matches!(
+            studio_status(path),
+            StudioRecordingStatus::InProgress
+        ));
+        assert!(crate::recovery::finishing::contains(path));
+        assert!(crate::recovery::RecoveryManager::find_incomplete(temp.path()).is_empty());
+
+        release.send(()).unwrap();
+        let finished = finishing.wait().await;
+        assert!(matches!(
+            finished.result.unwrap().meta.status(),
+            StudioRecordingStatus::Complete
+        ));
+        assert!(!crate::recovery::finishing::contains(path));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_stop_is_not_stalled_while_its_tracks_report_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("recording.ever");
+        let path = project.as_path();
+        let SlowFinishStudio {
+            handle, release, ..
+        } = studio_with_slow_screen_finish(path).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), handle.stop_with_outcome())
+            .await
+            .expect("Stop must return at its limit while a track is still finishing");
+        let finishing = outcome.finishing.clone().unwrap();
+        let progress = handle.terminal.late_stop.progress().clone();
+        let window = Duration::from_secs(2);
+        let not_stalled = |what: &'static str| {
+            let finishing = finishing.clone();
+            async move {
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(6), finishing.stalled_for(window))
+                        .await
+                        .is_err(),
+                    "{what} must keep the stop alive"
+                );
+            }
+        };
+        let feed = |feed: Box<dyn Fn() + Send>| {
+            let (stop, stopped) = std::sync::mpsc::channel::<()>();
+            let feeder = std::thread::spawn(move || {
+                loop {
+                    feed();
+                    if stopped.recv_timeout(Duration::from_millis(250))
+                        != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                }
+            });
+            (stop, feeder)
+        };
+
+        let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        progress.watch_packets(written.clone());
+        let (stop, feeder) = feed(Box::new(move || {
+            written.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
+        not_stalled("an encoder writing packets").await;
+        drop(stop);
+        feeder.join().unwrap();
+
+        let steps = progress.clone();
+        let (stop, feeder) = feed(Box::new(move || steps.step()));
+        not_stalled("a stop working through its stages").await;
+        drop(stop);
+        feeder.join().unwrap();
+
+        let media = path.join("content/display.mp4");
+        let (stop, feeder) = feed(Box::new(move || {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&media)
+                .unwrap();
+            file.write_all(&[0u8; 512]).unwrap();
+        }));
+        not_stalled("a file that keeps growing").await;
+        drop(stop);
+        feeder.join().unwrap();
+
+        let stage = progress.storage_stage("test");
+        not_stalled("a finish waiting on storage").await;
+        drop(stage);
+
+        tokio::time::timeout(Duration::from_secs(20), finishing.stalled_for(window))
+            .await
+            .expect("the stop must stall once nothing reports progress any more");
+
+        release.send(()).unwrap();
+        finishing.wait().await.result.unwrap();
+        not_stalled("a stop whose tracks have finished").await;
     }
 
     #[cfg(windows)]
