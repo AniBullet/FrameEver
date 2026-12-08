@@ -86,7 +86,7 @@ const COMMANDS = {
 	check:
 		"Compile-check the GPUI app, FrameEver Converter, the installer and the CLI, tests included",
 	test: "Run GPUI tests (optional filter). --crate <package> runs one root-workspace crate's library tests instead (--ignored also runs ignored ones with output, --optimized builds it at opt-level 3). --installer runs only the installer's. --all adds converter, installer, encoder, export, utils, CLI and script tests",
-	lint: "Format check, clippy and translation tests",
+	lint: "Cap leftovers, format check, clippy and translation tests",
 	fmt: "Format the GPUI app and the root crates FrameEver changed",
 	export:
 		"Export the test recording: fe export h264|hevc|av1 [--project <.ever>]",
@@ -928,6 +928,7 @@ function test({ flags, positional }) {
 		run(process.execPath, [
 			"--test",
 			"scripts/bundle-gpui.test.mjs",
+			"scripts/cap-leftovers.test.mjs",
 			"scripts/fe.test.mjs",
 			"scripts/onnx-runtime.test.mjs",
 			"scripts/prepare-gpui-dependency.test.mjs",
@@ -960,6 +961,8 @@ function lint() {
 	pruneIncremental();
 	step("Repo invariants");
 	run(process.execPath, ["--test", "scripts/repo-invariants.test.mjs"]);
+	step("Cap leftovers");
+	run(process.execPath, ["scripts/cap-leftovers.mjs"]);
 	step("Format");
 	run("cargo", ["fmt", "--check"], { cwd: gpuiDir });
 	run("cargo", ["fmt", "-p", CONVERTER_APP, "--check"], { cwd: gpuiDir });
