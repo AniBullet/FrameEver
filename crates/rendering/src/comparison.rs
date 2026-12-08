@@ -1,5 +1,5 @@
 use frameever_project::{
-    ClipOffsets, ComparisonSource, PanePlan, PlanGeometry, ProjectConfiguration,
+    ClipOffsets, ComparisonPanes, ComparisonSource, PanePlan, PlanGeometry, ProjectConfiguration,
     frame_plan,
 };
 
@@ -52,6 +52,8 @@ pub async fn fetch_comparison(
         frame,
         recording_clip: target.recording_clip,
         source_time: target.source_time,
+        recording_time: target.source_time + decoders.segment_offset as f32,
+        cursor: decoders.comparison_cursor.clone(),
     })
 }
 
@@ -83,6 +85,7 @@ const HIDDEN_OPACITY: f32 = 0.002;
 pub(crate) struct EngagedComparison {
     pub display: CompositeVideoFrameUniforms,
     pub comparison: Option<CompositeVideoFrameUniforms>,
+    pub panes: ComparisonPanes,
 }
 
 pub(crate) fn engage(
@@ -128,6 +131,7 @@ pub(crate) fn engage(
     Some(EngagedComparison {
         display: main,
         comparison,
+        panes: plan.panes,
     })
 }
 

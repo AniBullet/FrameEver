@@ -2150,7 +2150,8 @@ async fn create_segments_with_audio(
                 force_ffmpeg,
             )
             .await
-            .map_err(|e| format!("SingleSegment / {e}"))?;
+            .map_err(|e| format!("SingleSegment / {e}"))?
+            .with_comparison_cursor(cursor.clone());
 
             Ok(vec![SegmentMedia {
                 audio,
@@ -2211,7 +2212,8 @@ async fn create_segments_with_audio(
                     force_ffmpeg,
                 )
                 .await
-                .map_err(|e| format!("MultipleSegments {i} / {e}"))?;
+                .map_err(|e| format!("MultipleSegments {i} / {e}"))?
+                .with_comparison_cursor(cursor.clone());
 
                 let keyboard = Arc::new(s.keyboard_events(recording_meta));
 

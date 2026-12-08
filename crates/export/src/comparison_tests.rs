@@ -20,6 +20,9 @@ use crate::{
 pub(crate) const RED: [u8; 3] = [255, 0, 0];
 pub(crate) const BLUE: [u8; 3] = [0, 0, 255];
 pub(crate) const YELLOW: [u8; 3] = [255, 255, 0];
+pub(crate) const GREEN: [u8; 3] = [0, 255, 0];
+pub(crate) const MAGENTA: [u8; 3] = [255, 0, 255];
+pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 pub(crate) const BACKGROUND: [u8; 3] = [40, 40, 40];
 pub(crate) const FPS: u32 = 30;
 pub(crate) const OUTPUT: (u32, u32) = (640, 360);
@@ -39,6 +42,16 @@ pub(crate) fn write_clip(
     seconds: f64,
     colour_at: impl Fn(f64) -> [u8; 3],
 ) {
+    write_pattern_clip(path, width, height, seconds, |time, _, _| colour_at(time));
+}
+
+pub(crate) fn write_pattern_clip(
+    path: &Path,
+    width: u32,
+    height: u32,
+    seconds: f64,
+    colour_at: impl Fn(f64, f32, f32) -> [u8; 3],
+) {
     let info = VideoInfo {
         pixel_format: Pixel::YUV420P,
         width,
@@ -55,8 +68,21 @@ pub(crate) fn write_clip(
     for index in 0..(seconds * f64::from(FPS)).round() as u32 {
         let time = f64::from(index) / f64::from(FPS);
         let mut frame = ffmpeg::frame::Video::new(info.pixel_format, width, height);
-        for (plane, value) in yuv(colour_at(time)).into_iter().enumerate() {
-            frame.data_mut(plane).fill(value);
+        for plane in 0..3 {
+            let (columns, rows) = if plane == 0 {
+                (width as usize, height as usize)
+            } else {
+                (width as usize / 2, height as usize / 2)
+            };
+            let stride = frame.stride(plane);
+            let data = frame.data_mut(plane);
+            for row in 0..rows {
+                for column in 0..columns {
+                    let x = (column as f32 + 0.5) / columns as f32;
+                    let y = (row as f32 + 0.5) / rows as f32;
+                    data[row * stride + column] = yuv(colour_at(time, x, y))[plane];
+                }
+            }
         }
         encoder
             .queue_frame(frame, Duration::from_secs_f64(time), &mut output)
@@ -93,6 +119,28 @@ pub(crate) fn write_tone(path: &Path, hertz: f32, amplitude: f32, seconds: f32) 
     std::fs::write(path, wav).unwrap();
 }
 
+pub(crate) const CURSOR_AT: (f64, f64) = (0.4, 0.5);
+
+fn write_cursor(dir: &Path) {
+    image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 255]))
+        .save(dir.join("cursor.png"))
+        .unwrap();
+    let moves = [0.0, 3000.0].map(|time_ms| {
+        serde_json::json!({
+            "active_modifiers": [],
+            "cursor_id": "0",
+            "time_ms": time_ms,
+            "x": CURSOR_AT.0,
+            "y": CURSOR_AT.1,
+        })
+    });
+    std::fs::write(
+        dir.join("c.cursor.json"),
+        serde_json::to_vec(&serde_json::json!({ "clicks": [], "moves": moves })).unwrap(),
+    )
+    .unwrap();
+}
+
 pub(crate) struct Fixture {
     pub dir: tempfile::TempDir,
 }
@@ -105,6 +153,10 @@ impl Fixture {
         write_clip(&dir.path().join("b.mp4"), 320, 180, 3.0, |time| {
             if time < 1.0 { BLUE } else { YELLOW }
         });
+        write_pattern_clip(&dir.path().join("c.mp4"), 320, 180, 3.0, |_, x, _| {
+            if x < 0.5 { GREEN } else { MAGENTA }
+        });
+        write_cursor(dir.path());
         write_tone(&dir.path().join("a.wav"), 440.0, 0.25, 3.0);
         write_tone(&dir.path().join("b.wav"), 1760.0, 0.25, 3.0);
         std::fs::write(
@@ -119,8 +171,18 @@ impl Fixture {
                     {
                         "display": {"path": "b.mp4", "fps": FPS},
                         "mic": {"path": "b.wav"}
+                    },
+                    {
+                        "display": {"path": "c.mp4", "fps": FPS},
+                        "cursor": "c.cursor.json"
                     }
-                ]
+                ],
+                "cursors": {
+                    "0": {
+                        "imagePath": "cursor.png",
+                        "hotspot": {"x": 0.5, "y": 0.5}
+                    }
+                }
             }))
             .unwrap(),
         )
@@ -181,12 +243,20 @@ pub(crate) fn with_comparison(config: &mut ProjectConfiguration, clips: Vec<Comp
     });
 }
 
+pub(crate) fn with_track(config: &mut ProjectConfiguration, track: ComparisonTrack) {
+    config.timeline.as_mut().unwrap().comparison = Some(track);
+}
+
 pub(crate) fn with_layouts(
     config: &mut ProjectConfiguration,
     clips: Vec<ComparisonClip>,
     layouts: Vec<ComparisonLayoutSegment>,
 ) {
-    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack { clips, layouts });
+    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack {
+        clips,
+        layouts,
+        ..Default::default()
+    });
 }
 
 pub(crate) async fn export(fixture: &Fixture, name: &str) -> PathBuf {
@@ -703,5 +773,179 @@ fn a_layout_segment_takes_over_from_the_default_when_it_starts() {
             RED,
             "main fills the frame to its corner",
         );
+    });
+}
+
+fn halves_track(framing: frameever_project::ComparisonFraming) -> ComparisonTrack {
+    ComparisonTrack {
+        clips: vec![comparison_clip(2, 0.0, 0.0, 2.0)],
+        framing,
+        ..Default::default()
+    }
+}
+
+fn framing(comparison: frameever_project::Framing) -> frameever_project::ComparisonFraming {
+    frameever_project::ComparisonFraming {
+        comparison,
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn an_unframed_half_shows_the_middle_of_its_picture() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| with_track(config, halves_track(Default::default())));
+        let video = decode_video(&export(&fixture, "unframed.mp4").await);
+        assert_colour(
+            &video,
+            1.0,
+            0.55,
+            0.5,
+            GREEN,
+            "left of the picture's middle",
+        );
+        assert_colour(
+            &video,
+            1.0,
+            0.95,
+            0.5,
+            MAGENTA,
+            "right of the picture's middle",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn panning_a_zoomed_half_reaches_each_edge_of_its_picture() {
+    run(async {
+        let fixture = Fixture::new();
+        let zoomed = |pan_x| frameever_project::Framing {
+            zoom: 3.0,
+            pan_x,
+            ..Default::default()
+        };
+        fixture.write_config(|config| {
+            with_track(config, halves_track(framing(zoomed(1.0))));
+        });
+        let video = decode_video(&export(&fixture, "pan-left-edge.mp4").await);
+        for x in [0.55, 0.75, 0.95] {
+            assert_colour(&video, 1.0, x, 0.5, GREEN, "the left edge of the picture");
+        }
+        assert_colour(&video, 1.0, 0.25, 0.5, RED, "the other half is untouched");
+        fixture.write_config(|config| {
+            with_track(config, halves_track(framing(zoomed(-1.0))));
+        });
+        let video = decode_video(&export(&fixture, "pan-right-edge.mp4").await);
+        for x in [0.55, 0.75, 0.95] {
+            assert_colour(
+                &video,
+                1.0,
+                x,
+                0.5,
+                MAGENTA,
+                "the right edge of the picture",
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn fit_keeps_the_whole_picture_inside_its_half() {
+    run(async {
+        let fixture = Fixture::new();
+        let fit = frameever_project::Framing {
+            fit: frameever_project::ComparisonFit::Fit,
+            ..Default::default()
+        };
+        fixture.write_config(|config| with_track(config, halves_track(framing(fit))));
+        let video = decode_video(&export(&fixture, "fit.mp4").await);
+        assert_colour(&video, 1.0, 0.55, 0.5, GREEN, "the picture's left side");
+        assert_colour(&video, 1.0, 0.95, 0.5, MAGENTA, "the picture's right side");
+        assert_colour(&video, 1.0, 0.75, 0.1, BACKGROUND, "the border above");
+        assert_colour(&video, 1.0, 0.75, 0.9, BACKGROUND, "the border below");
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_comparison_clip_with_cursor_data_draws_its_cursor_inside_its_half() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| with_track(config, halves_track(Default::default())));
+        let video = decode_video(&export(&fixture, "cursor.mp4").await);
+        let x = 0.7528 + (CURSOR_AT.0 as f32 - 0.5);
+        assert_colour(&video, 1.0, x, 0.5, WHITE, "the comparison's cursor");
+        assert_colour(&video, 1.0, x + 0.12, 0.5, MAGENTA, "the picture beside it");
+        assert_colour(&video, 1.0, 0.25, 0.5, RED, "no cursor in the first video");
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_comparison_clip_without_cursor_data_draws_no_cursor() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_comparison(config, vec![comparison_clip(1, 0.0, 0.0, 2.0)]);
+        });
+        let video = decode_video(&export(&fixture, "no-cursor.mp4").await);
+        let x = 0.7528 + (CURSOR_AT.0 as f32 - 0.5);
+        assert_colour(&video, 0.5, x, 0.5, BLUE, "nothing drawn over the picture");
+    });
+}
+
+fn sounding(configure: impl FnOnce(&mut frameever_project::ComparisonAudio)) -> ComparisonTrack {
+    let mut track = ComparisonTrack {
+        clips: vec![comparison_clip(1, 0.0, 0.0, 2.0)],
+        ..Default::default()
+    };
+    configure(&mut track.audio);
+    track
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn an_unmuted_comparison_is_heard_with_the_first_video() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_track(config, sounding(|audio| audio.comparison_muted = false));
+        });
+        let (rate, samples) = decode_audio(&export(&fixture, "both.mp4").await);
+        let first = tone_level(rate, &samples, 0.5, 1.5, 440.0);
+        let second = tone_level(rate, &samples, 0.5, 1.5, 1760.0);
+        assert!(first > 0.1, "the first video's tone is {first}");
+        assert!(second > 0.1, "the comparison's tone is {second}");
+        let after = tone_level(rate, &samples, 2.2, 2.8, 1760.0);
+        assert!(
+            after < 0.02,
+            "the comparison's tone after it ends is {after}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn muting_the_clip_track_leaves_only_the_comparison_audible() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            with_track(
+                config,
+                sounding(|audio| {
+                    audio.comparison_muted = false;
+                    audio.main_muted = true;
+                }),
+            );
+        });
+        let (rate, samples) = decode_audio(&export(&fixture, "only-comparison.mp4").await);
+        let first = tone_level(rate, &samples, 0.5, 1.5, 440.0);
+        let second = tone_level(rate, &samples, 0.5, 1.5, 1760.0);
+        assert!(first < 0.02, "the first video's tone is {first}");
+        assert!(second > 0.1, "the comparison's tone is {second}");
     });
 }

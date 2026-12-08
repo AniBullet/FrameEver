@@ -2057,6 +2057,7 @@ pub struct EditorWindow {
     /// The live display/camera drag.
     pub(crate) canvas_drag: Option<crate::editor_canvas::CanvasDrag>,
     pub(crate) comparison_divider_drag: Option<usize>,
+    pub(crate) comparison_reframe: crate::editor_canvas::reframe::ReframeState,
     /// `dragRects().display` -- the optimistic rect that follows the pointer
     /// at input rate while the rendered frame catches up.
     pub(crate) canvas_drag_rect: Option<crate::editor_canvas::NormRect>,
@@ -2697,6 +2698,7 @@ impl EditorWindow {
             player_panel_hovered: false,
             canvas_drag: None,
             comparison_divider_drag: None,
+            comparison_reframe: Default::default(),
             canvas_drag_rect: None,
             canvas_drag_camera_rect: None,
             canvas_overlay_rect: None,
@@ -14643,6 +14645,18 @@ impl Render for EditorWindow {
                 )
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
             }))
+            .children(self.comparison_reframe.dragging().then(|| {
+                ui::Slider::drag_layer(
+                    "comparison-reframe-drag",
+                    cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.comparison_reframe_move(event, window, cx);
+                    }),
+                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                        this.comparison_reframe_up(window, cx);
+                    }),
+                )
+                .cursor(gpui::CursorStyle::ClosedHand)
+            }))
             .children(self.shapes.drag.as_ref().map(|drag| {
                 ui::Slider::drag_layer(
                     "canvas-shape-drag",
@@ -16180,6 +16194,7 @@ mod tests {
             output_size: [1920, 1080],
             caption: None,
             comparison_content: None,
+            comparison_panes: None,
         };
         let preset = |bounds| FrameLayout {
             caption: Some(frameever_rendering::CaptionFrameBox::new(

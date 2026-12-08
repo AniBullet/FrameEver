@@ -318,7 +318,12 @@ impl ExportAudioRenderer {
         let Some(timeline) = &project.timeline else {
             return true;
         };
-        if !timeline.audio_segments.is_empty() {
+        if !timeline.audio_segments.is_empty()
+            || timeline
+                .comparison
+                .as_ref()
+                .is_some_and(frameever_project::ComparisonTrack::is_audible)
+        {
             return false;
         }
         let holds = timeline.hold_windows();
@@ -2368,6 +2373,24 @@ mod tests {
                 duration: 0.01,
             });
         assert!(!ExportAudioRenderer::eligible_sources(&project, 3));
+        let mut compared = original.clone();
+        let mut track = frameever_project::ComparisonTrack {
+            clips: vec![frameever_project::ComparisonClip {
+                recording_clip: 0,
+                start: 0.0,
+                trim_start: 0.0,
+                trim_end: 0.1,
+                name: None,
+                muted: false,
+                volume: 1.0,
+            }],
+            ..Default::default()
+        };
+        compared.timeline.as_mut().unwrap().comparison = Some(track.clone());
+        assert!(ExportAudioRenderer::eligible_sources(&compared, 3));
+        track.audio.comparison_muted = false;
+        compared.timeline.as_mut().unwrap().comparison = Some(track);
+        assert!(!ExportAudioRenderer::eligible_sources(&compared, 3));
         let mut project = original;
         project
             .timeline

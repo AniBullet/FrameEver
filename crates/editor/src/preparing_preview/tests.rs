@@ -159,6 +159,7 @@ fn rendered_frame_identity_and_latest_sequence_are_both_required() {
         output_size: [160, 120],
         caption: None,
         comparison_content: None,
+        comparison_panes: None,
     };
     let mut frame = frameever_rendering::RenderedFrame {
         data: Arc::new(Vec::new()),

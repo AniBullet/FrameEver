@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod audio;
+mod framing;
 mod layout;
 
+pub use audio::*;
+pub use framing::*;
 pub use layout::*;
 
 pub type Rect = [f32; 4];
@@ -62,6 +66,10 @@ pub struct ComparisonTrack {
     pub clips: Vec<ComparisonClip>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layouts: Vec<ComparisonLayoutSegment>,
+    #[serde(skip_serializing_if = "ComparisonFraming::is_default")]
+    pub framing: ComparisonFraming,
+    #[serde(skip_serializing_if = "ComparisonAudio::is_default")]
+    pub audio: ComparisonAudio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +174,7 @@ pub struct ComparisonPane {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FramePlan {
     pub main: PanePlan,
+    pub panes: ComparisonPanes,
     pub comparison_bounds: Rect,
     pub comparison: Option<ComparisonPane>,
 }
@@ -180,14 +189,18 @@ pub fn frame_plan(
     }
     let blend = layout_blend(&track.layouts, time);
     let (main, comparison) = if blend.progress >= 1.0 || blend.from == blend.to {
-        panes_for(blend.to, geometry)
+        panes_for(blend.to, geometry, &track.framing)
     } else {
-        let (from_main, from_comparison) = panes_for(blend.from, geometry);
-        let (to_main, to_comparison) = panes_for(blend.to, geometry);
+        let (from_main, from_comparison) = panes_for(blend.from, geometry, &track.framing);
+        let (to_main, to_comparison) = panes_for(blend.to, geometry, &track.framing);
         (
             from_main.mix(to_main, blend.progress),
             from_comparison.mix(to_comparison, blend.progress),
         )
+    };
+    let panes = ComparisonPanes {
+        main: main.area(),
+        comparison: comparison.area(),
     };
     let mut main = main.resolve();
     main.crop = within(main.crop, geometry.main_view);
@@ -195,6 +208,7 @@ pub fn frame_plan(
     let comparison_bounds = comparison_pane.bounds;
     Some(FramePlan {
         main,
+        panes,
         comparison_bounds,
         comparison: track.source_at(time).map(|source| ComparisonPane {
             source,
@@ -206,16 +220,18 @@ pub fn frame_plan(
 #[derive(Clone, Copy)]
 struct PaneSpec {
     window: Rect,
+    basis: Rect,
     frame: Rect,
     opacity: f32,
     corners: [f32; 4],
 }
 
 impl PaneSpec {
-    fn filling(window: Rect, basis: Rect, source_aspect: f32) -> Self {
+    fn filling(window: Rect, basis: Rect, source_aspect: f32, framing: &Framing) -> Self {
         Self {
             window,
-            frame: covering_frame(basis, source_aspect),
+            basis,
+            frame: framed_frame(basis, source_aspect, framing),
             opacity: 1.0,
             corners: [1.0; 4],
         }
@@ -229,11 +245,23 @@ impl PaneSpec {
     fn mix(self, other: PaneSpec, progress: f32) -> Self {
         Self {
             window: mix_rect(self.window, other.window, progress),
+            basis: mix_rect(self.basis, other.basis, progress),
             frame: mix_rect(self.frame, other.frame, progress),
             opacity: mix_f32(self.opacity, other.opacity, progress),
             corners: std::array::from_fn(|index| {
                 mix_f32(self.corners[index], other.corners[index], progress)
             }),
+        }
+    }
+
+    fn area(self) -> PaneArea {
+        PaneArea {
+            window: self.window,
+            slack: [
+                ((self.frame[2] - self.frame[0]) - (self.basis[2] - self.basis[0])).max(0.0) / 2.0,
+                ((self.frame[3] - self.frame[1]) - (self.basis[3] - self.basis[1])).max(0.0) / 2.0,
+            ],
+            opacity: self.opacity,
         }
     }
 
@@ -264,7 +292,11 @@ impl PaneSpec {
     }
 }
 
-fn panes_for(state: LayoutState, geometry: &PlanGeometry) -> (PaneSpec, PaneSpec) {
+fn panes_for(
+    state: LayoutState,
+    geometry: &PlanGeometry,
+    framing: &ComparisonFraming,
+) -> (PaneSpec, PaneSpec) {
     let [left, top, right, bottom] = geometry.content;
     let width = (right - left).max(1.0);
     let height = (bottom - top).max(1.0);
@@ -278,8 +310,8 @@ fn panes_for(state: LayoutState, geometry: &PlanGeometry) -> (PaneSpec, PaneSpec
             let main = [left, top, first, bottom];
             let comparison = [first + gap, top, right, bottom];
             (
-                PaneSpec::filling(main, main, main_aspect),
-                PaneSpec::filling(comparison, comparison, comparison_aspect),
+                PaneSpec::filling(main, main, main_aspect, &framing.main),
+                PaneSpec::filling(comparison, comparison, comparison_aspect, &framing.comparison),
             )
         }
         ComparisonLayoutKind::TopBottom => {
@@ -287,8 +319,8 @@ fn panes_for(state: LayoutState, geometry: &PlanGeometry) -> (PaneSpec, PaneSpec
             let main = [left, top, right, first];
             let comparison = [left, first + gap, right, bottom];
             (
-                PaneSpec::filling(main, main, main_aspect),
-                PaneSpec::filling(comparison, comparison, comparison_aspect),
+                PaneSpec::filling(main, main, main_aspect, &framing.main),
+                PaneSpec::filling(comparison, comparison, comparison_aspect, &framing.comparison),
             )
         }
         ComparisonLayoutKind::PictureInPicture => {
@@ -307,28 +339,60 @@ fn panes_for(state: LayoutState, geometry: &PlanGeometry) -> (PaneSpec, PaneSpec
             };
             let inset = [x, y, x + inset_width, y + inset_height];
             (
-                PaneSpec::filling(full, full, main_aspect),
-                PaneSpec::filling(inset, inset, comparison_aspect),
+                PaneSpec::filling(full, full, main_aspect, &framing.main),
+                PaneSpec::filling(inset, inset, comparison_aspect, &framing.comparison),
             )
         }
         ComparisonLayoutKind::Wipe => {
             let split = left + width * state.divider;
-            let mut main = PaneSpec::filling([left, top, split, bottom], full, main_aspect);
+            let mut main = PaneSpec::filling([left, top, split, bottom], full, main_aspect, &framing.main);
             main.corners = [1.0, 0.0, 1.0, 0.0];
             let mut comparison =
-                PaneSpec::filling([split, top, right, bottom], full, comparison_aspect);
+                PaneSpec::filling([split, top, right, bottom], full, comparison_aspect, &framing.comparison);
             comparison.corners = [0.0, 1.0, 0.0, 1.0];
             (main, comparison)
         }
         ComparisonLayoutKind::MainOnly => (
-            PaneSpec::filling(full, full, main_aspect),
-            PaneSpec::filling(full, full, comparison_aspect).hidden(),
+            PaneSpec::filling(full, full, main_aspect, &framing.main),
+            PaneSpec::filling(full, full, comparison_aspect, &framing.comparison).hidden(),
         ),
         ComparisonLayoutKind::ComparisonOnly => (
-            PaneSpec::filling(full, full, main_aspect).hidden(),
-            PaneSpec::filling(full, full, comparison_aspect),
+            PaneSpec::filling(full, full, main_aspect, &framing.main).hidden(),
+            PaneSpec::filling(full, full, comparison_aspect, &framing.comparison),
         ),
     }
+}
+
+fn framed_frame(basis: Rect, source_aspect: f32, framing: &Framing) -> Rect {
+    let base = match framing.fit {
+        ComparisonFit::Fill => covering_frame(basis, source_aspect),
+        ComparisonFit::Fit => containing_frame(basis, source_aspect),
+    };
+    let zoom = framing.zoom();
+    let [pan_x, pan_y] = framing.pan();
+    let basis_width = basis[2] - basis[0];
+    let basis_height = basis[3] - basis[1];
+    let width = (base[2] - base[0]) * zoom;
+    let height = (base[3] - base[1]) * zoom;
+    let offset_x = pan_x * ((width - basis_width) / 2.0).max(0.0);
+    let offset_y = pan_y * ((height - basis_height) / 2.0).max(0.0);
+    let x = (basis[0] + basis[2] - width) / 2.0 + offset_x;
+    let y = (basis[1] + basis[3] - height) / 2.0 + offset_y;
+    [x, y, x + width, y + height]
+}
+
+fn containing_frame(basis: Rect, source_aspect: f32) -> Rect {
+    let width = (basis[2] - basis[0]).max(f32::EPSILON);
+    let height = (basis[3] - basis[1]).max(f32::EPSILON);
+    let source_aspect = source_aspect.max(f32::EPSILON);
+    let (frame_width, frame_height) = if source_aspect > width / height {
+        (width, width / source_aspect)
+    } else {
+        (height * source_aspect, height)
+    };
+    let x = basis[0] + (width - frame_width) / 2.0;
+    let y = basis[1] + (height - frame_height) / 2.0;
+    [x, y, x + frame_width, y + frame_height]
 }
 
 fn covering_frame(basis: Rect, source_aspect: f32) -> Rect {
@@ -456,7 +520,7 @@ mod tests {
     fn track(clips: Vec<ComparisonClip>) -> ComparisonTrack {
         ComparisonTrack {
             clips,
-            layouts: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -667,6 +731,7 @@ mod tests {
         ComparisonTrack {
             clips: vec![clip(1, 0.0, 0.0, 20.0)],
             layouts,
+            ..Default::default()
         }
     }
 
@@ -997,5 +1062,386 @@ mod tests {
             divider_percent_at(ComparisonLayoutKind::TopBottom, content, 0.0, 5000.0),
             Some(90.0)
         );
+    }
+
+    fn framed(main: Framing, comparison: Framing) -> ComparisonTrack {
+        ComparisonTrack {
+            clips: vec![clip(1, 0.0, 0.0, 20.0)],
+            framing: ComparisonFraming { main, comparison },
+            ..Default::default()
+        }
+    }
+
+    fn zoomed(zoom: f64, pan_x: f64, pan_y: f64) -> Framing {
+        Framing {
+            zoom,
+            pan_x,
+            pan_y,
+            ..Framing::default()
+        }
+    }
+
+    fn fitted(zoom: f64) -> Framing {
+        Framing {
+            fit: ComparisonFit::Fit,
+            zoom,
+            ..Framing::default()
+        }
+    }
+
+    fn plan_with(track: &ComparisonTrack, geometry: &PlanGeometry) -> FramePlan {
+        frame_plan(track, 1.0, geometry).unwrap()
+    }
+
+    #[test]
+    fn zooming_a_half_crops_it_towards_its_centre() {
+        let track = framed(Framing::default(), zoomed(2.0, 0.0, 0.0));
+        let plain = plan_with(&framed(Framing::default(), Framing::default()), &geometry());
+        let plan = plan_with(&track, &geometry());
+        let before = plain.comparison.unwrap().pane.crop;
+        let after = plan.comparison.unwrap().pane.crop;
+        assert!(close(after[2] - after[0], (before[2] - before[0]) / 2.0));
+        assert!(close(after[3] - after[1], (before[3] - before[1]) / 2.0));
+        assert!(close(
+            (after[0] + after[2]) / 2.0,
+            (before[0] + before[2]) / 2.0
+        ));
+        assert_eq!(plan.main.crop, plain.main.crop);
+    }
+
+    #[test]
+    fn panning_moves_the_picture_with_the_pointer_and_stops_at_the_edge() {
+        let right = plan_with(&framed(zoomed(2.0, 1.0, 0.0), Framing::default()), &geometry());
+        let left = plan_with(&framed(zoomed(2.0, -1.0, 0.0), Framing::default()), &geometry());
+        let plain = plan_with(&framed(zoomed(2.0, 0.0, 0.0), Framing::default()), &geometry());
+        assert!(right.main.crop[0] < plain.main.crop[0]);
+        assert!(left.main.crop[2] > plain.main.crop[2]);
+        assert!(left.main.crop[2] <= 1.001);
+        assert!(right.main.crop[0] >= -0.001);
+    }
+
+    #[test]
+    fn a_pan_at_full_stretch_shows_exactly_the_far_edge_of_the_source() {
+        let source = PlanGeometry {
+            main_aspect: 16.0 / 9.0,
+            comparison_aspect: ((1920.0 - GAP) / 2.0) / 1080.0,
+            ..geometry()
+        };
+        let right = plan_with(&framed(Framing::default(), zoomed(2.0, 1.0, 1.0)), &source);
+        let crop = right.comparison.unwrap().pane.crop;
+        assert!(close(crop[0], 0.0) && close(crop[1], 0.0), "{crop:?}");
+        assert!(close(crop[2], 0.5) && close(crop[3], 0.5), "{crop:?}");
+        let left = plan_with(&framed(Framing::default(), zoomed(2.0, -1.0, -1.0)), &source);
+        let crop = left.comparison.unwrap().pane.crop;
+        assert!(close(crop[2], 1.0) && close(crop[3], 1.0), "{crop:?}");
+    }
+
+    #[test]
+    fn a_pan_without_slack_does_nothing() {
+        let exact = PlanGeometry {
+            main_aspect: ((1920.0 - GAP) / 2.0) / 1080.0,
+            ..geometry()
+        };
+        let still = plan_with(&framed(zoomed(1.0, 0.0, 0.0), Framing::default()), &exact);
+        let pushed = plan_with(&framed(zoomed(1.0, 1.0, -1.0), Framing::default()), &exact);
+        assert_eq!(still.main.crop, pushed.main.crop);
+    }
+
+    #[test]
+    fn zoom_and_pan_outside_their_range_are_held_inside_it() {
+        let wild = plan_with(&framed(zoomed(9.0, 5.0, -7.0), Framing::default()), &geometry());
+        let held = plan_with(&framed(zoomed(3.0, 1.0, -1.0), Framing::default()), &geometry());
+        assert_eq!(wild.main.crop, held.main.crop);
+        let under = plan_with(&framed(zoomed(0.2, 0.0, 0.0), Framing::default()), &geometry());
+        let one = plan_with(&framed(zoomed(1.0, 0.0, 0.0), Framing::default()), &geometry());
+        assert_eq!(under.main.crop, one.main.crop);
+        let broken = plan_with(
+            &framed(zoomed(f64::NAN, f64::INFINITY, f64::NAN), Framing::default()),
+            &geometry(),
+        );
+        assert_eq!(broken.main.crop, one.main.crop);
+    }
+
+    #[test]
+    fn fit_keeps_the_whole_wide_picture_and_leaves_borders_above_and_below() {
+        let wide = PlanGeometry {
+            comparison_aspect: 21.0 / 9.0,
+            ..geometry()
+        };
+        let track = framed(Framing::default(), fitted(1.0));
+        let plan = plan_with(&track, &wide);
+        let pane = plan.comparison.unwrap().pane;
+        assert!(rect_close(pane.crop, [0.0, 0.0, 1.0, 1.0]), "{:?}", pane.crop);
+        let window = plan.comparison_bounds;
+        let half = (1920.0 - GAP) / 2.0;
+        assert!(close(window[0], half + GAP) && close(window[2], 1920.0));
+        let height = half / (21.0 / 9.0);
+        assert!(close(window[3] - window[1], height), "{window:?}");
+        assert!(close((window[1] + window[3]) / 2.0, 540.0));
+    }
+
+    #[test]
+    fn fit_keeps_the_whole_tall_picture_and_leaves_borders_at_the_sides() {
+        let tall = PlanGeometry {
+            comparison_aspect: 9.0 / 16.0,
+            ..geometry()
+        };
+        let plan = plan_with(&framed(Framing::default(), fitted(1.0)), &tall);
+        let pane = plan.comparison.unwrap().pane;
+        assert!(rect_close(pane.crop, [0.0, 0.0, 1.0, 1.0]));
+        assert!(close(pane.bounds[3] - pane.bounds[1], 1080.0));
+        assert!(close(pane.bounds[2] - pane.bounds[0], 1080.0 * 9.0 / 16.0));
+    }
+
+    #[test]
+    fn zooming_a_fitted_picture_grows_it_until_it_fills_the_half_again() {
+        let wide = PlanGeometry {
+            comparison_aspect: 21.0 / 9.0,
+            ..geometry()
+        };
+        let one = plan_with(&framed(Framing::default(), fitted(1.0)), &wide);
+        let two = plan_with(&framed(Framing::default(), fitted(2.0)), &wide);
+        let rows = |plan: &FramePlan| plan.comparison_bounds[3] - plan.comparison_bounds[1];
+        assert!(rows(&two) > rows(&one) * 1.9);
+        let three = plan_with(&framed(Framing::default(), fitted(3.0)), &wide);
+        assert!(close(rows(&three), 1080.0));
+        let crop = three.comparison.unwrap().pane.crop;
+        assert!(crop[0] > 0.0 && crop[1] > 0.0, "{crop:?}");
+    }
+
+    #[test]
+    fn each_half_keeps_its_own_framing() {
+        let track = framed(zoomed(2.0, 0.0, 0.0), fitted(1.0));
+        let plain = plan_with(&framed(Framing::default(), Framing::default()), &geometry());
+        let plan = plan_with(&track, &geometry());
+        assert!(plan.main.crop[2] - plan.main.crop[0] < plain.main.crop[2] - plain.main.crop[0]);
+        assert!(rect_close(plan.comparison.unwrap().pane.crop, FULL_VIEW));
+        assert!(rect_close(plain.main.bounds, plan.main.bounds));
+        assert!(plan.comparison_bounds[3] - plan.comparison_bounds[1] < 1080.0);
+    }
+
+    #[test]
+    fn a_zoom_in_a_wipe_continues_across_the_whole_frame() {
+        let mut segment = layout(0.0, 10.0, ComparisonLayoutKind::Wipe);
+        segment.divider = 50.0;
+        let track = ComparisonTrack {
+            clips: vec![clip(1, 0.0, 0.0, 20.0)],
+            layouts: vec![segment],
+            framing: ComparisonFraming {
+                main: zoomed(2.0, 0.0, 0.0),
+                comparison: zoomed(2.0, 0.0, 0.0),
+            },
+            ..Default::default()
+        };
+        let plan = plan_with(&track, &geometry());
+        assert!(rect_close(plan.main.crop, [0.25, 0.25, 0.5, 0.75]), "{:?}", plan.main.crop);
+        assert!(rect_close(
+            plan.comparison.unwrap().pane.crop,
+            [0.5, 0.25, 0.75, 0.75]
+        ));
+    }
+
+    #[test]
+    fn the_main_zoom_view_still_applies_on_top_of_the_framing() {
+        let track = framed(zoomed(2.0, 0.0, 0.0), Framing::default());
+        let with_view = frame_plan(
+            &track,
+            1.0,
+            &PlanGeometry {
+                main_view: [0.0, 0.0, 0.5, 0.5],
+                ..geometry()
+            },
+        )
+        .unwrap();
+        let without = plan_with(&track, &geometry());
+        let width = without.main.crop[2] - without.main.crop[0];
+        assert!(close(with_view.main.crop[2] - with_view.main.crop[0], width / 2.0));
+    }
+
+    #[test]
+    fn framing_is_only_written_once_it_differs_from_the_default() {
+        let plain = ComparisonTrack::default();
+        assert!(serde_json::to_value(&plain).unwrap().get("framing").is_none());
+        let track = framed(Framing::default(), zoomed(1.5, 0.25, -0.5));
+        let value = serde_json::to_value(&track).unwrap();
+        assert_eq!(value["framing"]["comparison"]["zoom"], 1.5);
+        assert!(value["framing"].get("main").is_some());
+        assert_eq!(serde_json::from_value::<ComparisonTrack>(value).unwrap(), track);
+        let fit: ComparisonTrack = serde_json::from_value(serde_json::json!({
+            "clips": [],
+            "framing": { "main": { "fit": "fit" } }
+        }))
+        .unwrap();
+        assert_eq!(fit.framing.main.fit, ComparisonFit::Fit);
+        assert_eq!(fit.framing.main.zoom, 1.0);
+    }
+
+    const RATE: u32 = 48_000;
+
+    fn sounding(clips: Vec<ComparisonClip>) -> ComparisonTrack {
+        let mut track = track(clips);
+        track.audio.comparison_muted = false;
+        track
+    }
+
+    #[test]
+    fn the_comparison_track_is_silent_until_it_is_unmuted() {
+        let silent = track(vec![clip(1, 0.0, 0.0, 4.0)]);
+        assert!(silent.audio.comparison_muted && !silent.audio.main_muted);
+        assert_eq!(silent.audio_slices(RATE, 0, 48_000), Vec::new());
+        assert_eq!(silent.main_gain(), 1.0);
+        let loud = sounding(vec![clip(1, 0.0, 0.0, 4.0)]);
+        assert_eq!(loud.audio_slices(RATE, 0, 48_000).len(), 1);
+    }
+
+    #[test]
+    fn a_slice_maps_output_time_onto_the_trimmed_source() {
+        let track = sounding(vec![clip(3, 1.0, 2.0, 5.0)]);
+        let slices = track.audio_slices(RATE, 24_000, 48_000);
+        assert_eq!(
+            slices,
+            vec![AudioSlice {
+                recording_clip: 3,
+                out_offset: 24_000,
+                count: 24_000,
+                source_sample: 96_000,
+                gain: 1.0,
+            }]
+        );
+        let inside = track.audio_slices(RATE, 72_000, 1000);
+        assert_eq!(inside[0].out_offset, 0);
+        assert_eq!(inside[0].source_sample, 96_000 + 24_000);
+        assert_eq!(track.audio_slices(RATE, 0, 48_000), Vec::new());
+        assert_eq!(track.audio_slices(RATE, 4 * 48_000, 1000), Vec::new());
+        let tail = track.audio_slices(RATE, 4 * 48_000 - 500, 1000);
+        assert_eq!(tail[0].count, 500);
+    }
+
+    #[test]
+    fn a_muted_or_silent_clip_and_the_track_volume_decide_the_gain() {
+        let mut quiet = clip(1, 0.0, 0.0, 4.0);
+        quiet.volume = 0.5;
+        let mut muted = clip(2, 0.0, 0.0, 4.0);
+        muted.muted = true;
+        let mut silent = clip(3, 0.0, 0.0, 4.0);
+        silent.volume = 0.0;
+        let mut loud = clip(4, 0.0, 0.0, 4.0);
+        loud.volume = 9.0;
+        let mut track = sounding(vec![quiet, muted, silent, loud]);
+        track.audio.comparison_volume = 0.5;
+        let slices = track.audio_slices(RATE, 0, 1000);
+        let gains: Vec<_> = slices
+            .iter()
+            .map(|slice| (slice.recording_clip, slice.gain))
+            .collect();
+        assert_eq!(gains, vec![(1, 0.25), (4, 1.0)]);
+    }
+
+    #[test]
+    fn the_clip_track_can_be_muted_or_turned_down_on_its_own() {
+        let mut track = sounding(vec![clip(1, 0.0, 0.0, 4.0)]);
+        track.audio.main_volume = 0.5;
+        assert_eq!(track.main_gain(), 0.5);
+        track.audio.main_muted = true;
+        assert_eq!(track.main_gain(), 0.0);
+        assert_eq!(track.audio_slices(RATE, 0, 1000).len(), 1);
+        track.audio.main_volume = 7.0;
+        track.audio.main_muted = false;
+        assert_eq!(track.main_gain(), 2.0);
+    }
+
+    #[test]
+    fn audio_settings_are_only_written_once_they_differ_from_the_default() {
+        let plain = ComparisonTrack::default();
+        assert!(serde_json::to_value(&plain).unwrap().get("audio").is_none());
+        let mut track = sounding(vec![]);
+        track.audio.main_muted = true;
+        let value = serde_json::to_value(&track).unwrap();
+        assert_eq!(value["audio"]["comparisonMuted"], false);
+        assert_eq!(serde_json::from_value::<ComparisonTrack>(value).unwrap(), track);
+        let old: ComparisonTrack =
+            serde_json::from_value(serde_json::json!({ "clips": [] })).unwrap();
+        assert!(old.audio.comparison_muted);
+    }
+
+    #[test]
+    fn a_point_belongs_to_the_half_whose_window_holds_it() {
+        let plan = plan_with(&framed(Framing::default(), Framing::default()), &geometry());
+        assert_eq!(plan.panes.hit(100.0, 500.0), Some(ComparisonHalf::Main));
+        assert_eq!(plan.panes.hit(1800.0, 500.0), Some(ComparisonHalf::Comparison));
+        assert_eq!(plan.panes.hit(960.0, 500.0), None);
+        assert_eq!(plan.panes.hit(-5.0, 500.0), None);
+    }
+
+    #[test]
+    fn the_comparison_wins_where_the_inset_sits_over_the_main_picture() {
+        let mut segment = layout(0.0, 10.0, ComparisonLayoutKind::PictureInPicture);
+        segment.inset = 0.3;
+        let track = ComparisonTrack {
+            clips: vec![clip(1, 0.0, 0.0, 20.0)],
+            layouts: vec![segment],
+            ..Default::default()
+        };
+        let plan = plan_with(&track, &geometry());
+        let inset = plan.comparison_bounds;
+        let inside = ((inset[0] + inset[2]) / 2.0, (inset[1] + inset[3]) / 2.0);
+        assert_eq!(plan.panes.hit(inside.0, inside.1), Some(ComparisonHalf::Comparison));
+        assert_eq!(plan.panes.hit(10.0, 540.0), Some(ComparisonHalf::Main));
+    }
+
+    #[test]
+    fn a_half_that_is_not_showing_cannot_be_hit() {
+        let mut segment = layout(0.0, 10.0, ComparisonLayoutKind::MainOnly);
+        segment.transition_in = 0.0;
+        let track = ComparisonTrack {
+            clips: vec![clip(1, 0.0, 0.0, 20.0)],
+            layouts: vec![segment],
+            ..Default::default()
+        };
+        let plan = plan_with(&track, &geometry());
+        assert_eq!(plan.panes.hit(960.0, 540.0), Some(ComparisonHalf::Main));
+    }
+
+    #[test]
+    fn the_slack_is_how_far_the_picture_can_slide_before_its_edge_shows() {
+        let exact = PlanGeometry {
+            comparison_aspect: ((1920.0 - GAP) / 2.0) / 1080.0,
+            ..geometry()
+        };
+        let plain = plan_with(&framed(Framing::default(), Framing::default()), &exact);
+        assert!(close(plain.panes.comparison.slack[0], 0.0));
+        let zoomed = plan_with(&framed(Framing::default(), zoomed(2.0, 0.0, 0.0)), &exact);
+        let half = (1920.0 - GAP) / 2.0;
+        assert!(close(zoomed.panes.comparison.slack[0], half / 2.0));
+        assert!(close(zoomed.panes.comparison.slack[1], 540.0));
+    }
+
+    #[test]
+    fn dragging_moves_the_picture_with_the_pointer_and_stops_at_the_edges() {
+        let start = zoomed(2.0, 0.0, 0.0);
+        let moved = start.dragged([100.0, -50.0], [400.0, 200.0]);
+        assert!(close(moved.pan_x as f32, 0.25) && close(moved.pan_y as f32, -0.25));
+        let past = start.dragged([5000.0, 5000.0], [400.0, 200.0]);
+        assert_eq!((past.pan_x, past.pan_y), (1.0, 1.0));
+        assert_eq!(start.dragged([100.0, 100.0], [0.0, 0.0]), start);
+        assert_eq!(start.dragged([f32::NAN, 1.0], [400.0, 200.0]).pan_x, 0.0);
+    }
+
+    #[test]
+    fn zooming_by_a_factor_stays_inside_the_range() {
+        let framing = zoomed(1.0, 0.5, 0.0);
+        assert!(close(framing.zoomed_by(1.5).zoom as f32, 1.5));
+        assert_eq!(framing.zoomed_by(100.0).zoom, 3.0);
+        assert_eq!(framing.zoomed_by(0.01).zoom, 1.0);
+        assert_eq!(framing.zoomed_by(f64::NAN), framing);
+        assert_eq!(framing.zoomed_by(2.0).pan_x, 0.5);
+    }
+
+    #[test]
+    fn each_half_is_reached_by_name() {
+        let mut framing = ComparisonFraming::default();
+        framing.half_mut(ComparisonHalf::Comparison).zoom = 2.0;
+        assert_eq!(framing.half(ComparisonHalf::Comparison).zoom, 2.0);
+        assert_eq!(framing.half(ComparisonHalf::Main).zoom, 1.0);
     }
 }

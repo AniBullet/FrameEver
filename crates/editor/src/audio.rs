@@ -48,6 +48,7 @@ pub struct AudioRenderer {
     speed_audio_use_counter: u64,
     voice_enhancement: VoiceEnhancementCache,
     input_sounds: Option<Arc<InputSounds>>,
+    comparison_enhancement: VoiceEnhancementCache,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -213,6 +214,7 @@ impl AudioRenderer {
             speed_audio_use_counter: 0,
             voice_enhancement: VoiceEnhancementCache::default(),
             input_sounds: None,
+            comparison_enhancement: VoiceEnhancementCache::default(),
         }
     }
 
@@ -230,6 +232,7 @@ impl AudioRenderer {
         self.elapsed_samples = self.playhead_to_samples(playhead);
         self.speed_audio_processors = [None, None];
         self.voice_enhancement = VoiceEnhancementCache::default();
+        self.comparison_enhancement = VoiceEnhancementCache::default();
 
         self.cursor = match project.get_segment_time(playhead) {
             Some((segment_time, segment)) => AudioRendererCursor {
@@ -280,6 +283,10 @@ impl AudioRenderer {
             // it, so timeline-positioned music is aligned to the same grid.
             let frame_start = self.elapsed_samples;
             let (written, mut buf) = self.render_timeline_frame_raw(samples, project, timeline)?;
+            let comparison = timeline.comparison.as_ref().filter(|track| track.is_engaged());
+            if let Some(track) = comparison {
+                apply_gain(&mut buf, track.main_gain());
+            }
             let joins = crate::join_fade::hard_cut_joins(timeline, Self::SAMPLE_RATE);
             crate::join_fade::apply_join_fades(
                 &mut buf,
@@ -291,6 +298,9 @@ impl AudioRenderer {
             if !self.music.is_empty() && !timeline.audio_segments.is_empty() {
                 mix_music(&self.music, timeline, frame_start, written, &mut buf);
             }
+            if let Some(track) = comparison {
+                self.mix_comparison(track, project, frame_start, written, &mut buf);
+            }
             if let Some(input_sounds) = &self.input_sounds {
                 input_sounds.mix(&mut buf, frame_start);
             }
@@ -299,6 +309,39 @@ impl AudioRenderer {
         }
 
         self.render_linear_frame_raw(samples, project)
+    }
+
+    fn mix_comparison(
+        &mut self,
+        track: &frameever_project::ComparisonTrack,
+        project: &ProjectConfiguration,
+        start: usize,
+        count: usize,
+        buf: &mut [f32],
+    ) {
+        for slice in track.audio_slices(Self::SAMPLE_RATE, start, count) {
+            let mut scratch = vec![0.0; slice.count * 2];
+            let rendered = render_audio_data_chunk(
+                ClipAudio {
+                    data: &self.data,
+                    voice_tone: None,
+                },
+                project,
+                AudioRendererCursor {
+                    clip_index: slice.recording_clip,
+                    timescale: 1.0,
+                    samples: slice.source_sample,
+                },
+                slice.count,
+                0,
+                &mut scratch,
+                &mut self.comparison_enhancement,
+            );
+            let target = &mut buf[slice.out_offset * 2..(slice.out_offset + rendered) * 2];
+            for (out, sample) in target.iter_mut().zip(&scratch) {
+                *out += sample * slice.gain;
+            }
+        }
     }
 
     pub(crate) fn render_export_chunks(
@@ -341,6 +384,10 @@ impl AudioRenderer {
             return Ok((written != 0).then_some(written));
         };
         let joins = crate::join_fade::hard_cut_joins(timeline, Self::SAMPLE_RATE);
+        let main_gain = timeline
+            .comparison
+            .as_ref()
+            .map_or(1.0, frameever_project::ComparisonTrack::main_gain);
         while written < samples {
             sources.check_cancelled()?;
             let (mapping, span) = if !timeline.transitions.is_empty()
@@ -441,6 +488,7 @@ impl AudioRenderer {
                         );
                     }
                 }
+                apply_gain(output, main_gain);
                 crate::join_fade::apply_join_fades(
                     output,
                     self.elapsed_samples + span_offset,
@@ -882,6 +930,14 @@ impl AudioRenderer {
             out,
             &mut self.voice_enhancement,
         )
+    }
+}
+
+fn apply_gain(samples: &mut [f32], gain: f32) {
+    if gain != 1.0 {
+        for sample in samples {
+            *sample *= gain;
+        }
     }
 }
 
@@ -3113,6 +3169,83 @@ mod tests {
             &buffer.mode,
             PrerenderedAudioBufferMode::Streaming(_)
         ));
+    }
+
+    fn compared_level(configure: impl FnOnce(&mut frameever_project::ComparisonTrack)) -> f32 {
+        let (_dir, mut renderer, mut project) = build_renderer_fixture();
+        let mut track = frameever_project::ComparisonTrack {
+            clips: vec![frameever_project::ComparisonClip {
+                recording_clip: 1,
+                start: 0.0,
+                trim_start: 0.0,
+                trim_end: 1.0,
+                name: None,
+                muted: false,
+                volume: 1.0,
+            }],
+            ..Default::default()
+        };
+        configure(&mut track);
+        project.timeline.as_mut().unwrap().comparison = Some(track);
+        renderer.set_playhead(0.1, &project);
+        let (rendered, samples) = renderer.render_frame_raw(1920, &project).unwrap();
+        assert_eq!(rendered, 1920);
+        mean_abs(&samples)
+    }
+
+    fn plain_level() -> f32 {
+        let (_dir, mut renderer, project) = build_renderer_fixture();
+        renderer.set_playhead(0.1, &project);
+        let (_, samples) = renderer.render_frame_raw(1920, &project).unwrap();
+        mean_abs(&samples)
+    }
+
+    #[test]
+    fn the_comparison_track_is_not_heard_until_it_is_unmuted() {
+        let level = compared_level(|_| {});
+        assert!((level / plain_level() - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn an_unmuted_comparison_clip_plays_on_top_of_the_clip_track() {
+        let level = compared_level(|track| track.audio.comparison_muted = false);
+        assert!((level / plain_level() - 5.0).abs() < 0.01, "{level}");
+    }
+
+    #[test]
+    fn muting_the_clip_track_leaves_only_the_comparison() {
+        let level = compared_level(|track| {
+            track.audio.comparison_muted = false;
+            track.audio.main_muted = true;
+        });
+        assert!((level / plain_level() - 4.0).abs() < 0.01, "{level}");
+    }
+
+    #[test]
+    fn the_track_volumes_scale_each_side() {
+        let level = compared_level(|track| {
+            track.audio.comparison_muted = false;
+            track.audio.main_volume = 0.5;
+            track.audio.comparison_volume = 0.25;
+        });
+        assert!((level / plain_level() - 1.5).abs() < 0.01, "{level}");
+        let clip = compared_level(|track| {
+            track.audio.comparison_muted = false;
+            track.clips[0].volume = 0.5;
+            track.clips[0].muted = false;
+        });
+        assert!((clip / plain_level() - 3.0).abs() < 0.01, "{clip}");
+        let silenced = compared_level(|track| {
+            track.audio.comparison_muted = false;
+            track.clips[0].muted = true;
+        });
+        assert!((silenced / plain_level() - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_clip_track_volume_applies_even_when_the_comparison_is_muted() {
+        let level = compared_level(|track| track.audio.main_volume = 0.5);
+        assert!((level / plain_level() - 0.5).abs() < 0.001, "{level}");
     }
 
     #[test]

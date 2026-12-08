@@ -2557,6 +2557,9 @@ pub enum PanelSlider {
     ComparisonInset,
     ComparisonTransitionIn,
     ComparisonTransitionOut,
+    ComparisonZoom(frameever_project::ComparisonHalf),
+    ComparisonVolume(frameever_project::ComparisonHalf),
+    ComparisonClipVolume,
 
     Camera3DPose(Camera3DProperty),
     Camera3DBlur(Camera3DBlurKey),
@@ -3254,6 +3257,8 @@ impl EditorWindow {
             }
             PanelSlider::ComparisonDivider => (10., 90., 1.),
             PanelSlider::ComparisonInset => (15., 50., 1.),
+            PanelSlider::ComparisonZoom(_) => (100., 300., 1.),
+            PanelSlider::ComparisonVolume(_) | PanelSlider::ComparisonClipVolume => (0., 200., 1.),
             PanelSlider::SceneScreenZoom | PanelSlider::SceneCameraZoom => (100., 300., 1.),
             PanelSlider::Camera3DTransitionIn | PanelSlider::Camera3DTransitionOut => {
                 let (min, max, step) = CAMERA3D_TRANSITION_LIMITS;
@@ -3370,6 +3375,25 @@ impl EditorWindow {
                 .mask_segments
                 .get(index)
                 .map_or(0.15, |segment| segment.fade_duration as f32),
+            PanelSlider::ComparisonZoom(half) => timeline
+                .comparison
+                .as_ref()
+                .map_or(100., |track| track.framing.half(half).zoom() * 100.),
+            PanelSlider::ComparisonVolume(half) => {
+                timeline.comparison.as_ref().map_or(100., |track| {
+                    let audio = &track.audio;
+                    let volume = match half {
+                        frameever_project::ComparisonHalf::Main => audio.main_volume,
+                        frameever_project::ComparisonHalf::Comparison => audio.comparison_volume,
+                    };
+                    (volume.clamp(0., 2.) * 100.) as f32
+                })
+            }
+            PanelSlider::ComparisonClipVolume => timeline
+                .comparison
+                .as_ref()
+                .and_then(|track| track.clips.get(index))
+                .map_or(100., |clip| (clip.volume.clamp(0., 2.) * 100.) as f32),
             PanelSlider::ComparisonDivider
             | PanelSlider::ComparisonInset
             | PanelSlider::ComparisonTransitionIn
@@ -3580,6 +3604,35 @@ impl EditorWindow {
                     true
                 })
             }
+            PanelSlider::ComparisonZoom(half) => {
+                self.edit_comparison_track("comparison-zoom", window, cx, move |track| {
+                    let framing = track.framing.half_mut(half);
+                    framing.zoom = f64::from(value) / 100.;
+                    true
+                })
+            }
+            PanelSlider::ComparisonVolume(half) => {
+                self.edit_comparison_track("comparison-volume", window, cx, move |track| {
+                    let volume = f64::from(value) / 100.;
+                    match half {
+                        frameever_project::ComparisonHalf::Main => track.audio.main_volume = volume,
+                        frameever_project::ComparisonHalf::Comparison => {
+                            track.audio.comparison_volume = volume;
+                        }
+                    }
+                    true
+                })
+            }
+            PanelSlider::ComparisonClipVolume => self.edit_comparison_clip(
+                "comparison-clip-volume",
+                index,
+                window,
+                cx,
+                move |clip| {
+                    clip.volume = f64::from(value) / 100.;
+                    true
+                },
+            ),
             PanelSlider::ComparisonDivider
             | PanelSlider::ComparisonInset
             | PanelSlider::ComparisonTransitionIn
@@ -4205,12 +4258,13 @@ impl EditorWindow {
                         .as_ref()
                         .map_or(0, |track| track.clips.len()),
                 );
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(self.panel_header("comparison", "comparison", indices.len(), cx))
-                    .into_any_element()
+                self.stacked_panel(
+                    "comparison",
+                    "comparison",
+                    indices,
+                    cx,
+                    |this, index, cx| this.render_comparison_clip_panel(index, cx),
+                )
             }
             // A clip selection never reaches here -- `sidebarSelection()`
             // filters it out.

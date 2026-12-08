@@ -442,6 +442,10 @@ impl CursorLayer {
         self.cursor_assets_preloaded = true;
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.bind_group = None;
+    }
+
     pub fn prepare(
         &mut self,
         segment_frames: &DecodedSegmentFrames,

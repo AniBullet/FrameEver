@@ -41,6 +41,7 @@
 //! one.
 
 mod divider;
+pub(crate) mod reframe;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1602,6 +1603,10 @@ impl EditorWindow {
             );
         }
 
+        if let Some(surface) = self.render_comparison_reframe(cw, ch, cx) {
+            layer = layer.child(surface);
+        }
+
         if self.show_display()
             && let Some(rect) = self.display_rect()
         {
@@ -2369,6 +2374,7 @@ mod tests {
             output_size: [width, height],
             caption: None,
             comparison_content: None,
+            comparison_panes: None,
         }
     }
 

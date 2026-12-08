@@ -2076,6 +2076,7 @@ impl EditorWindow {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(self.render_comparison_audio_groups(cx))
             .child(
                 ui::Field::section(&theme, t!("Audio Controls")).child(
                     div()

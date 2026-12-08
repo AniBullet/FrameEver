@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use frameever_project::{
@@ -450,6 +450,98 @@ impl CursorAnchors {
             u32::from(self.follow == CursorFollow::Trailing),
         ]
     }
+}
+
+pub struct ComparisonCursorSource {
+    events: Arc<CursorEvents>,
+    timeline: OnceLock<Arc<PrecomputedCursorTimeline>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ComparisonCursorPlan {
+    pub events: Arc<CursorEvents>,
+    pub current: InterpolatedCursorPosition,
+    pub previous: Option<InterpolatedCursorPosition>,
+    pub event_order: CursorEventOrder,
+    pub recording_time: f32,
+}
+
+impl ComparisonCursorSource {
+    pub fn new(events: Arc<CursorEvents>) -> Self {
+        Self {
+            events,
+            timeline: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn plan(
+        &self,
+        project: &ProjectConfiguration,
+        frame_time: f64,
+        recording_time: f32,
+        frame_rate: u32,
+    ) -> Option<ComparisonCursorPlan> {
+        let timeline = self.timeline.get_or_init(|| {
+            Arc::new(PrecomputedCursorTimeline::from_project(
+                &self.events,
+                Arc::default(),
+                project,
+            ))
+        });
+        let interpolate = precomputed_interpolator(&self.events, project, frame_time, timeline);
+        let previous_time = (recording_time - 1.0 / frame_rate.max(1) as f32).max(0.0);
+        Some(ComparisonCursorPlan {
+            events: self.events.clone(),
+            current: interpolate(recording_time)?,
+            previous: interpolate(previous_time),
+            event_order: timeline.event_order(),
+            recording_time,
+        })
+    }
+}
+
+pub(crate) fn precomputed_interpolator<'a>(
+    cursor_events: &'a CursorEvents,
+    project: &'a ProjectConfiguration,
+    frame_time: f64,
+    precomputed: &'a PrecomputedCursorTimeline,
+) -> Box<dyn Fn(f32) -> Option<InterpolatedCursorPosition> + 'a> {
+    let cursor = project.cursor_at(frame_time);
+    let current_click = cursor.click_spring_config();
+    let base_click = project.cursor.click_spring_config();
+    let variant = if !cursor.raw
+        && (cursor.raw != project.cursor.raw
+            || cursor.tension != project.cursor.tension
+            || cursor.mass != project.cursor.mass
+            || cursor.friction != project.cursor.friction
+            || current_click.tension != base_click.tension
+            || current_click.mass != base_click.mass
+            || current_click.friction != base_click.friction
+            || CursorAnchors::of(cursor) != CursorAnchors::of(&project.cursor))
+    {
+        Some(precomputed.cached_variant(
+            cursor_events,
+            SpringMassDamperSimulationConfig {
+                tension: cursor.tension,
+                mass: cursor.mass,
+                friction: cursor.friction,
+            },
+            current_click,
+            CursorAnchors::of(cursor),
+        ))
+    } else {
+        None
+    };
+    Box::new(move |time| {
+        if cursor.raw {
+            precomputed.interpolate_raw(cursor_events, time)
+        } else {
+            variant
+                .as_deref()
+                .unwrap_or(precomputed)
+                .interpolate(time)
+        }
+    })
 }
 
 pub struct PrecomputedCursorTimeline {

@@ -74,6 +74,10 @@ _Avoid_: Second track, overlay video, B-roll
 How the main clip track and the comparison track share the frame at a point in time: side by side, top and bottom, picture in picture or wipe, with an adjustable divider. 对比布局 in Chinese.
 _Avoid_: Split screen (that is the camera scene mode), compare mode
 
+**Framing**:
+How one picture sits in its half of a comparison layout: fill or fit, zoom and pan. Main and Comparison each have their own. 取景 in Chinese.
+_Avoid_: Crop (that is the screen crop), camera move
+
 **Filler word**:
 A hesitation or verbal tic in speech, such as "um", "you know", 嗯 or 那个, that captions can hide and transcript clean-up can cut. 语气词 in Chinese.
 _Avoid_: Filler, disfluency

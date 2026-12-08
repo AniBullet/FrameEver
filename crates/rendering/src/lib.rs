@@ -169,7 +169,9 @@ mod font_family_tests {
 
 pub use audio_visualizer::AudioLevels;
 use camera3d::{Camera3DFrame, interpolate_camera3d};
-pub use cursor_interpolation::{CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline};
+pub use cursor_interpolation::{
+    ComparisonCursorSource, CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline,
+};
 use mask::interpolate_masks;
 use scene::*;
 pub use shape::PreparedShape;
@@ -470,6 +472,7 @@ pub struct RecordingSegmentDecoders {
     source_video: Option<Arc<SourceVideo>>,
     pub segment_offset: f64,
     transition_readers: Option<Arc<TransitionSideDecoders>>,
+    comparison_cursor: Option<Arc<ComparisonCursorSource>>,
 }
 
 pub fn source_video_path(display: &Path) -> PathBuf {
@@ -658,7 +661,13 @@ impl RecordingSegmentDecoders {
                 force_ffmpeg,
                 decoders: tokio::sync::OnceCell::new(),
             })),
+            comparison_cursor: None,
         })
+    }
+
+    pub fn with_comparison_cursor(mut self, events: Arc<CursorEvents>) -> Self {
+        self.comparison_cursor = Some(Arc::new(ComparisonCursorSource::new(events)));
+        self
     }
 
     /// The decoders for the outgoing side of a transition whose incoming
@@ -701,6 +710,7 @@ impl RecordingSegmentDecoders {
                         source_video: self.source_video.as_ref().map(|video| video.reopened()),
                         segment_offset: self.segment_offset,
                         transition_readers: None,
+                        comparison_cursor: None,
                     }),
                     Err(error) => {
                         tracing::warn!(
@@ -3392,6 +3402,8 @@ pub struct ProjectUniforms {
     /// px. Equals `display.target_bounds` when no frame is active.
     display_outer_bounds: [f32; 4],
     comparison_content: Option<[f32; 4]>,
+    comparison_panes: Option<frameever_project::ComparisonPanes>,
+    comparison_cursor: Option<cursor_interpolation::ComparisonCursorPlan>,
     interpolated_cursor: Option<InterpolatedCursorPosition>,
     pub prev_cursor: Option<InterpolatedCursorPosition>,
     /// 0..1 multiplier from clips that hide the cursor (with the fade at
@@ -3949,6 +3961,7 @@ pub struct FrameLayout {
     pub output_size: [u32; 2],
     pub caption: Option<CaptionFrameBox>,
     pub comparison_content: Option<[f32; 4]>,
+    pub comparison_panes: Option<frameever_project::ComparisonPanes>,
 }
 
 /// Unzoomed placement of the display card in output-frame pixels. Without a
@@ -3989,6 +4002,7 @@ impl ProjectUniforms {
             output_size: [self.output_size.0, self.output_size.1],
             caption: None,
             comparison_content: self.comparison_content,
+            comparison_panes: self.comparison_panes,
         }
     }
 
@@ -4671,42 +4685,12 @@ impl ProjectUniforms {
         precomputed_cursor: &PrecomputedCursorTimeline,
     ) -> Self {
         let frame_time = f64::from(frame_number) / f64::from(fps.max(1));
-        let cursor = project.cursor_at(frame_time);
-        let current_click = cursor.click_spring_config();
-        let base_click = project.cursor.click_spring_config();
-        let variant = if !cursor.raw
-            && (cursor.raw != project.cursor.raw
-                || cursor.tension != project.cursor.tension
-                || cursor.mass != project.cursor.mass
-                || cursor.friction != project.cursor.friction
-                || current_click.tension != base_click.tension
-                || current_click.mass != base_click.mass
-                || current_click.friction != base_click.friction
-                || CursorAnchors::of(cursor) != CursorAnchors::of(&project.cursor))
-        {
-            Some(precomputed_cursor.cached_variant(
-                cursor_events,
-                SpringMassDamperSimulationConfig {
-                    tension: cursor.tension,
-                    mass: cursor.mass,
-                    friction: cursor.friction,
-                },
-                current_click,
-                CursorAnchors::of(cursor),
-            ))
-        } else {
-            None
-        };
-        let cursor_interp_fn = |time: f32| -> Option<InterpolatedCursorPosition> {
-            if cursor.raw {
-                precomputed_cursor.interpolate_raw(cursor_events, time)
-            } else {
-                variant
-                    .as_deref()
-                    .unwrap_or(precomputed_cursor)
-                    .interpolate(time)
-            }
-        };
+        let cursor_interp_fn = cursor_interpolation::precomputed_interpolator(
+            cursor_events,
+            project,
+            frame_time,
+            precomputed_cursor,
+        );
 
         Self::new_inner(
             constants,
@@ -5514,6 +5498,17 @@ impl ProjectUniforms {
             })
             .flatten();
         let comparison_content = engaged.is_some().then_some(comparison_content);
+        let comparison_panes = engaged.as_ref().map(|engaged| engaged.panes);
+        let comparison_cursor = engaged
+            .as_ref()
+            .filter(|engaged| engaged.comparison.is_some() && !project.cursor.hide)
+            .and(segment_frames.comparison.as_ref())
+            .and_then(|frame| {
+                frame
+                    .cursor
+                    .as_ref()?
+                    .plan(project, timeline_time, frame.recording_time, fps)
+            });
         let (display, comparison_uniforms, frame_chrome, notch, display_motion_delta) =
             match engaged {
                 Some(engaged) => (engaged.display, engaged.comparison, None, None, None),
@@ -5954,6 +5949,8 @@ impl ProjectUniforms {
             notch,
             display_outer_bounds,
             comparison_content,
+            comparison_panes,
+            comparison_cursor,
             project: styled_project.into_owned(),
             zoom,
             scene,
@@ -7058,6 +7055,8 @@ pub struct ComparisonFrame {
     pub frame: DecodedFrame,
     pub recording_clip: u32,
     pub source_time: f32,
+    pub recording_time: f32,
+    pub cursor: Option<Arc<ComparisonCursorSource>>,
 }
 
 #[derive(Clone)]
@@ -7549,6 +7548,7 @@ mod next_index_tests {
             source_video: None,
             segment_offset: 0.0,
             transition_readers: None,
+            comparison_cursor: None,
         }
     }
 
@@ -7578,6 +7578,7 @@ mod next_index_tests {
             source_video: None,
             segment_offset: 0.0,
             transition_readers: None,
+            comparison_cursor: None,
         };
         let result = decode_segment_frames_with_retry(
             &decoders,
@@ -7813,6 +7814,7 @@ mod export_order_tests {
                 source_video: None,
                 segment_offset: 0.0,
                 transition_readers: None,
+                comparison_cursor: None,
             },
             render_display: true,
         }];
@@ -9165,6 +9167,7 @@ pub struct RendererLayers {
     camera: CameraLayer,
     camera_only: CameraLayer,
     comparison: CameraLayer,
+    comparison_cursor: Option<CursorLayer>,
     mask: MaskLayer,
     overlays: Option<OverlayLayers>,
     audio_visualizer: Option<ShapeLayer>,
@@ -9378,6 +9381,7 @@ impl RendererLayers {
                         shared_composite_pipeline.clone(),
                     )
                 }),
+                comparison_cursor: None,
                 comparison: readiness::measure("layers.comparison", || {
                     CameraLayer::new_with_all_shared_pipelines(
                         device,
@@ -9426,6 +9430,40 @@ impl RendererLayers {
             uniforms.comparison.filter(|_| frame_data.is_some()),
             frame_data,
         );
+    }
+
+    fn prepare_comparison_cursor(
+        &mut self,
+        constants: &RenderVideoConstants,
+        uniforms: &ProjectUniforms,
+        segment_frames: &DecodedSegmentFrames,
+        render_display: bool,
+    ) {
+        let planned = uniforms
+            .comparison_cursor
+            .as_ref()
+            .zip(uniforms.comparison)
+            .filter(|_| render_display);
+        let Some((plan, display)) = planned else {
+            if let Some(layer) = &mut self.comparison_cursor {
+                layer.clear();
+            }
+            return;
+        };
+        let layer = self
+            .comparison_cursor
+            .get_or_insert_with(|| CursorLayer::new(&constants.device));
+        let mut inside = uniforms.clone();
+        inside.display = display;
+        inside.interpolated_cursor = Some(plan.current.clone());
+        inside.prev_cursor = plan.previous.clone();
+        inside.cursor_event_order = plan.event_order;
+        inside.display_motion = None;
+        inside.takeover = None;
+        inside.split = None;
+        let mut frames = segment_frames.clone();
+        frames.recording_time = plan.recording_time;
+        layer.prepare(&frames, &plan.events, &inside, constants);
     }
 
     fn prepare_audio_visualizer(
@@ -9720,6 +9758,7 @@ impl RendererLayers {
         );
 
         self.prepare_comparison(constants, uniforms, segment_frames, render_display);
+        self.prepare_comparison_cursor(constants, uniforms, segment_frames, render_display);
 
         if let Some(mode) = uniforms.camera_background_effect_mode() {
             self.run_shared_camera_blur(&constants.device, &constants.queue, mode);
@@ -9913,6 +9952,7 @@ impl RendererLayers {
         );
         timings.camera_only_prepare_duration = start.elapsed();
         self.prepare_comparison(constants, uniforms, segment_frames, render_display);
+        self.prepare_comparison_cursor(constants, uniforms, segment_frames, render_display);
 
         let start = Instant::now();
         if let Some(mode) = uniforms.camera_background_effect_mode() {
@@ -10232,6 +10272,9 @@ impl RendererLayers {
             let pass = passes.pass(content_view!(), load);
             self.click_ripple.render(pass);
             self.cursor.render(pass);
+            if let Some(layer) = &self.comparison_cursor {
+                layer.render(pass);
+            }
         }
 
         // After the cursor, which really does disappear behind the notch on a
@@ -12224,6 +12267,7 @@ mod project_uniforms_tests {
                 4.0,
                 frameever_project::ComparisonLayoutKind::SideBySide,
             )],
+            ..Default::default()
         });
         let mut default_scene = compared.clone();
         default_scene
@@ -12754,6 +12798,7 @@ mod source_video_tests {
             }),
             segment_offset: 0.0,
             transition_readers: None,
+            comparison_cursor: None,
         }
     }
 

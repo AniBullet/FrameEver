@@ -478,6 +478,7 @@ mod tests {
                 output_size: [1000, 500],
                 caption: None,
                 comparison_content: Some([0., 0., 1000., 500.]),
+                comparison_panes: None,
             });
             editor.history.pause();
             editor.comparison_divider_drag = Some(0);
@@ -607,5 +608,192 @@ mod tests {
         assert_eq!(place(4.5), None);
         assert_eq!(place(-1.0), None);
         assert_eq!(place(25.0), None);
+    }
+
+    fn track(editor: &EditorWindow) -> ComparisonTrack {
+        editor
+            .project
+            .timeline
+            .as_ref()
+            .unwrap()
+            .comparison
+            .clone()
+            .unwrap()
+    }
+
+    #[gpui::test]
+    fn the_framing_controls_edit_the_track_and_undo_one_step_each(cx: &mut gpui::TestAppContext) {
+        use crate::editor_panels::PanelSlider;
+        use frameever_project::{ComparisonFit, ComparisonHalf};
+
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            editor.apply_panel_slider(
+                PanelSlider::ComparisonZoom(ComparisonHalf::Comparison),
+                0,
+                200.0,
+                window,
+                cx,
+            );
+            assert_eq!(track(editor).framing.comparison.zoom, 2.0);
+            assert_eq!(track(editor).framing.main.zoom, 1.0);
+            editor.set_comparison_fit(ComparisonHalf::Main, ComparisonFit::Fit, window, cx);
+            assert_eq!(track(editor).framing.main.fit, ComparisonFit::Fit);
+
+            editor.undo(window, cx);
+            assert_eq!(track(editor).framing.main.fit, ComparisonFit::Fill);
+            assert_eq!(track(editor).framing.comparison.zoom, 2.0);
+            editor.undo(window, cx);
+            assert!(track(editor).framing.is_default());
+            editor.redo(window, cx);
+            editor.redo(window, cx);
+            assert_eq!(track(editor).framing.main.fit, ComparisonFit::Fit);
+
+            editor.reset_comparison_framing(ComparisonHalf::Main, window, cx);
+            assert_eq!(track(editor).framing.main, Default::default());
+            assert_eq!(track(editor).framing.comparison.zoom, 2.0);
+            editor.undo(window, cx);
+            assert_eq!(track(editor).framing.main.fit, ComparisonFit::Fit);
+        });
+    }
+
+    #[gpui::test]
+    fn the_audio_controls_edit_the_track_and_the_clips_and_undo(cx: &mut gpui::TestAppContext) {
+        use crate::editor_panels::PanelSlider;
+        use crate::editor_sidebar::SliderKey;
+        use frameever_project::ComparisonHalf;
+
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.project.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack {
+                clips: vec![clip(1, 0.0, 0.0, 5.0)],
+                ..Default::default()
+            });
+            assert!(track(editor).audio.comparison_muted);
+            editor.toggle_comparison_track_mute(ComparisonHalf::Comparison, window, cx);
+            assert!(!track(editor).audio.comparison_muted);
+            editor.toggle_comparison_track_mute(ComparisonHalf::Main, window, cx);
+            assert!(track(editor).audio.main_muted);
+            editor.apply_panel_slider(
+                PanelSlider::ComparisonVolume(ComparisonHalf::Comparison),
+                0,
+                50.0,
+                window,
+                cx,
+            );
+            assert_eq!(track(editor).audio.comparison_volume, 0.5);
+            assert_eq!(
+                editor.slider_value(SliderKey::Panel(
+                    PanelSlider::ComparisonVolume(ComparisonHalf::Comparison),
+                    0
+                )),
+                50.0
+            );
+            editor.toggle_comparison_clip_mute(0, window, cx);
+            editor.apply_panel_slider(PanelSlider::ComparisonClipVolume, 0, 150.0, window, cx);
+            let clip = track(editor).clips[0].clone();
+            assert!(clip.muted);
+            assert_eq!(clip.volume, 1.5);
+
+            editor.undo(window, cx);
+            assert_eq!(track(editor).clips[0].volume, 1.0);
+            editor.undo(window, cx);
+            assert!(!track(editor).clips[0].muted);
+            editor.undo(window, cx);
+            assert_eq!(track(editor).audio.comparison_volume, 1.0);
+            editor.undo(window, cx);
+            assert!(!track(editor).audio.main_muted);
+            editor.redo(window, cx);
+            assert!(track(editor).audio.main_muted);
+        });
+    }
+
+    fn reframe_fixture(editor: &mut EditorWindow) {
+        use frameever_project::{ComparisonPanes, PaneArea};
+
+        let area = |window: [f32; 4]| PaneArea {
+            window,
+            slack: [200.0, 100.0],
+            opacity: 1.0,
+        };
+        editor.frame_layout = Some(frameever_rendering::FrameLayout {
+            display: [0., 0., 1000., 500.],
+            camera: None,
+            output_size: [1000, 500],
+            caption: None,
+            comparison_content: Some([0., 0., 1000., 500.]),
+            comparison_panes: Some(ComparisonPanes {
+                main: area([0., 0., 490., 500.]),
+                comparison: area([510., 0., 1000., 500.]),
+            }),
+        });
+        let bounds = gpui::Bounds::new(
+            gpui::point(gpui::px(100.), gpui::px(50.)),
+            gpui::size(gpui::px(500.), gpui::px(250.)),
+        );
+        editor
+            .player_frame_rect
+            .set(Some(crate::editor_canvas::PlayerFrame {
+                container: bounds,
+                frame: bounds,
+            }));
+    }
+
+    fn move_at(x: f32, y: f32) -> gpui::MouseMoveEvent {
+        gpui::MouseMoveEvent {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: Default::default(),
+        }
+    }
+
+    #[gpui::test]
+    fn dragging_a_half_pans_it_and_is_one_undo_step(cx: &mut gpui::TestAppContext) {
+        use frameever_project::ComparisonHalf;
+
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            reframe_fixture(editor);
+            editor.comparison_reframe.begin_for_test(
+                ComparisonHalf::Comparison,
+                gpui::point(gpui::px(400.), gpui::px(150.)),
+            );
+            editor.history.pause();
+            editor.comparison_reframe_move(&move_at(410., 150.), window, cx);
+            editor.comparison_reframe_move(&move_at(420., 160.), window, cx);
+            editor.comparison_reframe_up(window, cx);
+            assert!(!editor.comparison_reframe.dragging());
+            let framing = track(editor).framing;
+            assert_eq!(framing.main.pan_x, 0.0);
+            assert!((framing.comparison.pan_x - 0.2).abs() < 1e-6, "{framing:?}");
+            assert!((framing.comparison.pan_y - 0.2).abs() < 1e-6, "{framing:?}");
+
+            editor.undo(window, cx);
+            assert!(track(editor).framing.is_default());
+            editor.redo(window, cx);
+            assert!((track(editor).framing.comparison.pan_x - 0.2).abs() < 1e-6);
+        });
+    }
+
+    #[gpui::test]
+    fn scrolling_over_a_half_zooms_it_in_one_undo_step(cx: &mut gpui::TestAppContext) {
+        use frameever_project::ComparisonHalf;
+
+        let (editor, cx) = fixture(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.add_comparison_track(window, cx);
+            reframe_fixture(editor);
+            for _ in 0..5 {
+                editor.zoom_comparison_half_by(ComparisonHalf::Main, 1.2, window, cx);
+            }
+            let zoom = track(editor).framing.main.zoom;
+            assert!((zoom - 1.2_f64.powi(5)).abs() < 1e-9, "{zoom}");
+            assert_eq!(track(editor).framing.comparison.zoom, 1.0);
+            editor.finish_comparison_wheel(window, cx);
+            editor.undo(window, cx);
+            assert!(track(editor).framing.is_default());
+        });
     }
 }
