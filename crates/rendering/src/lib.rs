@@ -418,6 +418,7 @@ pub enum MaskRenderMode {
     Pixelate,
     Highlight,
     Blur,
+    Solid,
 }
 
 #[derive(Debug, Clone)]
@@ -9917,7 +9918,6 @@ impl RendererLayers {
         if parts.masks || parts.overlays {
             self.render_overlays(
                 device,
-                queue,
                 &mut passes,
                 session,
                 uniforms,
@@ -10124,7 +10124,6 @@ impl RendererLayers {
     fn render_overlays(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         passes: &mut LayerPasses<'_>,
         session: &mut RenderSession,
         uniforms: &ProjectUniforms,
@@ -10137,7 +10136,7 @@ impl RendererLayers {
             if parts.masks {
                 for mask in &uniforms.masks {
                     self.mask
-                        .render(device, queue, session, passes.encoder(), mask);
+                        .render(device, session, passes.encoder(), mask);
                 }
             }
 
@@ -10170,7 +10169,7 @@ impl RendererLayers {
                             .filter(|mask| mask.track == overlay.track)
                         {
                             self.mask
-                                .render(device, queue, session, passes.encoder(), mask);
+                                .render(device, session, passes.encoder(), mask);
                         }
                     }
                     OverlayTrackKind::Image

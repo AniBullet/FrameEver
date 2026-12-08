@@ -207,6 +207,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Blur", "模糊"),
     ("Pixelate", "像素化"),
     ("Pixel Size", "像素大小"),
+    ("Solid", "纯色"),
     ("Outside Darkness", "外部暗度"),
     ("Done", "完成"),
     ("Delete", "删除"),
