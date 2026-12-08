@@ -48,7 +48,9 @@ struct CaptionBackgroundUniforms {
     rect: [f32; 4],
     color: [f32; 4],
     radius: f32,
-    _padding: [f32; 3],
+    shadow: f32,
+    edge: f32,
+    rim: f32,
     _padding2: [f32; 4],
 }
 
@@ -153,6 +155,10 @@ pub(crate) fn caption_box_origin(
 }
 
 const BASE_TEXT_OPACITY: f32 = 0.8;
+pub const SOFT_PRESET: &str = "soft";
+const SOFT_SHADOW: f32 = 0.5;
+const SOFT_EDGE: f32 = 0.16;
+const SOFT_RIM: f32 = 0.3;
 const BOUNCE_OFFSET_PIXELS: f32 = 8.0;
 // Safety net for caption segments whose trailing word end was stretched across a
 // silence by transcription (e.g. a 16s "seconds."). Without this, such a segment
@@ -324,6 +330,27 @@ fn caption_text_left(buffer: &Buffer, content_left: f32, render_scale: f32) -> f
     content_left - min_x * render_scale
 }
 
+pub(crate) fn overlay_face(font: &str, font_weight: u32) -> (Family<'static>, Weight) {
+    let family = match font {
+        "System Serif" => Family::Serif,
+        "System Monospace" => Family::Monospace,
+        super::overlay_fonts::OVERLAY_TEXT_FONT => {
+            Family::Name(super::overlay_fonts::OVERLAY_TEXT_FONT)
+        }
+        _ => Family::SansSerif,
+    };
+    let weight = if font == super::overlay_fonts::OVERLAY_TEXT_FONT {
+        Weight::SEMIBOLD
+    } else if font_weight >= 700 {
+        Weight::BOLD
+    } else if font_weight >= 500 {
+        Weight::MEDIUM
+    } else {
+        Weight::NORMAL
+    };
+    (family, weight)
+}
+
 pub(crate) fn scaled_font_size(size: u32, output_height: u32) -> Option<f32> {
     let font_size = size as f32 * (output_height as f32 / 1080.0);
     (font_size > 0.0).then_some(font_size)
@@ -395,7 +422,9 @@ impl CaptionsLayer {
             rect: [0.0; 4],
             color: [0.0; 4],
             radius: 0.0,
-            _padding: [0.0; 3],
+            shadow: 0.0,
+            edge: 0.0,
+            rim: 0.0,
             _padding2: [0.0; 4],
         };
 
@@ -702,19 +731,10 @@ impl CaptionsLayer {
             buffer
         };
 
-        let font_family = match caption_data.settings.font.as_str() {
-            "System Serif" => Family::Serif,
-            "System Monospace" => Family::Monospace,
-            _ => Family::SansSerif,
-        };
-
-        let weight = if caption_data.settings.font_weight >= 700 {
-            Weight::BOLD
-        } else if caption_data.settings.font_weight >= 500 {
-            Weight::MEDIUM
-        } else {
-            Weight::NORMAL
-        };
+        let (font_family, weight) = overlay_face(
+            &caption_data.settings.font,
+            caption_data.settings.font_weight,
+        );
 
         let base_alpha = (fade_opacity * BASE_TEXT_OPACITY).clamp(0.0, 1.0);
         let highlight_alpha = fade_opacity.clamp(0.0, 1.0);
@@ -878,20 +898,27 @@ impl CaptionsLayer {
             layout_width = layout_width.max(font_size);
         }
 
+        let soft = caption_data.settings.preset == SOFT_PRESET;
+        let (pad_x_ratio, pad_y_ratio, radius_ratio) = if soft {
+            (0.62, 0.42, 0.36)
+        } else {
+            (0.5, 0.5, 0.55)
+        };
         let available_width = (width as f32 - margin * 2.0).max(1.0);
-        let initial_padding = font_size * 0.5;
+        let initial_padding = font_size * pad_x_ratio;
         let fit_scale = if layout_width + initial_padding * 2.0 > available_width {
             (available_width / (layout_width + initial_padding * 2.0)).clamp(0.35, 1.0)
         } else {
             1.0
         };
         let effective_font_size = font_size * fit_scale;
-        let padding = effective_font_size * 0.5;
-        let corner_radius = effective_font_size * 0.55;
+        let pad_x = effective_font_size * pad_x_ratio;
+        let pad_y = effective_font_size * pad_y_ratio;
+        let corner_radius = effective_font_size * radius_ratio;
         let text_width = (layout_width * fit_scale).min(available_width);
         let text_height = layout_height * fit_scale;
-        let box_width = (text_width + padding * 2.0).min(available_width).max(1.0);
-        let box_height = (text_height + padding * 2.0).min(height as f32).max(1.0);
+        let box_width = (text_width + pad_x * 2.0).min(available_width).max(1.0);
+        let box_height = (text_height + pad_y * 2.0).min(height as f32).max(1.0);
 
         let (background_left, base_background_top) = caption_box_origin(
             position,
@@ -913,9 +940,9 @@ impl CaptionsLayer {
         let draw_text_width = text_width * anim_scale;
         let draw_text_height = text_height * anim_scale;
 
-        let content_left = draw_box_left + padding * anim_scale;
+        let content_left = draw_box_left + pad_x * anim_scale;
         let text_left = caption_text_left(&self.text_buffer, content_left, render_scale);
-        let text_top = draw_box_top + padding * anim_scale;
+        let text_top = draw_box_top + pad_y * anim_scale;
 
         let bounds = TextBounds {
             left: (content_left - 2.0).floor() as i32,
@@ -1024,7 +1051,23 @@ impl CaptionsLayer {
             radius: (corner_radius * anim_scale)
                 .min(draw_box_width / 2.0)
                 .min(draw_box_height / 2.0),
-            _padding: [0.0; 3],
+            shadow: if soft {
+                SOFT_SHADOW
+                    * fade_opacity
+                    * (caption_data.settings.background_opacity as f32 / 60.0).min(1.0)
+            } else {
+                0.0
+            },
+            edge: if soft {
+                SOFT_EDGE * background_alpha
+            } else {
+                0.0
+            },
+            rim: if soft {
+                SOFT_RIM * background_alpha
+            } else {
+                0.0
+            },
             _padding2: [0.0; 4],
         };
 
@@ -1058,7 +1101,9 @@ impl CaptionsLayer {
                     fade_opacity,
                 ],
                 radius: pill_radius,
-                _padding: [0.0; 3],
+                shadow: 0.0,
+                edge: 0.0,
+                rim: 0.0,
                 _padding2: [0.0; 4],
             };
             queue.write_buffer(
@@ -1093,7 +1138,11 @@ impl CaptionsLayer {
             }
         }
 
-        let scissor_padding = 4.0;
+        let scissor_padding = if soft {
+            4.0 + draw_box_height * 0.72
+        } else {
+            4.0
+        };
         let scissor_x = (draw_box_left - scissor_padding).max(0.0).floor() as u32;
         let scissor_y = (draw_box_top - scissor_padding).max(0.0).floor() as u32;
         let max_width = width.saturating_sub(scissor_x);
@@ -1271,6 +1320,19 @@ fn calculate_caption_bounce(current_time: f64, start: f64, end: f64, fade_durati
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_embedded_face_has_one_weight_and_system_faces_follow_the_setting() {
+        use super::overlay_face;
+        use glyphon::{Family, Weight};
+
+        assert_eq!(overlay_face("Inter", 400), (Family::Name("Inter"), Weight::SEMIBOLD));
+        assert_eq!(overlay_face("Inter", 700), (Family::Name("Inter"), Weight::SEMIBOLD));
+        assert_eq!(overlay_face("System Serif", 700), (Family::Serif, Weight::BOLD));
+        assert_eq!(overlay_face("System Monospace", 500), (Family::Monospace, Weight::MEDIUM));
+        assert_eq!(overlay_face("System Sans-Serif", 400), (Family::SansSerif, Weight::NORMAL));
+        assert_eq!(overlay_face("anything else", 700), (Family::SansSerif, Weight::BOLD));
+    }
+
     use super::{
         caption_segment_effective_end, find_active_caption_segment, find_active_word_index,
         word_byte_range,
@@ -1868,6 +1930,8 @@ mod gpu_tests {
         let plain = CaptionSettings {
             enabled: true,
             size: 60,
+            font: "System Sans-Serif".to_string(),
+            font_weight: 700,
             ..Default::default()
         };
         let color_highlight = CaptionSettings {
@@ -1971,6 +2035,62 @@ mod gpu_tests {
             render(&mut reused, &plain, base_size) == expected,
             "returning to plain text reused the highlighted layout"
         );
+    }
+
+    fn rows_drawn(pixels: &[u8], size: XY<u32>) -> usize {
+        pixels
+            .chunks_exact(size.x as usize * 4)
+            .filter(|row| row.chunks_exact(4).any(|pixel| pixel[3] != 0))
+            .count()
+    }
+
+    fn render_caption(settings: CaptionSettings, size: XY<u32>) -> Vec<u8> {
+        let constants = constants(size);
+        let segments = spoken_segments(&["Ship it today"]);
+        let mut uniforms = uniforms(&constants, settings, &segments, size);
+        uniforms.frame_number = 45;
+        let mut layer = CaptionsLayer::new(&constants.device, &constants.queue);
+        layer.prepare(&uniforms, &frames(size), size, &constants);
+        assert!(layer.has_caption);
+        render_pixels(&constants, &layer, size)
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn a_soft_caption_casts_a_shadow_below_its_card() {
+        let size = XY::new(512, 288);
+        let soft = CaptionSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(soft.preset, "soft");
+        let classic = CaptionSettings {
+            preset: "classic".to_string(),
+            ..soft.clone()
+        };
+        let soft_rows = rows_drawn(&render_caption(soft, size), size);
+        let classic_rows = rows_drawn(&render_caption(classic, size), size);
+        assert!(
+            soft_rows > classic_rows + 4,
+            "soft drew {soft_rows} rows, classic {classic_rows}"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn inter_captions_are_drawn_in_the_embedded_face() {
+        let size = XY::new(512, 288);
+        let inter = CaptionSettings {
+            enabled: true,
+            preset: "classic".to_string(),
+            ..Default::default()
+        };
+        let system = CaptionSettings {
+            font: "System Sans-Serif".to_string(),
+            ..inter.clone()
+        };
+        assert_eq!(inter.font, "Inter");
+        assert!(render_caption(inter, size) != render_caption(system, size));
     }
 
     #[test]

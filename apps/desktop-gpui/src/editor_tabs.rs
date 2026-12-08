@@ -106,6 +106,13 @@ pub const CURSOR_STYLES: [(CursorAnimationStyle, &str, &str); 4] = [
 /// `FONT_OPTIONS` (`text-style.tsx:12-16`).
 pub const FONT_OPTIONS: [&str; 3] = ["System Sans-Serif", "System Serif", "System Monospace"];
 
+pub const CAPTION_FONT_OPTIONS: [&str; 4] = [
+    "Inter",
+    "System Sans-Serif",
+    "System Serif",
+    "System Monospace",
+];
+
 /// `TEXT_WEIGHT_OPTIONS` (`text-style.tsx:36-40`).
 pub const TEXT_WEIGHTS: [(u32, &str); 3] =
     [(400, n!("Normal")), (500, n!("Medium")), (700, n!("Bold"))];
@@ -232,6 +239,7 @@ pub struct CaptionPreset {
     pub id: &'static str,
     pub label: &'static str,
     pub description: &'static str,
+    pub font: &'static str,
     pub font_weight: u32,
     pub size: u32,
     pub color: &'static str,
@@ -247,11 +255,52 @@ pub struct CaptionPreset {
     pub fade_duration: f32,
 }
 
+pub(crate) fn apply_caption_preset_settings(
+    settings: &mut CaptionSettings,
+    preset: &CaptionPreset,
+) {
+    settings.preset = preset.id.to_string();
+    settings.font = preset.font.to_string();
+    settings.font_weight = preset.font_weight;
+    settings.size = preset.size;
+    settings.color = preset.color.to_string();
+    settings.background_color = preset.background_color.to_string();
+    settings.background_opacity = preset.background_opacity;
+    settings.outline = preset.outline;
+    settings.outline_color = preset.outline_color.to_string();
+    settings.highlight_color = preset.highlight_color.to_string();
+    settings.active_word_highlight = preset.active_word_highlight;
+    settings.highlight_style = preset.highlight_style.to_string();
+    settings.animation = preset.animation.to_string();
+    settings.uppercase = preset.uppercase;
+    settings.fade_duration = preset.fade_duration;
+}
+
 pub static CAPTION_PRESETS: &[CaptionPreset] = &[
+    CaptionPreset {
+        id: "soft",
+        label: n!("Soft"),
+        description: n!("Rounded charcoal card with a soft shadow."),
+        font: "Inter",
+        font_weight: 600,
+        size: 46,
+        color: "#FFFFFF",
+        background_color: "#1C1C1F",
+        background_opacity: 86,
+        outline: false,
+        outline_color: "#000000",
+        highlight_color: "#FFFFFF",
+        active_word_highlight: true,
+        highlight_style: "color",
+        animation: "pop",
+        uppercase: false,
+        fade_duration: 0.15,
+    },
     CaptionPreset {
         id: "classic",
         label: n!("Classic"),
         description: n!("Clean text on a solid rounded background."),
+        font: "System Sans-Serif",
         font_weight: 700,
         size: 50,
         color: "#FFFFFF",
@@ -270,6 +319,7 @@ pub static CAPTION_PRESETS: &[CaptionPreset] = &[
         id: "karaoke",
         label: n!("Karaoke"),
         description: n!("Words light up in sync with speech."),
+        font: "System Sans-Serif",
         font_weight: 700,
         size: 52,
         color: "#FFFFFF",
@@ -288,6 +338,7 @@ pub static CAPTION_PRESETS: &[CaptionPreset] = &[
         id: "highlight",
         label: n!("Highlight"),
         description: n!("Bold caps with a pill behind the active word."),
+        font: "System Sans-Serif",
         font_weight: 700,
         size: 54,
         color: "#FFFFFF",
@@ -306,6 +357,7 @@ pub static CAPTION_PRESETS: &[CaptionPreset] = &[
         id: "pop",
         label: n!("Pop"),
         description: n!("Playful caps that pop in with a vibrant accent."),
+        font: "System Sans-Serif",
         font_weight: 700,
         size: 56,
         color: "#FFFFFF",
@@ -324,6 +376,7 @@ pub static CAPTION_PRESETS: &[CaptionPreset] = &[
         id: "minimal",
         label: n!("Minimal"),
         description: n!("Subtle outlined text with no background."),
+        font: "System Sans-Serif",
         font_weight: 600,
         size: 46,
         color: "#FFFFFF",
@@ -789,7 +842,7 @@ impl EditorWindow {
                     ui::MenuItem::new(tr(label), *code == self.sidebar.caption_language)
                 })
                 .collect(),
-            SidebarMenu::CaptionFont => FONT_OPTIONS
+            SidebarMenu::CaptionFont => CAPTION_FONT_OPTIONS
                 .iter()
                 .map(|font| ui::MenuItem::new(*font, *font == captions.font))
                 .collect(),
@@ -1048,7 +1101,7 @@ impl EditorWindow {
                 }
             }
             SidebarMenu::CaptionFont => {
-                let Some(font) = FONT_OPTIONS.get(index) else {
+                let Some(font) = CAPTION_FONT_OPTIONS.get(index) else {
                     return;
                 };
                 let font = font.to_string();
@@ -3584,14 +3637,16 @@ impl EditorWindow {
                         )),
                 ),
             )
-            .child(
-                ui::Field::editor_row(&theme, t!("Font Weight")).child(self.menu_select(
-                    SidebarMenu::CaptionWeight,
-                    "caption-weight",
-                    weight_label,
-                    cx,
-                )),
-            );
+            .when(settings.font != "Inter", |this| {
+                this.child(ui::Field::editor_row(&theme, t!("Font Weight")).child(
+                    self.menu_select(
+                        SidebarMenu::CaptionWeight,
+                        "caption-weight",
+                        weight_label,
+                        cx,
+                    ),
+                ))
+            });
 
         // An extra flex ancestor here repeats intrinsic layout while scrolling.
         ui::Field::section(&theme, t!("Captions"))
@@ -3705,6 +3760,18 @@ impl EditorWindow {
                     .px(px(8.))
                     .py(px(4.))
                     .bg(background)
+                    .when(preset.id == "soft", |this| {
+                        this.rounded(px(5.))
+                            .border_1()
+                            .border_color(gpui::hsla(0., 0., 1., 0.14))
+                            .shadow(vec![gpui::BoxShadow {
+                                color: gpui::hsla(0., 0., 0., 0.45),
+                                offset: gpui::point(px(0.), px(2.)),
+                                blur_radius: px(6.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                    })
                     .children(words.into_iter().enumerate().map(|(index, word)| {
                         let emphasised = preset.active_word_highlight && index == 2;
                         let pill = emphasised && preset.highlight_style == "pill";
@@ -3742,21 +3809,7 @@ impl EditorWindow {
             let Some(captions) = project.captions.as_mut() else {
                 return false;
             };
-            let settings = &mut captions.settings;
-            settings.preset = preset.id.to_string();
-            settings.font_weight = preset.font_weight;
-            settings.size = preset.size;
-            settings.color = preset.color.to_string();
-            settings.background_color = preset.background_color.to_string();
-            settings.background_opacity = preset.background_opacity;
-            settings.outline = preset.outline;
-            settings.outline_color = preset.outline_color.to_string();
-            settings.highlight_color = preset.highlight_color.to_string();
-            settings.active_word_highlight = preset.active_word_highlight;
-            settings.highlight_style = preset.highlight_style.to_string();
-            settings.animation = preset.animation.to_string();
-            settings.uppercase = preset.uppercase;
-            settings.fade_duration = preset.fade_duration;
+            apply_caption_preset_settings(&mut captions.settings, preset);
             true
         });
     }
@@ -4412,13 +4465,54 @@ mod tests {
     }
 
     #[test]
+    fn the_first_caption_preset_is_what_new_captions_start_as() {
+        let new = CaptionSettings::default();
+        let mut applied = CaptionSettings {
+            preset: "classic".to_string(),
+            font: "System Sans-Serif".to_string(),
+            ..CaptionSettings::default()
+        };
+        apply_caption_preset_settings(&mut applied, &CAPTION_PRESETS[0]);
+        assert_eq!(applied.preset, new.preset);
+        assert_eq!(applied.font, new.font);
+        assert_eq!(applied.font_weight, new.font_weight);
+        assert_eq!(applied.size, new.size);
+        assert_eq!(applied.color, new.color);
+        assert_eq!(applied.background_color, new.background_color);
+        assert_eq!(applied.background_opacity, new.background_opacity);
+        assert_eq!(applied.animation, new.animation);
+        assert_eq!(applied.active_word_highlight, new.active_word_highlight);
+        assert_eq!(applied.highlight_style, new.highlight_style);
+        assert_eq!(applied.fade_duration, new.fade_duration);
+        assert_eq!(applied.uppercase, new.uppercase);
+        assert_eq!(applied.outline, new.outline);
+    }
+
+    #[test]
+    fn a_preset_brings_back_the_font_it_was_made_in() {
+        let mut settings = CaptionSettings::default();
+        let classic = CAPTION_PRESETS
+            .iter()
+            .find(|preset| preset.id == "classic")
+            .unwrap();
+        apply_caption_preset_settings(&mut settings, classic);
+        assert_eq!(settings.font, "System Sans-Serif");
+        for preset in CAPTION_PRESETS.iter().filter(|preset| preset.id != "soft") {
+            assert_eq!(preset.font, "System Sans-Serif", "{}", preset.id);
+        }
+    }
+
+    #[test]
     fn the_catalogues_match_the_source() {
-        assert_eq!(CAPTION_PRESETS.len(), 5);
-        assert_eq!(CAPTION_PRESETS[0].id, "classic");
-        assert_eq!(CAPTION_PRESETS[2].highlight_style, "pill");
+        assert_eq!(CAPTION_PRESETS.len(), 6);
+        assert_eq!(CAPTION_PRESETS[0].id, "soft");
+        assert_eq!(CAPTION_PRESETS[1].id, "classic");
+        assert_eq!(CAPTION_PRESETS[3].highlight_style, "pill");
         assert_eq!(CAPTION_POSITIONS[0].0, "manual");
         assert_eq!(KEYBOARD_POSITIONS.len(), 6);
         assert_eq!(FONT_OPTIONS.len(), 3);
+        assert_eq!(CAPTION_FONT_OPTIONS.len(), 4);
+        assert_eq!(CAPTION_FONT_OPTIONS[0], "Inter");
         assert_eq!(TEXT_WEIGHTS.len(), 3);
         assert_eq!(
             CAMERA_BLUR_MODES.len(),

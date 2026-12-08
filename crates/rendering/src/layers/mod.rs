@@ -14,6 +14,7 @@ mod input_display;
 mod keyboard;
 mod mask;
 mod notch;
+mod overlay_fonts;
 mod shape;
 mod text;
 
@@ -59,6 +60,9 @@ pub fn new_font_system() -> glyphon::FontSystem {
             db.set_serif_family("Times New Roman");
             db.set_monospace_family("Consolas");
         }
+        for font in overlay_fonts::OVERLAY_FONTS {
+            db.load_font_data(font.to_vec());
+        }
         let template = (font_system.locale().to_string(), db);
         init_phase.finish("returned");
         template
@@ -88,12 +92,29 @@ pub use input_display::*;
 pub use keyboard::*;
 pub use mask::*;
 pub use notch::*;
+pub use overlay_fonts::*;
 pub use shape::*;
 pub use text::*;
 
 #[cfg(test)]
 mod font_tests {
     use super::*;
+
+    #[test]
+    fn the_caption_face_ships_with_the_renderer() {
+        let font_system = new_font_system();
+        let query = glyphon::fontdb::Query {
+            families: &[glyphon::fontdb::Family::Name("Inter")],
+            weight: glyphon::fontdb::Weight::SEMIBOLD,
+            ..Default::default()
+        };
+        let face = font_system
+            .db()
+            .query(&query)
+            .and_then(|id| font_system.db().face(id))
+            .expect("Inter is embedded");
+        assert!(face.families.iter().any(|(name, _)| name == "Inter"));
+    }
 
     /// Text overlays are measured in the editor webview with the CSS generic
     /// `sans-serif`; the renderer must resolve the same generic to a real

@@ -353,6 +353,11 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Urdu", "乌尔都语"),
     ("Persian", "波斯语"),
     ("Hebrew", "希伯来语"),
+    ("Soft", "柔和"),
+    (
+        "Rounded charcoal card with a soft shadow.",
+        "圆角炭灰色卡片，带柔和阴影。",
+    ),
     ("Classic", "经典"),
     (
         "Clean text on a solid rounded background.",
