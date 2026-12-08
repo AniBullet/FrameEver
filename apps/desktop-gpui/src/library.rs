@@ -247,6 +247,7 @@ pub struct RecordingItem {
     pub versions: Option<VideoVersions>,
     pub media: Vec<PathBuf>,
     pub audio_only: bool,
+    pub blank: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -323,6 +324,9 @@ fn recording_item(path: PathBuf, meta: RecordingMeta, sort_time_millis: f64) -> 
     let audio_only = meta
         .studio_meta()
         .is_some_and(StudioRecordingMeta::is_audio_only);
+    let blank = meta
+        .studio_meta()
+        .is_some_and(StudioRecordingMeta::is_blank);
 
     let media = project_media(&path, &meta);
     let preview = path.join("screenshots/preview.jpg");
@@ -345,6 +349,7 @@ fn recording_item(path: PathBuf, meta: RecordingMeta, sort_time_millis: f64) -> 
         thumbnail_version: source_mtime_nanos(&thumbnail),
         thumbnail: thumbnail.is_file().then_some(thumbnail),
         audio_only,
+        blank,
         path,
     }
 }
@@ -449,12 +454,23 @@ fn recording_duration(item: &RecordingItem) -> Option<f64> {
     if !item.status.is_complete() {
         return None;
     }
+    if item.blank {
+        return blank_project_duration(&item.path);
+    }
     let total: f64 = item
         .media
         .iter()
         .filter_map(|path| media_duration(path))
         .sum();
     (total > 0.).then_some(total)
+}
+
+fn blank_project_duration(project: &Path) -> Option<f64> {
+    let seconds = frameever_project::ProjectConfiguration::load(project)
+        .ok()?
+        .timeline?
+        .duration();
+    (seconds > 0.).then_some(seconds)
 }
 
 fn export_files(project: &Path) -> Vec<view::ExportFile> {
@@ -2102,6 +2118,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_blank_project_lasts_as_long_as_its_canvas_not_its_placeholder() {
+        let dir = tempfile::tempdir().unwrap();
+        let recordings = dir.path().join("Recordings");
+        let meta = frameever_export::audio_project::create_blank_project(
+            &recordings,
+            "Untitled",
+            "Untitled",
+        )
+        .unwrap();
+
+        let entries = entries_in(&[recordings], &[]);
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, meta.project_path);
+        assert_eq!(entries[0].kind, MediaKind::Studio);
+        assert_eq!(
+            entries[0].duration,
+            Some(frameever_export::audio_project::BLANK_PROJECT_CLIP.as_secs_f64())
+        );
+    }
 
     #[test]
     fn the_whole_library_scan_reads_kinds_sizes_and_exports() {
