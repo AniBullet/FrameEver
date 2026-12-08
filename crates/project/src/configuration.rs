@@ -1051,8 +1051,8 @@ impl ScreenMovementSpring {
     pub const EARLY_START_SECS: f64 = 0.35;
 
     pub const NEW_PROJECT: Self = Self {
-        stiffness: 205.0,
-        damping: 33.3,
+        stiffness: 286.0,
+        damping: 42.2,
         mass: 1.5,
         start_zooms_early: false,
     };
