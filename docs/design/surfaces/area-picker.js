@@ -1333,8 +1333,8 @@ const copy = () => {
 				["Start on the last area drawn", "从上次框的区域开始"],
 				["Neither ours nor upstream", "我们和上游都没有"],
 				[
-					"New: the picker opens on the last area drawn on that display, ready to use or redraw; Lock keeps it fixed",
-					"新增：框选打开时放着这块屏上次框的区域，可直接用或重画；锁定则让它固定不动",
+					"New: the picker opens on the last area drawn on that display, ready to use. Dragging inside or outside it draws a new area, and its edges still resize it; once an area is drawn, dragging inside it moves it. Lock keeps it fixed",
+					"新增：框选打开时放着这块屏上次框的区域，可直接用。在区域里外按住拖都重新框选，边角照常调整大小；本次框好的区域，在里面拖是移动。锁定则让它固定不动",
 				],
 			],
 			[

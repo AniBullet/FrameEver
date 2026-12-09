@@ -849,6 +849,7 @@ enum AreaDrag {
     Draw {
         anchor: (f32, f32),
         previous: Option<AreaRect>,
+        inside: bool,
     },
     /// Dragging the whole selection.
     Move {
@@ -886,6 +887,7 @@ pub struct OverlayWindow {
     snap_guides: Vec<SnapGuide>,
     area_ratio: Option<(u32, u32)>,
     area_locked: bool,
+    area_restored: bool,
     area_screen: AreaScreen,
     area_snap_to_ratio: bool,
     area_snap: Vec<NormRect>,
@@ -1045,6 +1047,7 @@ impl OverlayWindow {
             snap_guides: Vec::new(),
             area_ratio: stored_area_ratio(),
             area_locked: starting.locked,
+            area_restored: starting.bounds.is_some(),
             area_screen,
             area_snap_to_ratio: stored_area_snap_to_ratio(),
             area_snap: area_snap_rects(controls_work_area, &[], logical),
@@ -2191,7 +2194,9 @@ impl OverlayWindow {
             .when(matches!(self.drag, Some(AreaDrag::Move { .. })), |this| {
                 this.bg(Theme::with_alpha(white, 0.06))
             })
-            .when(interactive, |this| this.cursor(gpui::CursorStyle::OpenHand))
+            .when(interactive && !self.area_restored, |this| {
+                this.cursor(gpui::CursorStyle::OpenHand)
+            })
             .child(
                 div()
                     .absolute()
@@ -2972,6 +2977,22 @@ enum AreaZone {
     Inside,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    Resize(AreaHandle),
+    Move,
+    Draw { inside: bool },
+}
+
+fn press_kind(zone: Option<AreaZone>, area_restored: bool) -> Press {
+    match zone {
+        Some(AreaZone::Handle(handle)) => Press::Resize(handle),
+        Some(AreaZone::Inside) if area_restored => Press::Draw { inside: true },
+        Some(AreaZone::Inside) => Press::Move,
+        None => Press::Draw { inside: false },
+    }
+}
+
 impl OverlayWindow {
     fn area_zone_at(&self, point: (f32, f32)) -> Option<AreaZone> {
         let crop = self.crop?;
@@ -3026,8 +3047,8 @@ impl OverlayWindow {
         }
         self.aspect_menu = None;
 
-        self.drag = match self.area_zone_at(point) {
-            Some(AreaZone::Handle(handle)) => Some(AreaDrag::Resize {
+        self.drag = match press_kind(self.area_zone_at(point), self.area_restored) {
+            Press::Resize(handle) => Some(AreaDrag::Resize {
                 handle,
                 start: self.crop.unwrap_or(AreaRect {
                     x: point.0,
@@ -3036,11 +3057,11 @@ impl OverlayWindow {
                     height: 0.,
                 }),
             }),
-            Some(AreaZone::Inside) => Some(AreaDrag::Move {
+            Press::Move => Some(AreaDrag::Move {
                 grab: point,
                 start: self.crop.unwrap(),
             }),
-            None => {
+            Press::Draw { inside } => {
                 let previous = self.crop.replace(AreaRect {
                     x: point.0,
                     y: point.1,
@@ -3050,6 +3071,7 @@ impl OverlayWindow {
                 Some(AreaDrag::Draw {
                     anchor: point,
                     previous,
+                    inside,
                 })
             }
         };
@@ -3102,9 +3124,14 @@ impl OverlayWindow {
         let x = (pointer.0 - ox).clamp(0., size.0);
         let y = (pointer.1 - oy).clamp(0., size.1);
         let translated = match *drag {
-            AreaDrag::Draw { anchor, previous } => AreaDrag::Draw {
+            AreaDrag::Draw {
+                anchor,
+                previous,
+                inside,
+            } => AreaDrag::Draw {
                 anchor: (anchor.0 - ox, anchor.1 - oy),
                 previous,
+                inside,
             },
             AreaDrag::Move { grab, start } => AreaDrag::Move {
                 grab: (grab.0 - ox, grab.1 - oy),
@@ -3262,6 +3289,19 @@ impl OverlayWindow {
             }
             _ => false,
         };
+        if let AreaDrag::Draw {
+            previous,
+            inside: true,
+            ..
+        } = drag
+            && clicked
+        {
+            self.crop = previous;
+            self.crop_changed(cx);
+            cx.notify();
+            return;
+        }
+        self.area_restored = false;
         if let Some(crop) = self.crop {
             if clicked || crop.width < 2. || crop.height < 2. {
                 self.crop = None;
@@ -4260,6 +4300,31 @@ mod span_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::{AreaHandle, AreaZone, Press, press_kind};
+
+    #[test]
+    fn a_press_anywhere_on_a_remembered_area_draws_a_new_one() {
+        assert_eq!(
+            press_kind(Some(AreaZone::Inside), true),
+            Press::Draw { inside: true }
+        );
+        assert_eq!(press_kind(None, true), Press::Draw { inside: false });
+        assert_eq!(
+            press_kind(Some(AreaZone::Handle(AreaHandle::East)), true),
+            Press::Resize(AreaHandle::East)
+        );
+    }
+
+    #[test]
+    fn a_press_inside_an_area_drawn_this_time_moves_it() {
+        assert_eq!(press_kind(Some(AreaZone::Inside), false), Press::Move);
+        assert_eq!(press_kind(None, false), Press::Draw { inside: false });
+        assert_eq!(
+            press_kind(Some(AreaZone::Handle(AreaHandle::NorthWest)), false),
+            Press::Resize(AreaHandle::NorthWest)
+        );
+    }
+
     #[test]
     fn the_recording_scrim_is_half_as_dark_as_the_picker_scrim() {
         for theme in [Theme::light(), Theme::dark()] {
