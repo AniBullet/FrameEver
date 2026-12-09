@@ -39,7 +39,7 @@ async fn image_background_resize_matches_fresh_layers() {
         recording_time: 0.0,
         segment_has_camera: false,
         display_placeholder: false,
-        comparison: None,
+        videos: Vec::new(),
     };
 
     for (width, height) in [(96, 64), (64, 96)] {

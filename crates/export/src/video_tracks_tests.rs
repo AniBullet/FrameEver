@@ -9,7 +9,7 @@ use frameever_enc_ffmpeg::h264::H264Encoder;
 use frameever_media_info::{Pixel, VideoInfo};
 use frameever_project::{
     BackgroundSource, LayoutCorner, ProjectConfiguration, VideoClip, VideoLayout, VideoLayoutKind,
-    VideoLayoutSegment, VideoTrack, VideoTracks, XY,
+    VideoLayoutSegment, VideoTracks, XY,
 };
 
 use crate::{
@@ -1091,6 +1091,56 @@ fn a_saved_comparison_track_exports_frame_for_frame_like_the_same_video_track() 
             GREEN,
             "the zoomed comparison half",
         );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn pictures_from_the_same_recording_at_different_times_each_show_their_own_frame() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            config.timeline.as_mut().unwrap().segments[0].recording_clip = 1;
+        });
+        write_timeline_key(
+            &fixture,
+            "videoTracks",
+            serde_json::json!({
+                "tracks": [{}, {}],
+                "clips": [
+                    { "track": 0, "recordingSegment": 1, "start": 0.0, "trimStart": 1.5, "trimEnd": 3.0 },
+                    { "track": 1, "recordingSegment": 1, "start": 0.0, "trimStart": 0.2, "trimEnd": 3.0 }
+                ],
+                "layout": { "kind": "grid" }
+            }),
+        );
+        let video = decode_video(&export(&fixture, "same-recording.mp4").await);
+        for time in [0.3, 0.5, 0.7] {
+            assert_colour(
+                &video,
+                time,
+                0.25,
+                0.25,
+                BLUE,
+                "main, before the change at 1 s",
+            );
+            assert_colour(
+                &video,
+                time,
+                0.75,
+                0.25,
+                YELLOW,
+                "first track, 1.5 s further in",
+            );
+            assert_colour(
+                &video,
+                time,
+                0.25,
+                0.75,
+                BLUE,
+                "second track, 0.2 s further in",
+            );
+        }
     });
 }
 
