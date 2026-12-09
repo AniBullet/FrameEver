@@ -1386,12 +1386,114 @@ pub fn reveal_in_folder(path: &Path) {
 }
 
 pub fn copy_file_to_path(src: &Path, dest: &Path) -> Result<(), String> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    copy_file_safely(src, dest)
+        .map_err(|error| t!("Failed to copy file: {error}", error = error).to_string())
+}
+
+fn copy_file_safely(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(src)?;
+    if src == dest {
+        return Ok(());
     }
-    std::fs::copy(src, dest)
-        .map(|_| ())
-        .map_err(|error| t!("Failed to copy file: {error}", error = error))
+    let parent = dest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    #[cfg(windows)]
+    let parent = &staging_dir(dest)?;
+    #[cfg(windows)]
+    let dest = &parent.join(dest.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+    #[cfg(unix)]
+    if dest.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dest)?;
+    }
+    let mut output = match tempfile::NamedTempFile::new_in(parent) {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return overwrite_existing_file(source, dest);
+        }
+        Err(error) => return Err(error),
+    };
+    std::io::copy(&mut source, &mut output)?;
+    #[cfg(unix)]
+    copy_file_permissions(&source, output.as_file())?;
+    drop(source);
+    output.persist(dest)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn staging_dir(dest: &Path) -> std::io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const LONGEST_NAME_WITHOUT_VERBATIM_PREFIX: usize = 248;
+    let parent = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    if dest.is_absolute()
+        && dest.as_os_str().encode_wide().count() < LONGEST_NAME_WITHOUT_VERBATIM_PREFIX
+    {
+        return Ok(parent.to_owned());
+    }
+    if parent.as_os_str().is_empty() {
+        Path::new(".").canonicalize()
+    } else {
+        parent.canonicalize()
+    }
+}
+
+fn overwrite_existing_file(source: std::fs::File, dest: &Path) -> std::io::Result<()> {
+    use same_file::Handle;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    if !dest.symlink_metadata()?.is_file() || !source.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let source = Handle::from_file(source)?;
+    let mut output = Handle::from_file(options.open(dest)?)?;
+    if source == output {
+        return Ok(());
+    }
+    if !output.as_file().metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let incoming = source.as_file().metadata()?.permissions().mode();
+        let existing = output.as_file().metadata()?.permissions().mode();
+        let private = std::fs::Permissions::from_mode(incoming & existing & 0o777);
+        output.as_file().set_permissions(private)?;
+    }
+    let count = std::io::copy(&mut source.as_file(), output.as_file_mut())?;
+    output.as_file().set_len(count)?;
+    #[cfg(unix)]
+    copy_file_permissions(source.as_file(), output.as_file())?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn copy_file_permissions(
+    source: &std::fs::File,
+    destination: &std::fs::File,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = source.metadata()?.permissions().mode() & 0o777;
+    destination.set_permissions(std::fs::Permissions::from_mode(mode))
 }
 
 /// One `(png_path, ScreenshotMetaWithMetadata)` pair out of `list_screenshots`.
@@ -2145,6 +2247,76 @@ mod tests {
         super::delete_screenshot_in(&keep.canonicalize().unwrap(), &known).unwrap();
         assert!(!keep.exists());
         assert!(root.is_dir());
+    }
+
+    #[test]
+    fn saving_a_file_over_an_alias_keeps_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.png");
+        let alias = dir.path().join("ORIGINAL.PNG");
+        let export = dir.path().join("export.png");
+        std::fs::write(&original, b"original picture").unwrap();
+        super::copy_file_safely(&original, &original).unwrap();
+        if alias.exists() {
+            super::copy_file_safely(&original, &alias).unwrap();
+        }
+        std::fs::hard_link(&original, &export).unwrap();
+        super::copy_file_safely(&original, &export).unwrap();
+        assert_eq!(std::fs::read(&export).unwrap(), b"original picture");
+        assert_eq!(std::fs::read(&original).unwrap(), b"original picture");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn overwriting_checks_the_open_file_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.png");
+        let destination = dir.path().join("destination.png");
+        std::fs::write(&original, b"image").unwrap();
+        let overwrite = || {
+            super::overwrite_existing_file(std::fs::File::open(&original).unwrap(), &destination)
+        };
+        assert!(overwrite().is_err());
+        std::fs::hard_link(&original, &destination).unwrap();
+        overwrite().unwrap();
+        assert_eq!(std::fs::read(&original).unwrap(), b"image");
+        std::fs::remove_file(&destination).unwrap();
+        std::fs::write(&destination, b"longer old image").unwrap();
+        overwrite().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"image");
+    }
+
+    #[test]
+    fn saving_over_an_existing_file_replaces_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.png");
+        let destination = dir.path().join("nested").join("export.png");
+        std::fs::write(&original, b"image").unwrap();
+        super::copy_file_safely(&original, &destination).unwrap();
+        std::fs::write(&destination, b"a much longer old image").unwrap();
+        super::copy_file_safely(&original, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"image");
+        assert_eq!(
+            std::fs::read_dir(destination.parent().unwrap())
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn saving_into_a_deep_folder_stages_and_replaces_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.png");
+        let folder = dir.path().join("a".repeat(135)).join("b".repeat(135));
+        let destination = folder.join("copy.png");
+        std::fs::write(&original, b"first").unwrap();
+        super::copy_file_safely(&original, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"first");
+        std::fs::write(&original, b"next").unwrap();
+        super::copy_file_safely(&original, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"next");
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
     }
 
     #[test]

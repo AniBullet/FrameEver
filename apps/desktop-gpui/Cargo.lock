@@ -2963,6 +2963,7 @@ dependencies = [
  "rfd",
  "rodio",
  "rustls",
+ "same-file",
  "sanitize-filename",
  "scap-targets",
  "semver",
