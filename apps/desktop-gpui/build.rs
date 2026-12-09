@@ -7,31 +7,30 @@ fn whats_new_media() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let changelog = manifest.join("../../CHANGELOG.md");
     println!("cargo:rerun-if-changed={}", changelog.display());
-    let version = fs::read_to_string(&changelog)
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("## ["))
-                .and_then(|rest| rest.split_once(']'))
-                .map(|(version, _)| version.to_string())
-        })
+    let media = manifest.join("assets").join("whats-new");
+    println!("cargo:rerun-if-changed={}", media.display());
+    let clips_of = |version: &str| -> Vec<(u32, PathBuf)> {
+        let mut clips: Vec<(u32, PathBuf)> = fs::read_dir(media.join(version))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let position = path.file_stem()?.to_str()?.parse::<u32>().ok()?;
+                (path.extension()? == "webp").then_some((position, path))
+            })
+            .collect();
+        clips.sort();
+        clips
+    };
+    let (version, clips) = fs::read_to_string(&changelog)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ["))
+        .filter_map(|rest| rest.split_once(']'))
+        .map(|(version, _)| (version.to_string(), clips_of(version)))
+        .find(|(_, clips)| !clips.is_empty())
         .unwrap_or_default();
-    let folder = manifest.join("assets").join("whats-new").join(&version);
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest.join("assets").join("whats-new").display()
-    );
-    let mut clips: Vec<(u32, PathBuf)> = fs::read_dir(&folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let position = path.file_stem()?.to_str()?.parse::<u32>().ok()?;
-            (path.extension()? == "webp").then_some((position, path))
-        })
-        .collect();
-    clips.sort();
     let mut source = String::new();
     writeln!(source, "pub(crate) const VERSION: &str = {version:?};").expect("write to a string");
     writeln!(source, "pub(crate) const CLIPS: &[&[u8]] = &[").expect("write to a string");

@@ -615,9 +615,11 @@ English headline.
     }
 
     #[test]
-    fn the_bundled_changelog_has_five_highlights_for_the_newest_version() {
+    fn the_bundled_changelog_has_five_highlights_for_the_version_with_clips() {
         let sections = parse(BUNDLED);
-        let newest = &sections[0].notes;
+        let newest = &section_for(&sections, crate::whats_new_clip::VERSION)
+            .expect("the version with clips is in the changelog")
+            .notes;
         assert_eq!(newest.highlights.len(), MAX_HIGHLIGHTS);
         assert_eq!(newest.highlights_en.len(), MAX_HIGHLIGHTS);
         assert!(!newest.headline.is_empty());
