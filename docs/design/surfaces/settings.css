@@ -579,16 +579,6 @@ main {
 	flex: 1;
 }
 
-.log-entry {
-	padding: 8px 14px;
-	border-top: 1px solid var(--border);
-	font-size: var(--text-small);
-}
-
-.log-entry b {
-	font-weight: 600;
-}
-
 .long-nav {
 	flex: none;
 	width: 176px;
@@ -949,4 +939,241 @@ main {
 	inset: 8px;
 	border-radius: 50%;
 	background: var(--border);
+}
+
+.log {
+	padding: 6px 14px 4px;
+}
+
+.log-ver {
+	position: relative;
+	padding: 6px 0 10px 24px;
+}
+
+.log-ver::before {
+	content: "";
+	position: absolute;
+	left: 6px;
+	top: 22px;
+	bottom: -6px;
+	width: 1px;
+	background: var(--border);
+}
+
+.log-ver.last::before {
+	display: none;
+}
+
+.log-dot {
+	position: absolute;
+	left: 0;
+	top: 11px;
+	display: grid;
+	place-items: center;
+	width: 13px;
+	height: 13px;
+	border-radius: 50%;
+	border: 2px solid var(--border);
+	background: var(--card);
+	box-sizing: border-box;
+}
+
+.log-dot.on {
+	border-color: var(--primary);
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+
+.log-dot .i {
+	width: 8px;
+	height: 8px;
+}
+
+.log-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 28px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--foreground);
+	font-size: var(--text-body);
+	cursor: pointer;
+}
+
+.log-head b {
+	font-weight: 600;
+}
+
+.log-head .grow {
+	flex: 1;
+}
+
+.log-head > .i {
+	color: var(--muted-foreground);
+	transition: transform var(--duration-fast) var(--ease-effects);
+}
+
+.log-ver.open .log-head > .i {
+	transform: rotate(180deg);
+}
+
+.log-date {
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+}
+
+.log-inst {
+	position: relative;
+	display: inline-flex;
+	color: var(--primary);
+}
+
+.log-inst .tooltip {
+	display: none;
+	position: absolute;
+	left: 0;
+	bottom: 100%;
+	margin-bottom: 6px;
+	white-space: nowrap;
+	z-index: 2;
+}
+
+.log-inst:hover .tooltip,
+.log-inst:focus-visible .tooltip {
+	display: inline-flex;
+}
+
+.log-sum {
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+	line-height: var(--line-small);
+}
+
+.log-ver:not(.open) .log-sum {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+
+.log-ver.open .log-sum {
+	color: var(--foreground);
+}
+
+.log-hl {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.log-tile {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--foreground);
+	text-align: left;
+	cursor: pointer;
+}
+
+.log-still {
+	display: block;
+	aspect-ratio: 16 / 9;
+	overflow: hidden;
+	border-radius: var(--radius-md);
+	border: 1px solid var(--border);
+	background: var(--neutral-2);
+	transition: border-color var(--duration-fast) var(--ease-effects);
+}
+
+.log-tile:hover .log-still,
+.log-tile:focus-visible .log-still {
+	border-color: var(--primary);
+}
+
+.log-still iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	pointer-events: none;
+}
+
+.log-name {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	font-size: var(--text-small);
+	line-height: var(--line-small);
+	font-weight: 500;
+}
+
+.log-acts {
+	margin-top: 10px;
+}
+
+.log-group h5 {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	margin: 14px 0 4px;
+	font-size: var(--text-small);
+	line-height: var(--line-small);
+	font-weight: 600;
+}
+
+.log-group h5 small {
+	color: var(--muted-foreground);
+	font-weight: 400;
+}
+
+.log-group ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.log-group li {
+	padding: 3px 0;
+	font-size: var(--text-small);
+	line-height: var(--line-small);
+}
+
+.log-group li code {
+	font-size: 12px;
+}
+
+.log-more {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 2px;
+	padding: 2px 0;
+	border: 0;
+	background: transparent;
+	color: var(--link);
+	font-size: var(--text-small);
+	cursor: pointer;
+}
+
+.log-more.open .i {
+	transform: rotate(180deg);
+}
+
+.log-end {
+	padding: 4px 0 8px 24px;
+}
+
+
+.res-h {
+	margin: 24px 0 8px;
 }

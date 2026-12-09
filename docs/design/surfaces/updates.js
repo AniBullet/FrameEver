@@ -532,143 +532,308 @@ const copy = () => {
 	);
 };
 
-const LOOP = 6000;
 const wn = {
-	pick: 0,
-	advance: "auto",
+	tab: 0,
+	pinned: false,
+	hover: false,
+	focus: false,
 	motion: "on",
-	playing: false,
+	once: false,
+	progress: 0,
 	allPanel: false,
 	allWindow: false,
 };
-let wnTimer = 0;
+
+const LOOPS = [6000, 5000, 5000, 6000, 6000];
+const DESTINATION = [null, ["Library › New › Blank project", "资源库 › 新建 › 空白项目"], null, null, ["Settings › Advanced › Command line", "设置 › 高级 › 命令行"]];
 
 const HEADLINE = [
-	"Auto zoom keeps clear of your camera, and the cursor glides into every click.",
-	"自动缩放会避开摄像头，光标顺滑地落在每次点击上。",
+	"Compare two clips on one timeline, start from a blank project, and let your agent drive FrameEver from the command line.",
+	"对比轨能在主轨下方同时播放第二个片段，空白项目和风格让剪辑不必从录制开始，按键显示成三维键帽并带声音，光标和自动缩放更顺，AI agent 能直接用帧刻的命令行；录制更稳，卡住的停止和丢失的显卡会说清楚。"
 ];
 
 const HIGHLIGHTS = [
 	{
-		icon: "maximize-2",
-		scene: "zoom",
-		kind: "clip",
-		en: [
-			"Zoom around the camera",
-			"Auto zoom frames the largest space your camera bubble leaves free.",
+		"icon": "columns-2",
+		"en": [
+			"Comparison track",
+			"Play a second clip under the main track, side by side, stacked, picture in picture or wiped, each half framed on its own"
 		],
-		zh: ["缩放避开摄像头", "自动缩放把焦点放进摄像头气泡留出的最大空区。"],
+		"zh": [
+			"对比轨",
+			"主轨下方再放一个片段，左右、上下、画中画或擦除对比，每一半可以单独取景"
+		]
 	},
 	{
-		icon: "mouse-pointer-2",
-		scene: "trail",
-		kind: "clip",
-		en: [
-			"Smoother cursor",
-			"The cursor trails on a spring and lands on every click.",
+		"icon": "square-dashed",
+		"en": [
+			"Blank projects",
+			"Start without a recording; the 8 Looks at the top of the presets menu preview on hover and apply in one click"
 		],
-		zh: ["更顺的光标", "光标带着弹簧拖尾跟随，每次点击都落在点击的位置。"],
+		"zh": [
+			"空白项目",
+			"不用先录制就能新建，预设菜单顶部的 8 个风格悬停试看、一次应用"
+		]
 	},
 	{
-		icon: "monitor",
-		scene: "displays",
-		kind: "art",
-		en: [
-			"Areas across displays",
-			"Drag from one display to another; they record as one picture.",
+		"icon": "keyboard",
+		"en": [
+			"Keycaps and sounds",
+			"Keys show as 3D keycaps, and key presses and clicks come with six bundled sound sets"
 		],
-		zh: ["跨屏框选", "从一块屏拖到另一块屏，几块屏拼成一个画面录下来。"],
+		"zh": [
+			"键帽与音效",
+			"按键显示成三维键帽，按键和点击带六套随附的音色"
+		]
 	},
+	{
+		"icon": "mouse-pointer-2",
+		"en": [
+			"Cursor and zoom",
+			"The cursor trails on a spring and lands on every click; auto zoom keeps clear of the camera and follows where the cursor rests"
+		],
+		"zh": [
+			"光标与缩放",
+			"光标带着弹簧拖尾落在每次点击上，自动缩放避开摄像头、跟着光标停留的地方走"
+		]
+	},
+	{
+		"icon": "workflow",
+		"en": [
+			"AI agents",
+			"One click in the installer or Settings adds the frameever skill, so Claude Code, Codex and Cursor can record and export from the command line"
+		],
+		"zh": [
+			"AI agent",
+			"安装器和设置里一键装上 frameever skill，Claude Code、Codex、Cursor 直接用命令行录制和导出"
+		]
+	}
 ];
 
 const CHANGES = [
 	[
-		["New", "新增"],
 		[
-			[
-				"Auto zoom frames the space the camera bubble leaves free",
-				"自动缩放把焦点放进摄像头气泡留出的空区",
-			],
-			["The cursor follows on a trailing spring", "光标改成拖尾弹簧跟随"],
-			["Recording areas can span several displays", "录制区域可以跨多块显示器"],
+			"New",
+			"新增"
 		],
+		[
+			"对比轨：在主轨下方同时播放第二个片段，来自录制或 MP4 文件，可拖动、修剪、删除、撤销；导出与预览一致",
+			"对比布局：左右、上下、画中画、擦除、仅主轨、仅对比，带可拖动的分隔线，布局段之间平滑过渡",
+			"对比轨每一半可独立取景（填充、适应、缩放、平移），对比片段可单独静音和调音量并与主轨混音",
+			"新建空白项目：资源库的新建菜单和文件菜单都能创建，未添加内容时显示起始页，第一个片段替换空白画布",
+			"编辑器预设菜单顶部新增 8 个“风格”：悬停时在预览上试看，点击一次应用背景、边距、圆角、阴影、窗口框、光标和缩放，可撤销",
+			"三维键帽：经典、macOS、Windows、机械四种样式和浅色、深色、复古三种主题，按下回弹，打字文字逐个出现",
+			"编辑器按键页新增显示打字和打字按键（按词、按键、整句），光标页新增点击声音",
+			"按键和点击声音：六套随附的 CC0 音色（机械、低沉、笔记本、打字机、鼠标、触控板），预览、导出一致，选音色会试听",
+			"新增“柔和”字幕样式并作为新字幕的默认；选中字幕时检查器头部有“字幕样式”按钮；字幕在预览上可以悬停、点选、拖动和缩放",
+			"动态背景新增抖动样式，新背景默认抖动",
+			"安装器新增“让 AI agent 使用帧刻”选项；设置 › 高级 › 命令行新增“AI agent”行，Claude Code、Codex、Cursor 各一行，可安装和移除",
+			"frameever skill 按真实的命令行重写；`frameever agents remove` 移除已装的 skill；删除 MCP 服务器",
+			"资源库首次打开有四个示例智能文件夹，智能文件夹规则加“大小”",
+			"macOS 上 `frameever record --video-encoder hardware` 在默认会换成软件编码的尺寸和帧率下改用硬件编码器",
+			"录制中显卡驱动停止或重启时，停止后提示画面从哪一刻起不再变化；命令行也会报告停在第几秒",
+			"录制时持有跨进程录制锁，另一个 FrameEver 进程不再恢复、补完或收尾仍在录制的项目"
+		]
 	],
 	[
-		["Improved", "改进"],
 		[
-			[
-				"A held click eases to 0.9 within 500 ms",
-				"按住时点击动画 500 毫秒内缓到 0.9",
-			],
-			[
-				"A still cursor no longer doubles the screen's motion blur",
-				"静止的光标不再叠加屏幕平移的拖影",
-			],
-			[
-				"Timeline events have a limit, so long recordings open faster",
-				"时间线事件有上限，长录制打开更快",
-			],
+			"Improved",
+			"改进"
 		],
+		[
+			"新项目的光标：默认值换成跟随、点击动画和路径模糊，跟随用拖尾弹簧，每次按下、松开、拖动都落在点击的位置和时刻；旧项目保留原来的光标设置",
+			"新项目的自动缩放跟着光标停留的地方走，并把焦点放进摄像头气泡留出的最大空区；手动缩放的取景不变",
+			"屏幕、摄像头和光标的模糊沿每个像素这一帧走过的整条路径取样，缩放模糊以缩放原点为中心",
+			"隐私遮罩的效果按框的大小计算，新增纯色样式，新建的遮罩默认纯色",
+			"轨道都放得下时，鼠标滚轮沿时间平移；时间轴重绘更轻，轨道和片段的标签更清楚",
+			"导出先用不含图层滤镜的精简合成管线，用到滤镜的帧再换完整管线；macOS 导出少两次平面复制",
+			"Windows 录制按离每个帧时刻最近的画面取帧，60 Hz 上录 30 帧不再交替 16/50 毫秒；单屏录制的更新间隔跟随屏幕刷新率",
+			"资源库“已压缩”改为图标，悬停显示节省比例，和“已导出”一样",
+			"稳定版运行中也每小时检查一次更新，常驻托盘不再收不到新版提示；预览版从 2 小时改为 1 小时",
+			"不再带有 Cap 云端功能留下的代码和名字；旧版本写下的项目、规则和报告照常读取"
+		]
 	],
 	[
-		["Fixed", "修复"],
 		[
-			[
-				"Old projects kept their manual zoom framing",
-				"旧项目和手动缩放的取景保持不变",
-			],
-			[
-				"The update prompt no longer hides behind other windows",
-				"更新提示不再被其他窗口挡住",
-			],
-			[
-				"Area picker handles drifted after a quick tap",
-				"快速轻点后框选手柄跟着鼠标跑",
-			],
+			"Fixed",
+			"修复"
 		],
-	],
+		[
+			"标题连续缩放时字形图集被填满后丢字",
+			"硬件解码在第一帧前失败时整段改用软件解码；导出中解码出错时从前一个关键帧重解，仍解不出就停下并说明录制可能损坏",
+			"Windows 上 NVENC 录到一半失效换成 libx264 后，驱动卡在释放里拖住编码线程",
+			"Windows 上停止晚于上限且轨道 5 秒没有进展时，应用提前交还，录制在资源库卡片后面继续保存；命令行不再等满 120 秒",
+			"命令行 Studio 录制中途采集失败时恢复已录下的部分，报告 captureFailed 并以 4 退出",
+			"字幕和按键层、软件渲染（WARP）下新字形和小图标的写入不再等所有排队的帧画完",
+			"macOS 上选择录制目标的覆盖层被全屏应用的窗口盖住",
+			"空白项目在资源库里的时长按画布算，保留时间戳重写的预览图也会重新读取",
+			"屏幕平移已经拖影时，静止的光标被拖影两次"
+		]
+	]
 ];
+
+
 const changeCount = CHANGES.reduce((sum, [, items]) => sum + items.length, 0);
-
-const cursorGlyph = (cls = "") =>
-	`<svg class="wn-cursor ${cls}" viewBox="0 0 14 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12.5 L8 19 L10.5 18 L7.5 11.5 L13 11.5 Z"/></svg>`;
-const fakeUi = () =>
-	`<div class="wn-ui"><i class="wn-ui-bar"></i><i class="wn-ui-side"></i><i class="wn-ui-line l1"></i><i class="wn-ui-line l2"></i><i class="wn-ui-line l3"></i><i class="wn-ui-btn"></i></div>`;
-const scenes = {
-	zoom: () =>
-		`<div class="wn-scene zoom"><div class="wn-shot"><div class="wn-zoomable">${fakeUi()}${cursorGlyph()}<i class="wn-ring"></i></div></div><div class="wn-cam"><i></i></div></div>`,
-	trail: () =>
-		`<div class="wn-scene trail"><div class="wn-shot">${fakeUi()}${cursorGlyph("g2")}${cursorGlyph("g1")}${cursorGlyph()}<i class="wn-ring"></i></div></div>`,
-	displays: () =>
-		`<div class="wn-scene displays"><i class="wn-mon a"></i><i class="wn-mon b"></i><i class="wn-sel"></i><span class="wn-chip tnum">3840 × 1080</span><i class="wn-rec"></i></div>`,
-};
-
-const still = () => wn.motion === "off" && !wn.playing;
-const advancing = () => wn.advance === "auto" && wn.motion === "on";
+const code = (text) =>
+	text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replace(/`([^`]+)`/g, "<code>$1</code>");
 
 const allChanges = () =>
-	`<div class="wn-all">${CHANGES.map(([[en, zh], items]) => `<div><h4>${L(en, zh)}<small class="tnum">${items.length}</small></h4><ul>${items.map(([ien, izh]) => `<li>${L(ien, izh)}</li>`).join("")}</ul></div>`).join("")}</div>`;
+	`<div class="wn-all">${CHANGES.map(([[en, zh], items]) => `<div><h4>${L(en, zh)}<small class="tnum">${items.length}</small></h4><ul>${items.map((item) => `<li>${code(item)}</li>`).join("")}</ul></div>`).join("")}</div>`;
 
 const moreButton = (where, open) =>
-	`<button class="wn-more ${open ? "open" : ""}" data-wn-all="${where}">${L("All changes", "全部改动")}<span class="tnum">· ${changeCount}</span>${icon("chevron-down", "sm")}</button>`;
+	`<button class="wn-more ${open ? "open" : ""}" data-wn-all="${where}" aria-expanded="${open}">${L("All changes", "全部改动")}<span class="tnum">· ${changeCount}</span>${icon("chevron-down", "sm")}</button>`;
 
-const whatsNewWindow = () => {
-	const shown = HIGHLIGHTS[wn.pick];
-	const calmNow = still();
-	return `<div class="wn-window ${calmNow ? "wn-still" : ""}" role="dialog"><div class="wn-top"><span class="badge klein tnum">${NEW}</span><span class="grow">${L(`Updated to ${NEW}`, `已更新到 ${NEW}`)}</span><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><h3 class="wn-headline">${L(...HEADLINE)}</h3><div class="wn-hero" style="--loop:${LOOP}ms">${scenes[shown.scene]()}${calmNow && shown.kind === "clip" ? `<button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button>` : ""}</div><div class="wn-rows" style="--loop:${LOOP}ms">${HIGHLIGHTS.map((h, i) => `<button class="wn-row ${i === wn.pick ? "on" : ""}" data-wn-pick="${i}"><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span>${i === wn.pick ? `<span class="btn ghost">${L("Try it", "试试")}</span>` : ""}${i === wn.pick && advancing() ? `<span class="wn-bar"><i></i></span>` : ""}</button>`).join("")}</div>${wn.allWindow ? allChanges() : ""}<div class="wn-foot">${moreButton("window", wn.allWindow)}<span class="grow"></span><button class="btn primary">${L("Continue", "继续")}</button></div></div>`;
-};
+const tabButtons = () =>
+	HIGHLIGHTS.map(
+		(h, i) =>
+			`<button class="wn-tab" role="tab" data-wn-tab="${i}" id="wn-tab-${i}" aria-controls="wn-pane">${L(h.en[0], h.zh[0])}</button>`,
+	).join("");
+
+const mediaUrl = (index) => `whats-new-media.html#scene=${index + 1}&live=1`;
+
+const windowShell = () =>
+	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><div class="wn-top"><span class="badge klein tnum">${NEW}</span><span class="grow">${L(`Updated to ${NEW}`, `已更新到 ${NEW}`)}</span><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><h3 class="wn-headline">${L(...HEADLINE)}</h3><div class="wn-car" data-wn-car><div class="wn-tabs" role="tablist" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div><p class="wn-line" id="wn-line" aria-live="off"></p><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div></div><div class="wn-allhost" data-wn-allhost></div><div class="wn-foot">${moreButton("window", false)}<span class="grow"></span><button class="btn ghost" data-wn-try></button><button class="btn primary">${L("Continue", "继续")}</button></div></div>`;
 
 const panelBeforeInstall = () =>
 	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton("panel", wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
 
-const updatedPill = () =>
-	`<div class="bar-row"><span class="grow">FrameEver</span><button class="up-pill">${icon("wand-sparkles", "sm")}${L(`What's new in ${NEW}`, `${NEW} 新内容`)}</button><button class="btn ghost icon" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}</button></div><div class="up-body"></div>`;
+const updatedPill = (opened) =>
+	`<div class="bar-row"><span class="grow">FrameEver</span>${opened ? "" : `<button class="up-pill">${icon("wand-sparkles", "sm")}${L(`What's new in ${NEW}`, `${NEW} 新内容`)}</button>`}<button class="btn ghost icon" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}</button></div><div class="up-body"></div>`;
 
 const wnTool = (key, label, options) =>
 	`<div class="tool"><span>${L(...label)}</span><div class="seg" data-wn-tool="${key}">${options.map(([v, en, zh]) => `<button class="${wn[key] === v ? "on" : ""}" data-v="${v}">${L(en, zh)}</button>`).join("")}</div></div>`;
 
+const frames = () => [...document.querySelectorAll("[data-wn-strip] iframe")];
+const ready = new Set();
+const post = (index, message) => {
+	frames()[index]?.contentWindow?.postMessage({ wn: true, ...message }, "*");
+};
+
+const paused = () => wn.hover || (wn.focus && !wn.pinned);
+const playing = () => wn.motion === "on" && !paused();
+
+const applyMedia = () => {
+	frames().forEach((_, i) => {
+		if (!ready.has(i)) return;
+		if (i !== wn.tab) return post(i, { cmd: "still" });
+		if (wn.motion === "off") return wn.once ? undefined : post(i, { cmd: "still" });
+		post(i, { cmd: playing() ? "resume" : "pause" });
+	});
+};
+
+const syncWindow = () => {
+	const car = document.querySelector("[data-wn-car]");
+	if (!car) return;
+	document.querySelectorAll("[data-wn-tab]").forEach((el, i) => {
+		const on = i === wn.tab;
+		el.classList.toggle("on", on);
+		el.setAttribute("aria-selected", on);
+		el.tabIndex = on ? 0 : -1;
+		el.style.setProperty("--p", on && wn.motion === "on" ? wn.progress : on && wn.once ? wn.progress : 0);
+	});
+	const h = HIGHLIGHTS[wn.tab];
+	document.getElementById("wn-line").innerHTML = L(h.en[1], h.zh[1]);
+	const strip = document.querySelector("[data-wn-strip]");
+	strip.classList.toggle("calm", wn.motion === "off");
+	strip.style.transform = `translateX(${-wn.tab * 20}%)`;
+	document.querySelector("[data-wn-play]").hidden = !(wn.motion === "off" && !wn.once);
+	const destination = DESTINATION[wn.tab];
+	const tryIt = document.querySelector("[data-wn-try]");
+	tryIt.hidden = !destination;
+	tryIt.innerHTML = destination ? L("Try it", "试试") : "";
+	tryIt.title = destination ? pick(...destination) : "";
+};
+
+const enter = (index, manual) => {
+	wn.tab = index;
+	wn.progress = 0;
+	wn.once = false;
+	if (manual) wn.pinned = true;
+	syncWindow();
+	frames().forEach((_, i) => {
+		if (!ready.has(i)) return;
+		if (i === index && wn.motion === "on") post(i, { cmd: "play", from: 0 });
+		else post(i, { cmd: "still" });
+	});
+	if (wn.motion === "on" && ready.has(index) && paused()) post(index, { cmd: "pause" });
+};
+
+const advance = () => enter((wn.tab + 1) % HIGHLIGHTS.length, false);
+
+window.addEventListener("message", (event) => {
+	const data = event.data;
+	if (!data?.wn) return;
+	if (data.type === "ready") {
+		ready.add(data.index);
+		if (data.index === wn.tab) enter(wn.tab, false);
+		else post(data.index, { cmd: "still" });
+		return;
+	}
+	if (data.index !== wn.tab) return;
+	if (data.type === "tick") {
+		wn.progress = data.t / data.loop;
+		document
+			.querySelector(`[data-wn-tab="${wn.tab}"]`)
+			?.style.setProperty("--p", wn.progress);
+	} else if (data.type === "loop" && !wn.pinned && wn.motion === "on") {
+		advance();
+	} else if (data.type === "ended") {
+		wn.once = false;
+		wn.progress = 0;
+		syncWindow();
+	}
+});
+
+const mountWindow = () => {
+	const host = document.getElementById("wn-window-host");
+	if (!host || host.firstChild) return;
+	host.innerHTML = windowShell();
+	const stage = host.querySelector("[data-wn-stage]");
+	const car = host.querySelector("[data-wn-car]");
+	stage.addEventListener("pointerenter", () => {
+		wn.hover = true;
+		applyMedia();
+	});
+	stage.addEventListener("pointerleave", () => {
+		wn.hover = false;
+		applyMedia();
+	});
+	car.addEventListener("focusin", (event) => {
+		if (!event.target.matches(":focus-visible")) return;
+		wn.focus = true;
+		applyMedia();
+	});
+	car.addEventListener("focusout", () => {
+		wn.focus = false;
+		applyMedia();
+	});
+	car.addEventListener("keydown", (event) => {
+		const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+		if (!step) return;
+		event.preventDefault();
+		const next = (wn.tab + step + HIGHLIGHTS.length) % HIGHLIGHTS.length;
+		enter(next, true);
+		document.querySelector(`[data-wn-tab="${next}"]`).focus();
+		applyMedia();
+	});
+	syncWindow();
+};
+
+const caption = (en, zh) => `<figcaption>${L(en, zh)}</figcaption>`;
+
+const relabelWindow = () => {
+	const dialog = document.querySelector(".wn-window");
+	if (!dialog) return;
+	dialog.setAttribute("aria-label", pick("What's new", "新内容"));
+	dialog.querySelector(".btn.icon").setAttribute("aria-label", pick("Close", "关闭"));
+	dialog.querySelector("[role=tablist]").setAttribute("aria-label", pick("Highlights", "亮点"));
+	dialog.querySelector("[data-wn-play]").setAttribute("aria-label", pick("Play", "播放"));
+};
+
 const paintWhatsNew = () => {
-	clearTimeout(wnTimer);
 	document.getElementById("wn-tools").innerHTML =
 		wnTool(
 			"motion",
@@ -678,56 +843,50 @@ const paintWhatsNew = () => {
 				["off", "Reduced motion", "减少动画"],
 			],
 		) +
-		wnTool(
-			"advance",
-			["Highlights", "亮点"],
-			[
-				["auto", "Advance after each loop", "每段播完换下一个"],
-				["pinned", "Stay on one", "停在一个"],
-			],
-		);
-	document.getElementById("wn-grid").innerHTML = [
-		figure(
-			whatsNewWindow(),
-			"After Restart to update: the update window opens once as What's new. The list drives the picture; each highlight plays a short muted loop, then the next one starts. Clicking a row stays on it. Try it opens the place where the feature lives. The first two pictures stand for clips rendered by our own export from a synthetic project; the third is flat art drawn in tokens, so it follows the theme",
-			"点了“重启以更新”之后：更新窗口以“新内容”打开一次。列表决定上面的画面，每个亮点放一段静音短循环，播完换下一个；点哪一行就停在哪一行。“试试”打开这个功能所在的位置。前两段代表用我们自己的导出从合成项目渲染的短片，第三段是用 token 画的扁平插画，会跟着主题变",
-		),
-		figure(
-			panelBeforeInstall(),
-			"Before installing: the update panel shows the headline, the highlights as text and the full list under its own headings, one click away. Nothing besides the manifest is downloaded before you choose to update",
-			"安装前：更新面板显示一句话概括、文字版亮点，完整列表保留原来的小标题，点一下展开。你决定更新之前，除了更新清单什么都不下载",
-		),
-		figure(
-			updatedPill(),
-			"When the update finished without you pressing Restart to update (FrameEver started in the tray, or you ran the installer yourself), nothing opens. The title bar pill says What's new until you open it",
-			"如果更新完成时你没有点“重启以更新”（FrameEver 开机启动到托盘，或者你自己运行了安装包），什么都不弹出。标题栏标签显示“新内容”，直到你打开它",
-		),
-	].join("");
-	if (wn.playing)
-		wnTimer = setTimeout(() => {
-			wn.playing = false;
-			paintWhatsNew();
-		}, LOOP);
-	else if (advancing())
-		wnTimer = setTimeout(() => {
-			wn.pick = (wn.pick + 1) % HIGHLIGHTS.length;
-			paintWhatsNew();
-		}, LOOP);
+		`<div class="tool"><span>${L("Window", "窗口")}</span><button class="btn" data-wn-restart>${icon("refresh-cw", "sm")}${L("Open again", "重新打开")}</button></div>`;
+	const grid = document.getElementById("wn-grid");
+	if (!grid.firstChild)
+		grid.innerHTML = [
+			`<figure><div class="place wn-place" id="wn-window-host"></div>${caption(
+				"After Restart to update: the update window opens once as What's new. Up to five tabs, each named for a highlight. The underline of the active tab fills while its animation plays; after one loop the picture slides to the next tab. Hovering the picture pauses it; clicking a tab or pressing ← → switches and stops the auto-advance for good. Try it appears only for the tabs that have a clear destination. The five pictures are the clips that pnpm fe whats-new renders from whats-new-media.html, played live here",
+				"点了“重启以更新”之后：更新窗口以“新内容”打开一次。最多五个标签，每个用亮点的标题命名。当前标签的下划线随动画填满；播完一遍后画面横向滑到下一个标签。鼠标停在画面上会暂停；点标签或按 ← → 切换，并且从此不再自动切换。只有目标明确的标签才有“试试”。五个画面就是 pnpm fe whats-new 从 whats-new-media.html 渲染的短片，这里是实时播放",
+			)}</figure>`,
+			`<figure><div class="place" id="wn-panel-host"></div>${caption(
+				"Before installing: the update panel stays text. The headline, the highlights as an icon, a bold title and one line each, and All changes with the 新增 / 改进 / 修复 headings kept, one click away. Nothing besides the manifest is downloaded before you choose to update",
+				"安装前：更新面板只放文字。一句话概括、每个亮点一个图标加加粗标题和一行说明，“全部改动”保留新增 / 改进 / 修复的小标题，点一下展开。你决定更新之前，除了更新清单什么都不下载",
+			)}</figure>`,
+			`<figure><div class="place" id="wn-pill-host"></div>${caption(
+				"Every launch after the first: nothing opens. The title bar pill says What's new in 1.2.0 until you open it, then it is gone (below)",
+				"之后的每次启动：什么都不弹出。标题栏标签显示“1.2.0 新内容”，直到你打开它，之后消失（下方）",
+			)}</figure>`,
+		].join("");
+	document.getElementById("wn-panel-host").innerHTML = panelBeforeInstall();
+	document.getElementById("wn-pill-host").innerHTML = updatedPill(false) + updatedPill(true);
+	mountWindow();
+	relabelWindow();
+	syncWindow();
+	applyMedia();
 };
 
 const SOURCE = `## [1.2.0] — 未发布
 
-自动缩放会避开摄像头，光标顺滑地落在每次点击上。
+对比轨能在主轨下方同时播放第二个片段，空白项目和风格让剪辑不必从录制开始，按键显示成三维键帽并带声音，光标和自动缩放更顺，AI agent 能直接用帧刻的命令行；录制更稳，卡住的停止和丢失的显卡会说清楚。
 
 ### 亮点
-- **缩放避开摄像头**：自动缩放把焦点放进摄像头气泡留出的最大空区
-- **更顺的光标**：光标带着弹簧拖尾跟随，每次点击都落在点击的位置
-- **跨屏框选**：从一块屏拖到另一块屏，几块屏拼成一个画面录下来
+- **对比轨**：主轨下方再放一个片段，左右、上下、画中画或擦除对比，每一半可以单独取景
+- **空白项目**：不用先录制就能新建，预设菜单顶部的 8 个风格悬停试看、一次应用
+- **键帽与音效**：按键显示成三维键帽，按键和点击带六套随附的音色
+- **光标与缩放**：光标带着弹簧拖尾落在每次点击上，自动缩放避开摄像头、跟着光标停留的地方走
+- **AI agent**：安装器和设置里一键装上 frameever skill，Claude Code、Codex、Cursor 直接用命令行录制和导出
 
 ### Highlights
-- **Zoom around the camera**: auto zoom frames the largest space your camera bubble leaves free
-- **Smoother cursor**: the cursor trails on a spring and lands on every click
-- **Areas across displays**: drag from one display to another; they record as one picture
+Compare two clips on one timeline, start from a blank project, and let your agent drive FrameEver from the command line.
+
+- **Comparison track**: play a second clip under the main track, side by side, stacked, picture in picture or wiped, each half framed on its own
+- **Blank projects**: start without a recording; the 8 Looks at the top of the presets menu preview on hover and apply in one click
+- **Keycaps and sounds**: keys show as 3D keycaps, and key presses and clicks come with six bundled sound sets
+- **Cursor and zoom**: the cursor trails on a spring and lands on every click; auto zoom keeps clear of the camera and follows where the cursor rests
+- **AI agents**: one click in the installer or Settings adds the frameever skill, so Claude Code, Codex and Cursor can record and export from the command line
 
 ### 新增
 - …
@@ -738,12 +897,80 @@ const SOURCE = `## [1.2.0] — 未发布
 ### 修复
 - …`;
 
+const measure = [
+	[
+		["Window", "窗口"],
+		[
+			"560 px wide, padding 20, 12 between blocks, radius-lg, popover background, 1 px border. Height follows the content",
+			"宽 560，内边距 20，块间距 12，radius-lg，popover 背景，1 px 边框。高度由内容决定",
+		],
+	],
+	[
+		["Top row", "顶行"],
+		[
+			"Version badge (klein, tabular figures), Updated to <version> in muted small text, close icon button on the right",
+			"版本徽标（克莱因蓝，等宽数字），“已更新到 <版本>”用弱化的小字，右侧是关闭图标按钮",
+		],
+	],
+	[
+		["Headline", "大标题"],
+		[
+			"The summary sentence of the CHANGELOG section, 16 / 22, weight 600, wraps to as many lines as it needs",
+			"CHANGELOG 里这一节的概括句，16 / 22，字重 600，按需换行",
+		],
+	],
+	[
+		["Tab row", "标签行"],
+		[
+			"36 high, one button per highlight, 4 px side padding, 12 / 16 weight 500, no wrapping, the buttons spread across the row (space between). Active tab in foreground, others muted. 1 px border under the row; the active tab has a 2 px primary underline sitting on that border, as wide as the loop progress (0 to 100% of the tab). The five English labels measure 499 px, the Chinese ones 292 px, in the 518 px row, so five fit without wrapping or scrolling",
+			"高 36，每个亮点一个按钮，左右内边距 4，12 / 16 字重 500，不换行，按钮在行内两端对齐、均匀分布。当前标签用前景色，其余弱化。标签行下方 1 px 边线；当前标签有 2 px 的 primary 下划线压在这条边线上，宽度是循环进度（0 到标签宽度的 100%）。五个英文标签合计 499 px，中文 292 px，行宽 518 px，五个标签不换行也不用滚动",
+		],
+	],
+	[
+		["Line", "说明行"],
+		[
+			"The highlight's sentence under the tabs, 13.5 / 20, muted, 8 below the tabs, a reserved height of two lines (40 px) so the picture does not move between tabs",
+			"标签下面是这个亮点的一句话，13.5 / 20，弱化色，距标签 8，预留两行高度（40 px），切换标签时画面不跳动",
+		],
+	],
+	[
+		["Picture", "画面"],
+		[
+			"518 × 291.4 px (16:9; the window's 560 px minus 2 × 20 padding minus the 1 px borders), radius-md, clipped. The clip is 800 × 450 and is drawn to fit the width. Its frames come from the dark theme whatever the app theme is",
+			"518 × 291.4 px（16:9；窗口 560 减去两侧 20 内边距再减去 1 px 边框），radius-md，裁切。短片是 800 × 450，按宽度缩放绘制。无论应用主题如何，画面都是深色主题渲染的",
+		],
+	],
+	[
+		["Slide", "滑动"],
+		[
+			"The five pictures sit in one row; the row moves left by one picture width in 380 ms (--duration-move, --ease-move). Reduced motion: no slide, the picture changes at once",
+			"五个画面排成一行，整行向左移动一个画面宽度，用时 380 ms（--duration-move、--ease-move）。减少动画时：不滑动，画面直接切换",
+		],
+	],
+	[
+		["Foot", "底栏"],
+		[
+			"All changes · N on the left (link colour, chevron turns when open), then Try it (ghost, only on tabs with a destination), then Continue (primary)",
+			"左边“全部改动 · N”（链接色，展开时箭头翻转），然后是“试试”（幽灵按钮，只在有目标的标签上出现），最后是“继续”（主按钮）",
+		],
+	],
+];
+
 const copyWhatsNew = () => {
-	text("t-wn", "What's new (proposal)", "新内容（方案）");
+	text("t-wn", "What's new", "新内容");
 	text(
 		"l-wn",
-		"Today the panel prints the version's CHANGELOG.md section as plain bullets with its headings removed. Recommended: the update panel keeps to text (a headline, up to three highlights, the full list grouped under its headings), and after you press Restart to update the same window opens once as What's new, with a short muted loop for each highlight. The media ships inside the new version: nothing is downloaded for it, nothing is tracked, and the feature is there to try. The content below is sample content.",
-		"现在面板把这个版本在 CHANGELOG.md 里的一节去掉小标题，原样列成圆点。推荐：更新面板只放文字（一句话概括、最多三个亮点、按原小标题分组的完整列表）；你点了“重启以更新”之后，同一个窗口以“新内容”打开一次，每个亮点配一段静音短循环。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为，功能就在手边可以试。下面的内容是示例。",
+		"Decided by the owner (AniBullet/FrameEver#292): the update panel stays text; after you press Restart to update the same window opens once as What's new, a 560 px window with up to five tabs and a looping animation for each. Every later launch only lights the title bar pill. The media ships inside the new version: nothing is downloaded for it, nothing is tracked. The text is the 1.2.0 section of CHANGELOG.md.",
+		"产品负责人已定（AniBullet/FrameEver#292）：更新面板只放文字；点了“重启以更新”之后，同一个窗口以“新内容”打开一次，560 px 宽，最多五个标签，每个标签一段循环动画。之后每次启动只点亮标题栏标签。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为。文字就是 CHANGELOG.md 里 1.2.0 那一节。",
+	);
+	text("t-wn-measure", "Measurements", "尺寸");
+	table(
+		"wn-measure",
+		[
+			["Part", "部分"],
+			["Spec", "规格"],
+		],
+		measure,
 	);
 	text("t-wn-options", "Options considered", "考虑过的方案");
 	table(
@@ -757,20 +984,44 @@ const copyWhatsNew = () => {
 		[
 			[
 				[
-					"<b>B. What's new once, after the update restarts</b>",
-					"<b>B. 更新重启后显示一次“新内容”</b>",
+					"<b>B3. What's new once, as tabs with a filling underline</b>",
+					"<b>B3. 更新重启后显示一次“新内容”，用带进度下划线的标签</b>",
 				],
 				[
 					"The update window, after your own Restart to update; the title bar pill otherwise. Reopened from Settings → About and the command palette",
 					"更新窗口，在你自己点了“重启以更新”之后；否则只在标题栏标签上提示。可从设置 → 关于和命令面板再打开",
 				],
 				[
-					"Bundled in the new version: clips from our own export, flat art in tokens",
-					"随新版本打包：我们自己导出的短片，用 token 画的扁平插画",
+					"Up to five animated WebP clips rendered by pnpm fe whats-new from this site's own pages",
+					"最多五段动画 WebP，由 pnpm fe whats-new 从本站自己的页面渲染",
 				],
 				[
-					'<span class="badge klein">Recommended</span> Nothing to download, works offline, the feature can be tried right away, and media always matches the version. Same moment as VS Code, OBS and Zed',
-					'<span class="badge klein">推荐</span> 不用下载，离线可用，功能马上能试，媒体和版本永远对得上。时机和 VS Code、OBS、Zed 相同',
+					'<span class="badge klein">Chosen</span> Owner\'s call, 2026-12-09. Tabs name every highlight and the underline is the progress bar, so count, names and position show without a second widget. Up to five labels of at most 6 Chinese characters or 2–3 English words fit the 560 px window. Nothing to download, works offline, same moment as VS Code, OBS and Zed',
+					'<span class="badge klein">已选</span> 产品负责人 2026-12-09 决定。标签给每个亮点命名，下划线就是进度条，数量、名称和位置不用再加别的控件就能看到。最多五个标签，每个不超过 6 个汉字或 2–3 个英文单词，放得进 560 px 的窗口。不用下载，离线可用，时机和 VS Code、OBS、Zed 相同',
+				],
+			],
+			[
+				[
+					"B1. Picture plus a 1–3 row list that drives it (first proposal)",
+					"B1. 一张画面加 1–3 行列表来驱动它（最初方案）",
+				],
+				["Same window", "同一个窗口"],
+				["Clips and flat art", "短片和扁平插画"],
+				[
+					"Replaced by the owner: the list repeated what the picture shows, only three rows fit, and the progress line sat in the list instead of the picture",
+					"被产品负责人替换：列表重复了画面里的内容，只放得下三行，进度线在列表里而不在画面上",
+				],
+			],
+			[
+				[
+					"B2. Hero carousel with a segmented progress bar and titles over the picture (up to three)",
+					"B2. 带分段进度条、标题压在画面上的横幅轮播（最多三个）",
+				],
+				["Same window", "同一个窗口"],
+				["One animated page per highlight", "每个亮点一页动画"],
+				[
+					"Replaced by the owner within the day: segments count the pages but do not name them, and text over the picture needs a scrim for contrast. Tabs keep the picture clean and the names readable",
+					"当天被产品负责人替换：分段条只数页数不命名，压在画面上的文字要加遮罩才有对比度。标签让画面干净、名字清楚",
 				],
 			],
 			[
@@ -814,8 +1065,8 @@ const copyWhatsNew = () => {
 				["A modal after launch", "启动后的模态窗口"],
 				["One picture per page", "每页一张图"],
 				[
-					"Rejected: it reads as a slideshow and hides two of three highlights behind clicks. B keeps every highlight on one view and lets the list drive the picture",
-					"放弃：看起来像幻灯片，三个亮点里有两个要点几下才看得到。B 把所有亮点放在同一屏，由列表驱动画面",
+					"Rejected: it reads as a slideshow and hides four of five highlights behind clicks. Tabs show all five names at once",
+					"放弃：看起来像幻灯片，五个亮点里有四个要点几下才看得到。标签让五个名字同时可见",
 				],
 			],
 		],
@@ -827,8 +1078,8 @@ const copyWhatsNew = () => {
 	);
 	text(
 		"l-wn-source",
-		"Each version gains a ### 亮点 block and its English twin ### Highlights: one to three lines, each a bold title, a colon and one sentence. The summary line above them is the headline. Both read well on the GitHub Release page as they are. The app picks the block in the UI language and falls back to 亮点; media is matched by position (assets/whats-new/1.mp4, 2.mp4, 3.svg). A version without the block (a patch release) shows no What's new, only the pill's plain update states. The rest of the section is unchanged and is shown under its headings instead of flattened.",
-		"每个版本多一个 ### 亮点 块和对应的英文 ### Highlights：一到三行，每行是加粗标题、冒号和一句话。上面那句概括就是大标题。两块在 GitHub Release 页面上原样就好读。应用按界面语言选块，没有时用“亮点”；媒体按顺序对应（assets/whats-new/1.mp4、2.mp4、3.svg）。没有这个块的版本（补丁版）不显示“新内容”。其余内容不变，按原小标题分组显示，不再压成一列。",
+		"Each version gains a ### 亮点 block and its English twin ### Highlights: up to five lines, each a bold title (at most 6 Chinese characters or 2–3 English words), a colon and one sentence. The English block starts with one headline sentence, then a blank line; the Chinese summary line above the blocks is its headline. Both read well on the GitHub Release page as they are. The app picks the block in the UI language and falls back to 亮点; media is matched by position (assets/whats-new/<version>/1.webp to 5.webp). A version without the block (a patch release) shows no What's new, only the pill's plain update states. The rest of the section is unchanged and is shown under its headings instead of flattened. Below is the real 1.2.0 section.",
+		"每个版本多一个 ### 亮点 块和对应的英文 ### Highlights：最多五行，每行是加粗标题（不超过 6 个汉字或 2–3 个英文单词）、冒号和一句话。英文块先写一句英文概括再空一行；块上面那句中文概括就是中文的大标题。两块在 GitHub Release 页面上原样就好读。应用按界面语言选块，没有时用“亮点”；媒体按顺序对应（assets/whats-new/<版本>/1.webp 到 5.webp）。没有这个块的版本（补丁版）不显示“新内容”，只有标题栏标签的普通更新状态。其余内容不变，按原小标题分组显示，不再压成一列。下面是 1.2.0 这一节的真实内容。",
 	);
 	document.getElementById("wn-source").textContent = SOURCE;
 	text("t-wn-media", "How a release gets its media", "发版时媒体从哪里来");
@@ -837,36 +1088,36 @@ const copyWhatsNew = () => {
 		[
 			["Kind", "类型"],
 			["Use it when", "什么时候用"],
-			["How an agent makes it", "agent 怎么做"],
+			["How it is made", "怎么做"],
 			["Budget", "预算"],
 		],
 		[
 			[
 				["Clip", "短片"],
 				[
-					"The change shows in an exported video: zoom, cursor, captions, backgrounds, camera",
-					"改动在导出的视频里看得到：缩放、光标、字幕、背景、摄像头",
+					"Every highlight. The scene is built on a design page, so it looks like the real interface",
+					"每个亮点都用。场景在设计页上用 HTML 搭出来，看上去和真实界面一样",
 				],
 				[
-					"Build a synthetic demo project from the fixtures in crates/verify, then render it with frameever export to MP4 (H.264, no audio). No screen is recorded and no one's recording is opened",
-					"用 crates/verify 里的 fixture 生成合成演示项目，再用 frameever export 渲染成 MP4（H.264，无声）。不录任何屏幕，不打开任何人的录制",
+					"Each highlight is a scripted scene in docs/design/surfaces/whats-new-scenes.js. pnpm fe whats-new <version> opens whats-new-media.html in a headless Edge or Chrome, steps each scene frame by frame and writes animated WebP files to apps/desktop-gpui/assets/whats-new/<version>/<n>.webp, matched to the highlights by position. Run it again after any change to a scene. Only our own design pages are drawn: never a screen, never the running app",
+					"每个亮点是 docs/design/surfaces/whats-new-scenes.js 里的一个脚本化场景。pnpm fe whats-new <版本> 在无界面的 Edge 或 Chrome 里打开 whats-new-media.html，逐帧推进每个场景，写出动画 WebP 到 apps/desktop-gpui/assets/whats-new/<版本>/<n>.webp，按顺序对应亮点。场景改了就重跑一次。只渲染我们自己的设计页：不录屏幕，不录运行中的应用",
 				],
 				[
-					"960 × 540, 30 fps, 4 to 6 s loop, at most 600 KB",
-					"960 × 540，30 fps，4 到 6 秒循环，最多 600 KB",
+					"Animated WebP, 800 × 450, 20 fps, a loop of 4 to 6 s that ends where it starts, at most 600 KB per clip. The scene shows icons, shapes, numbers, key glyphs and proper nouns only, so one clip serves both languages",
+					"动画 WebP，800 × 450，20 fps，4 到 6 秒的循环，结尾接得上开头，每段最多 600 KB。场景里只有图标、形状、数字、键帽符号和专有名词，一段短片同时服务两种语言",
 				],
 			],
 			[
-				["Art", "插画"],
+				["Export clip", "导出短片"],
 				[
-					"The change lives in the interface: library, area picker, settings",
-					"改动在界面上：资源库、区域选择、设置",
+					"The change shows only in an exported video: captions, backgrounds, motion blur",
+					"改动只在导出的视频里看得到：字幕、背景、运动模糊",
 				],
 				[
-					"Flat layered SVG drawn from this page's mockup with design tokens, tinted by the theme at runtime, as Zed's announcement illustration is. It moves with the doodle vocabulary the app already has (draw, fade, pop) and the motion tokens",
-					"按这个设计页的样子用设计 token 画的分层扁平 SVG，运行时按主题着色，做法同 Zed 的公告插画。动效沿用应用已有的涂鸦词汇（画出、淡入、弹出）和动效 token",
+					"Build a synthetic project from the fixtures in crates/verify, render it with frameever export, then convert to the same WebP. No screen is recorded and no one's recording is opened",
+					"用 crates/verify 里的 fixture 生成合成项目，用 frameever export 渲染，再转成同样的 WebP。不录任何屏幕，不打开任何人的录制",
 				],
-				["At most 20 KB", "最多 20 KB"],
+				["Same as a clip", "同短片"],
 			],
 			[
 				["Still", "静帧"],
@@ -875,24 +1126,24 @@ const copyWhatsNew = () => {
 					"开了减少动画（Windows 关闭动画效果，macOS 减少动态效果）",
 				],
 				[
-					"A frame from the same export (frameever export-preview), or the art's last frame. A clip shows a Play button over it",
-					"同一次导出里的一帧（frameever export-preview），或插画的最后一帧。短片上面放一个播放按钮",
+					"The first frame of the clip, which every scene is built to make a good picture. A Play button over it plays the clip once",
+					"短片的第一帧，每个场景都按“第一帧本身就是一张好图”来搭。点上面的播放按钮放一遍",
 				],
-				["At most 60 KB", "最多 60 KB"],
+				["Nothing extra to ship", "不用另外打包"],
 			],
 			[
-				["Total", "合计"],
+				["Release", "整版"],
 				[
-					"Only the newest version's media ship; older versions show text in Settings → About",
-					"只打包最新版本的媒体；旧版本在设置 → 关于里只显示文字",
+					"Only the newest version's media ship; older versions show text in Settings → About → Changelog",
+					"只打包最新版本的媒体；旧版本在设置 → 关于 → 更新日志里只显示文字",
 				],
 				[
-					"pnpm fe release checks that each highlight has its media and that the total fits",
-					"pnpm fe release 检查每个亮点都有媒体，合计不超预算",
+					"pnpm fe whats-new deletes every other version's folder. The release check refuses a release whose highlight has no clip or whose clip is over budget",
+					"pnpm fe whats-new 会删掉其他版本的文件夹。发版检查会拒绝亮点没有短片或短片超预算的版本",
 				],
 				[
-					"At most 1.5 MB per release (the assets folder is about 67 MB today)",
-					"每版最多 1.5 MB（现在 assets 文件夹约 67 MB）",
+					"At most five highlights, at most 3 MB per release in total (the assets folder is about 67 MB today)",
+					"最多五个亮点，每版合计最多 3 MB（现在 assets 文件夹约 67 MB）",
 				],
 			],
 		],
@@ -908,8 +1159,8 @@ const copyWhatsNew = () => {
 			[
 				["You pressed Restart to update", "你点了“重启以更新”"],
 				[
-					"After the restart the update window opens once as What's new. Continue, Esc or the close button ends it; the version is saved as seen, on this machine only",
-					"重启后更新窗口以“新内容”打开一次。点“继续”、按 Esc 或关闭按钮结束；这个版本记为已看过，只存在本机",
+					"After the restart the update window opens once as What's new on the first tab. Continue, Esc or the close button ends it; the version is saved as seen, on this machine only",
+					"重启后更新窗口以“新内容”打开一次，停在第一个标签。点“继续”、按 Esc 或关闭按钮结束；这个版本记为已看过，只存在本机",
 				],
 			],
 			[
@@ -918,18 +1169,57 @@ const copyWhatsNew = () => {
 					"FrameEver 开机启动到托盘，或者你自己运行了安装包",
 				],
 				[
-					"Nothing opens. The title bar pill and the tray's first row say What's new until you open it or the next version arrives",
-					"什么都不打开。标题栏标签和托盘第一行显示“新内容”，直到你打开它或下一个版本到来",
+					"Nothing opens. The title bar pill says What's new in <version> and the tray's first row says What's new until you open it or the next version arrives",
+					"什么都不打开。标题栏标签显示“<版本> 新内容”，托盘第一行显示“新内容”，直到你打开它或下一个版本到来",
 				],
 			],
 			[
+				["Playing", "播放中"],
 				[
-					"You skipped versions (1.1.4 to 1.2.0)",
-					"跨了几个版本（1.1.4 到 1.2.0）",
+					"The active tab's animation loops once, its underline fills, then the picture slides to the next tab. After the fifth it goes back to the first",
+					"当前标签的动画播一遍，下划线随之填满，然后画面滑到下一个标签。第五个之后回到第一个",
 				],
+			],
+			[
+				["Pointer over the picture", "鼠标停在画面上"],
 				[
-					"The highlights are the newest version's. All changes lists every version since the last one you saw, newest first",
-					"亮点只显示最新版本的。“全部改动”列出你上次看过之后的每个版本，最新的在前",
+					"The animation and the underline pause; moving away resumes. Over the tabs or the text nothing pauses, so clicking a tab never freezes it",
+					"动画和下划线暂停，移开后继续。鼠标在标签或文字上不暂停，所以点标签不会让画面冻住",
+				],
+			],
+			[
+				["Keyboard focus", "键盘焦点"],
+				[
+					"Tab reaches the tab row and pauses everything while focus is there. ← → switch tabs, wrap around, and move focus with them. After the first manual switch the animation plays again",
+					"Tab 键走到标签行，焦点在那里时一切暂停。← → 切换标签，首尾相接，焦点跟着移动。第一次手动切换之后动画恢复播放",
+				],
+			],
+			[
+				["You click a tab or press ← →", "你点了标签或按了 ← →"],
+				[
+					"The picture slides to it and plays from the start. It keeps looping on that tab and never advances by itself again in this window",
+					"画面滑到它并从头播放。它在这个标签上一直循环，这个窗口里不再自动切换",
+				],
+			],
+			[
+				["Reduced motion", "减少动画"],
+				[
+					"No slide, no autoplay. Each tab shows its first frame with a Play button; Play plays the clip once and returns to the first frame. Tabs switch at once",
+					"不滑动，不自动播放。每个标签显示短片第一帧和一个播放按钮；点播放放一遍，然后回到第一帧。标签直接切换",
+				],
+			],
+			[
+				["Try it", "试试"],
+				[
+					"Shown only for a tab with a clear destination: Blank projects opens Library › New, AI agents opens Settings › Advanced › Command line. The other three need an open project, so the button is left out",
+					"只在目标明确的标签上出现：“空白项目”打开资源库 › 新建，“AI agent”打开设置 › 高级 › 命令行。另外三个需要先打开项目，所以不放按钮",
+				],
+			],
+			[
+				["You skipped versions (1.1.4 to 1.2.0)", "跨了几个版本（1.1.4 到 1.2.0）"],
+				[
+					"The tabs are the newest version's highlights. All changes lists every version since the last one you saw, newest first",
+					"标签是最新版本的亮点。“全部改动”列出你上次看过之后的每个版本，最新的在前",
 				],
 			],
 			[
@@ -937,17 +1227,17 @@ const copyWhatsNew = () => {
 				["The window closes and counts as seen", "窗口关闭，算作已看过"],
 			],
 			[
-				["Reduced motion", "减少动画"],
+				["Opening it again", "再次打开"],
 				[
-					"Stills instead of loops, no auto-advance; a clip plays once when you press Play",
-					"用静帧代替循环，不自动切换；短片点播放才放一遍",
+					"Settings → About → Changelog shows the version list with the newest version's highlights as stills that open this window, and the command palette has What's new",
+					"设置 → 关于 → 更新日志显示版本列表，最新版本的亮点是能打开这个窗口的静帧，命令面板里有“新内容”",
 				],
 			],
 			[
-				["Opening it again", "再次打开"],
+				["A version without a highlights block", "没有亮点块的版本"],
 				[
-					"Settings → About → Changelog shows each version's highlights above its grouped list, and the command palette has What's new",
-					"设置 → 关于 → 更新日志在每个版本的分组列表上方显示亮点，命令面板里有“新内容”",
+					"No What's new window and no pill; the update panel shows the headline and All changes only",
+					"没有“新内容”窗口，也没有标签；更新面板只显示概括句和“全部改动”",
 				],
 			],
 			[
@@ -956,12 +1246,12 @@ const copyWhatsNew = () => {
 			],
 		],
 	);
-	text("t-wn-decide", "Needs your decision", "需要你决定");
+	text("t-wn-decide", "Decided", "已决定");
 	table(
 		"wn-decide",
 		[
 			["Question", "问题"],
-			["Recommended", "建议"],
+			["Decision (owner, 2026-12-09)", "决定（产品负责人，2026-12-09）"],
 		],
 		[
 			[
@@ -970,8 +1260,8 @@ const copyWhatsNew = () => {
 					"英文亮点。更新日志只有中文，所以现在英文界面显示的也是中文说明",
 				],
 				[
-					"Write ### Highlights beside ### 亮点 (three lines per release); the rest stays Chinese",
-					"在 ### 亮点 旁边写 ### Highlights（每版三行），其余仍只写中文",
+					"Write ### Highlights beside ### 亮点 (up to five lines per release, with a headline sentence); the rest stays Chinese, so in the English window All changes lists Chinese lines",
+					"在 ### 亮点 旁边写 ### Highlights（每版最多五行，外加一句概括）；其余仍只写中文，所以英文窗口里“全部改动”显示的是中文",
 				],
 			],
 			[
@@ -987,15 +1277,15 @@ const copyWhatsNew = () => {
 			[
 				["Try it targets", "“试试”打开哪里"],
 				[
-					"One place per highlight (an editor tab, the area picker, a settings group); leave the button out when there is none",
-					"每个亮点一个位置（编辑器的某个标签页、区域选择、某个设置组）；没有就不放按钮",
+					"One place per highlight when it has a clear one (a library menu, a settings group); leave the button out when there is none",
+					"目标明确的亮点给一个位置（资源库菜单、某个设置组）；没有就不放按钮",
 				],
 			],
 			[
-				["Media budget and playback", "媒体预算和播放"],
+				["Media budget and format", "媒体预算和格式"],
 				[
-					"1.5 MB per release, MP4 played by the player the library already uses",
-					"每版 1.5 MB，MP4 用资源库现有的播放器播放",
+					"Animated WebP, 600 KB per clip, 3 MB per release, up to five highlights; GPUI plays animated WebP and the app decodes it with the image crate",
+					"动画 WebP，每段 600 KB，每版 3 MB，最多五个亮点；GPUI 能播放动画 WebP，应用用 image crate 解码",
 				],
 			],
 			[
@@ -1004,8 +1294,8 @@ const copyWhatsNew = () => {
 					"用测试配置录 FrameEver 自己的窗口来做界面短片",
 				],
 				[
-					"No; interface changes get art. Clips come only from exports of synthetic projects",
-					"不录；界面改动用插画。短片只来自合成项目的导出",
+					"No. Interface clips are rendered from our design pages; export clips come only from synthetic projects",
+					"不录。界面短片从设计页渲染；导出短片只来自合成项目",
 				],
 			],
 		],
@@ -1023,28 +1313,41 @@ document.addEventListener("click", (event) => {
 	const wnOption = event.target.closest("[data-wn-tool] [data-v]");
 	if (wnOption) {
 		wn[wnOption.parentElement.dataset.wnTool] = wnOption.dataset.v;
-		wn.playing = false;
-		paintWhatsNew();
+		for (const button of wnOption.parentElement.children)
+			button.classList.toggle("on", button === wnOption);
+		enter(wn.tab, false);
 		return;
 	}
-	const row = event.target.closest("[data-wn-pick]");
-	if (row) {
-		wn.pick = Number(row.dataset.wnPick);
-		wn.advance = "pinned";
-		wn.playing = false;
-		paintWhatsNew();
+	if (event.target.closest("[data-wn-restart]")) {
+		wn.pinned = false;
+		enter(0, false);
+		return;
+	}
+	const tab = event.target.closest("[data-wn-tab]");
+	if (tab) {
+		enter(Number(tab.dataset.wnTab), true);
 		return;
 	}
 	if (event.target.closest("[data-wn-play]")) {
-		wn.playing = true;
-		paintWhatsNew();
+		wn.once = true;
+		wn.progress = 0;
+		syncWindow();
+		post(wn.tab, { cmd: "play", once: true, from: 0 });
 		return;
 	}
 	const all = event.target.closest("[data-wn-all]");
 	if (all) {
-		const key = all.dataset.wnAll === "panel" ? "allPanel" : "allWindow";
-		wn[key] = !wn[key];
-		paintWhatsNew();
+		if (all.dataset.wnAll === "panel") {
+			wn.allPanel = !wn.allPanel;
+			document.getElementById("wn-panel-host").innerHTML = panelBeforeInstall();
+		} else {
+			wn.allWindow = !wn.allWindow;
+			all.classList.toggle("open", wn.allWindow);
+			all.setAttribute("aria-expanded", wn.allWindow);
+			document.querySelector("[data-wn-allhost]").innerHTML = wn.allWindow
+				? allChanges()
+				: "";
+		}
 		return;
 	}
 	const option = event.target.closest("[data-tool] [data-v]");
