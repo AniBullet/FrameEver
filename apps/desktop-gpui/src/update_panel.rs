@@ -106,37 +106,50 @@ pub(crate) fn title_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::
     let Some(indicator) = updates::current_indicator(cx) else {
         return whats_new_pill(theme, cx);
     };
-    let (icon, label, failed): (Option<&str>, SharedString, bool) = match &indicator {
-        Indicator::Available(version) => (
-            Some("icons/download.svg"),
-            t!("{version} available", version = version).into(),
-            false,
-        ),
-        Indicator::Downloading { percent, .. } => (
-            None,
-            match percent {
-                Some(percent) => t!("Downloading {percent}%", percent = percent).into(),
-                None => t!("Downloading…").into(),
-            },
-            false,
-        ),
-        Indicator::Ready(_) => (
-            Some("icons/refresh-cw.svg"),
-            t!("Restart to update").into(),
-            false,
-        ),
-        Indicator::Installing(_) => (None, t!("Installing…").into(), false),
-        Indicator::Failed => (
-            Some("icons/triangle-alert.svg"),
-            t!("Update failed").into(),
-            true,
-        ),
-    };
-    Some(
-        pill_shell(theme, "update-pill", icon, label, failed)
-            .on_click(|_, _, cx| updates::open_panel(cx)),
-    )
+    Some(indicator_pill(theme, &indicator).on_click(|_, _, cx| updates::open_panel(cx)))
 }
+
+fn indicator_pill(theme: Theme, indicator: &Indicator) -> gpui::Stateful<gpui::Div> {
+    let (icon, label, short, failed): (&str, SharedString, Option<SharedString>, bool) =
+        match indicator {
+            Indicator::Available(version) => (
+                "icons/download.svg",
+                t!("{version} available", version = version).into(),
+                None,
+                false,
+            ),
+            Indicator::Downloading { percent, .. } => match percent {
+                Some(percent) => (
+                    "icons/download.svg",
+                    t!("Downloading {percent}%", percent = percent).into(),
+                    Some(format!("{percent}%").into()),
+                    false,
+                ),
+                None => ("icons/download.svg", t!("Downloading…").into(), None, false),
+            },
+            Indicator::Ready(_) => (
+                "icons/refresh-cw.svg",
+                t!("Restart to update").into(),
+                None,
+                false,
+            ),
+            Indicator::Installing(_) => (
+                "icons/refresh-cw.svg",
+                t!("Installing…").into(),
+                None,
+                false,
+            ),
+            Indicator::Failed => (
+                "icons/triangle-alert.svg",
+                t!("Update failed").into(),
+                None,
+                true,
+            ),
+        };
+    pill_shell(theme, "update-pill", Some(icon), label, short, failed)
+}
+
+const PILL_MAX_WIDTH: f32 = 160.;
 
 fn pill_colors(theme: Theme, failed: bool) -> (Hsla, Hsla) {
     if failed {
@@ -157,6 +170,7 @@ fn whats_new_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
                 version = updates::current_version_label()
             )
             .into(),
+            None,
             false,
         )
         .on_click(|_, _, cx| crate::whats_new_window::open(None, cx))
@@ -168,15 +182,21 @@ fn pill_shell(
     id: &'static str,
     icon: Option<&'static str>,
     label: SharedString,
+    short: Option<SharedString>,
     failed: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let (ink, fill) = pill_colors(theme, failed);
+    let hint = label.clone();
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .when(cfg!(target_os = "windows"), |this| this.occlude())
         .tab_index(0)
         .flex()
-        .flex_shrink_0()
+        .min_w(px(22.))
+        .max_w(px(PILL_MAX_WIDTH))
+        .overflow_hidden()
         .items_center()
         .gap(px(6.))
         .h(px(22.))
@@ -190,10 +210,18 @@ fn pill_shell(
         .when(!failed, |this| {
             this.hover(move |style| style.bg(theme.accent))
         })
+        .tooltip(move |_, cx| ui::Tooltip::new(&theme, hint.clone()).view(cx))
+        .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
         .when_some(icon, |this, icon| {
-            this.child(svg().path(icon).size(px(14.)).text_color(ink))
+            this.child(
+                svg()
+                    .path(icon)
+                    .flex_shrink_0()
+                    .size(px(14.))
+                    .text_color(ink),
+            )
         })
-        .child(label)
+        .child(div().min_w_0().truncate().child(short.unwrap_or(label)))
 }
 
 pub struct UpdatePanel {
@@ -796,6 +824,70 @@ impl Render for UpdatePanel {
 #[cfg(test)]
 mod pill_tests {
     use super::*;
+
+    const ROW: f32 = 200.;
+    const ICONS: [&str; 4] = ["icon-0", "icon-1", "icon-2", "icon-3"];
+
+    struct TitleRow(Indicator);
+
+    impl Render for TitleRow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let theme = Theme::dark();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .w(px(ROW))
+                .h(px(40.))
+                .child(div().flex_1().min_w_0())
+                .child(indicator_pill(theme, &self.0).debug_selector(|| "pill".into()))
+                .children(ICONS.map(|id| {
+                    div().debug_selector(move || id.into()).child(
+                        crate::main_window::surfaces::title_icon(theme, id, "icons/x.svg", id),
+                    )
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_update_label_never_pushes_the_title_icons(cx: &mut gpui::TestAppContext) {
+        use gpui::{VisualTestContext, size};
+        let version = semver::Version::new(12, 34, 56);
+        for indicator in [
+            Indicator::Available(version.clone()),
+            Indicator::Downloading {
+                version: version.clone(),
+                percent: Some(100),
+            },
+            Indicator::Downloading {
+                version: version.clone(),
+                percent: None,
+            },
+            Indicator::Ready(version.clone()),
+            Indicator::Installing(version.clone()),
+            Indicator::Failed,
+        ] {
+            let shown = format!("{indicator:?}");
+            let window = cx.open_window(size(px(ROW), px(40.)), move |_, _| TitleRow(indicator));
+            cx.run_until_parked();
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let pill = visual.debug_bounds("pill").unwrap();
+            let first = visual.debug_bounds(ICONS[0]).unwrap();
+            assert!(
+                pill.origin.x + pill.size.width <= first.origin.x,
+                "{shown}: pill overlaps the first icon"
+            );
+            for id in ICONS {
+                let icon = visual.debug_bounds(id).unwrap();
+                assert_eq!(icon.size.width, px(28.), "{shown}: {id} was squeezed");
+                assert!(
+                    icon.origin.x + icon.size.width <= px(ROW),
+                    "{shown}: {id} ends at {:?}, past the row",
+                    icon.origin.x + icon.size.width
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_title_bar_pill_text_reads_on_its_fill_in_both_themes() {

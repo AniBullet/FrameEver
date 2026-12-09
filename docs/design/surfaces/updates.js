@@ -24,11 +24,11 @@ const pill = () => {
 	if (s.state === "available")
 		return `<button class="up-pill">${icon("download", "sm")}${L(`${NEW} available`, `${NEW} 可用`)}</button>`;
 	if (s.state === "downloading")
-		return `<button class="up-pill">${ring(PERCENT)}<span class="tnum">${L(`Downloading ${PERCENT}%`, `正在下载 ${PERCENT}%`)}</span></button>`;
+		return `<button class="up-pill" title="${pick(`Downloading ${PERCENT}%`, `正在下载 ${PERCENT}%`)}">${icon("download", "sm")}<span class="tnum">${PERCENT}%</span></button>`;
 	if (s.state === "ready")
 		return `<button class="up-pill">${icon("refresh-cw", "sm")}${L("Restart to update", "重启以更新")}</button>`;
 	if (s.state === "installing")
-		return `<button class="up-pill">${ring(100)}${L("Installing…", "正在安装…")}</button>`;
+		return `<button class="up-pill">${icon("refresh-cw", "sm")}${L("Installing…", "正在安装…")}</button>`;
 	if (s.state === "failed")
 		return `<button class="up-pill failed">${icon("triangle-alert", "sm")}${L("Update failed", "更新失败")}</button>`;
 	return "";

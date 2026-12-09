@@ -8,7 +8,7 @@
 
 mod recording_options;
 pub mod shell;
-mod surfaces;
+pub(crate) mod surfaces;
 
 use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
 use gpui::{
