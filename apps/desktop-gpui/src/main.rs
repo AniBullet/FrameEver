@@ -21,6 +21,8 @@ mod camera_loading;
 mod camera_picture;
 mod camera_window;
 mod caption_export;
+mod carousel;
+mod changelog;
 mod command_palette;
 mod controls_window;
 mod countdown_window;
@@ -133,6 +135,7 @@ mod ui;
 mod unused_media;
 mod update_panel;
 mod updates;
+mod whats_new_clip;
 mod window_arrange;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};

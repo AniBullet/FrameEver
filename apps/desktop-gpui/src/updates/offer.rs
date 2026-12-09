@@ -97,6 +97,17 @@ pub struct UpdateMemory {
     pub skipped_nightly: Option<String>,
     #[serde(default)]
     pub notified: Option<String>,
+    #[serde(default)]
+    pub whats_new_pending: Option<String>,
+    #[serde(default)]
+    pub whats_new_seen: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhatsNewLaunch {
+    Open,
+    Pill,
+    Nothing,
 }
 
 impl UpdateMemory {
@@ -120,6 +131,43 @@ impl UpdateMemory {
 
     pub(crate) fn was_notified(&self, version: &Version) -> bool {
         self.notified.as_deref() == Some(version.to_string().as_str())
+    }
+
+    pub(crate) fn expect_whats_new(&mut self, version: &Version) {
+        self.whats_new_pending = Some(version.to_string());
+    }
+
+    pub(crate) fn forget_expected_whats_new(&mut self) {
+        self.whats_new_pending = None;
+    }
+
+    pub(crate) fn saw_whats_new(&mut self, version: &Version) {
+        self.whats_new_seen = Some(version.to_string());
+    }
+
+    pub(crate) fn whats_new_seen_for(&self, version: &Version) -> bool {
+        self.whats_new_seen.as_deref() == Some(version.to_string().as_str())
+    }
+
+    pub(crate) fn launch_whats_new(
+        &mut self,
+        current: &Version,
+        has_highlights: bool,
+        onboarded: bool,
+    ) -> WhatsNewLaunch {
+        let expected = self.whats_new_pending.take();
+        if expected.as_deref() == Some(current.to_string().as_str()) {
+            self.saw_whats_new(current);
+            return WhatsNewLaunch::Open;
+        }
+        if self.whats_new_seen_for(current) {
+            return WhatsNewLaunch::Nothing;
+        }
+        if !has_highlights || !onboarded {
+            self.saw_whats_new(current);
+            return WhatsNewLaunch::Nothing;
+        }
+        WhatsNewLaunch::Pill
     }
 }
 
@@ -172,6 +220,95 @@ mod tests {
 
     fn v(value: &str) -> Version {
         Version::parse(value).unwrap()
+    }
+
+    fn memory() -> UpdateMemory {
+        UpdateMemory::default()
+    }
+
+    #[test]
+    fn restart_to_update_opens_whats_new_once_on_the_next_launch() {
+        let mut memory = memory();
+        memory.expect_whats_new(&v("1.2.0"));
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Open
+        );
+        assert_eq!(memory.whats_new_pending, None);
+        assert!(memory.whats_new_seen_for(&v("1.2.0")));
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Nothing
+        );
+    }
+
+    #[test]
+    fn any_other_launch_after_an_update_only_lights_the_pill_until_it_is_opened() {
+        let mut memory = memory();
+        memory.whats_new_seen = Some("1.1.6".into());
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Pill
+        );
+        assert!(!memory.whats_new_seen_for(&v("1.2.0")));
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Pill
+        );
+        memory.saw_whats_new(&v("1.2.0"));
+        assert!(memory.whats_new_seen_for(&v("1.2.0")));
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Nothing
+        );
+    }
+
+    #[test]
+    fn a_first_install_and_a_version_without_highlights_show_nothing() {
+        let mut fresh = memory();
+        assert_eq!(
+            fresh.launch_whats_new(&v("1.2.0"), true, false),
+            WhatsNewLaunch::Nothing
+        );
+        assert!(fresh.whats_new_seen_for(&v("1.2.0")));
+        let mut patch = memory();
+        patch.whats_new_seen = Some("1.2.0".into());
+        assert_eq!(
+            patch.launch_whats_new(&v("1.2.1"), false, true),
+            WhatsNewLaunch::Nothing
+        );
+        assert!(patch.whats_new_seen_for(&v("1.2.1")));
+    }
+
+    #[test]
+    fn a_restart_for_another_version_does_not_open_this_one() {
+        let mut memory = memory();
+        memory.whats_new_seen = Some("1.1.6".into());
+        memory.expect_whats_new(&v("1.3.0"));
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Pill
+        );
+        assert_eq!(memory.whats_new_pending, None);
+    }
+
+    #[test]
+    fn a_failed_install_forgets_the_pending_window() {
+        let mut memory = memory();
+        memory.expect_whats_new(&v("1.2.0"));
+        memory.forget_expected_whats_new();
+        memory.whats_new_seen = Some("1.1.6".into());
+        assert_eq!(
+            memory.launch_whats_new(&v("1.2.0"), true, true),
+            WhatsNewLaunch::Pill
+        );
+    }
+
+    #[test]
+    fn memory_saved_before_whats_new_still_loads() {
+        let memory: UpdateMemory = serde_json::from_str(r#"{"skipped_stable":"1.1.0"}"#).unwrap();
+        assert_eq!(memory.whats_new_pending, None);
+        assert_eq!(memory.whats_new_seen, None);
     }
 
     #[test]

@@ -1,8 +1,55 @@
 #[path = "../../scripts/diagnostic-build.rs"]
 mod diagnostic_build;
 
+fn whats_new_media() {
+    use std::{fmt::Write, fs, path::PathBuf};
+
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let changelog = manifest.join("../../CHANGELOG.md");
+    println!("cargo:rerun-if-changed={}", changelog.display());
+    let version = fs::read_to_string(&changelog)
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("## ["))
+                .and_then(|rest| rest.split_once(']'))
+                .map(|(version, _)| version.to_string())
+        })
+        .unwrap_or_default();
+    let folder = manifest.join("assets").join("whats-new").join(&version);
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("assets").join("whats-new").display()
+    );
+    let mut clips: Vec<(u32, PathBuf)> = fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let position = path.file_stem()?.to_str()?.parse::<u32>().ok()?;
+            (path.extension()? == "webp").then_some((position, path))
+        })
+        .collect();
+    clips.sort();
+    let mut source = String::new();
+    writeln!(source, "pub(crate) const VERSION: &str = {version:?};").expect("write to a string");
+    writeln!(source, "pub(crate) const CLIPS: &[&[u8]] = &[").expect("write to a string");
+    for (_, path) in &clips {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let path = path
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        writeln!(source, "    include_bytes!({path:?}),").expect("write to a string");
+    }
+    writeln!(source, "];").expect("write to a string");
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("out dir")).join("whats_new_media.rs");
+    fs::write(out, source).expect("write whats_new_media.rs");
+}
+
 fn main() {
     diagnostic_build::emit();
+    whats_new_media();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/exception_guard.m");
         cc::Build::new()
