@@ -396,16 +396,15 @@ fn recording_finished_context(
                 })
         });
 
-    if let Ok(meta) = frameever_project::RecordingMeta::load_for_project(project_path) {
-        if needs_duration
-            && let Some(studio) = meta.studio_meta()
-            && let Ok(recordings) =
-                frameever_rendering::ProjectRecordingsMeta::new(&project_path.to_path_buf(), studio)
-        {
-            let duration = recordings.duration();
-            if duration > 0.0 {
-                ctx = ctx.with_duration(duration);
-            }
+    if needs_duration
+        && let Ok(meta) = frameever_project::RecordingMeta::load_for_project(project_path)
+        && let Some(studio) = meta.studio_meta()
+        && let Ok(recordings) =
+            frameever_rendering::ProjectRecordingsMeta::new(&project_path.to_path_buf(), studio)
+    {
+        let duration = recordings.duration();
+        if duration > 0.0 {
+            ctx = ctx.with_duration(duration);
         }
     }
     ctx

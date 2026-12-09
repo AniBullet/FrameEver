@@ -56,7 +56,7 @@ impl ComparisonClip {
     }
 
     pub fn source_time_at(&self, time: f64) -> Option<f64> {
-        (time >= self.start && time < self.end()).then(|| self.trim_start + (time - self.start))
+        (time >= self.start && time < self.end()).then_some(self.trim_start + (time - self.start))
     }
 }
 
@@ -311,7 +311,12 @@ fn panes_for(
             let comparison = [first + gap, top, right, bottom];
             (
                 PaneSpec::filling(main, main, main_aspect, &framing.main),
-                PaneSpec::filling(comparison, comparison, comparison_aspect, &framing.comparison),
+                PaneSpec::filling(
+                    comparison,
+                    comparison,
+                    comparison_aspect,
+                    &framing.comparison,
+                ),
             )
         }
         ComparisonLayoutKind::TopBottom => {
@@ -320,7 +325,12 @@ fn panes_for(
             let comparison = [left, first + gap, right, bottom];
             (
                 PaneSpec::filling(main, main, main_aspect, &framing.main),
-                PaneSpec::filling(comparison, comparison, comparison_aspect, &framing.comparison),
+                PaneSpec::filling(
+                    comparison,
+                    comparison,
+                    comparison_aspect,
+                    &framing.comparison,
+                ),
             )
         }
         ComparisonLayoutKind::PictureInPicture => {
@@ -345,10 +355,15 @@ fn panes_for(
         }
         ComparisonLayoutKind::Wipe => {
             let split = left + width * state.divider;
-            let mut main = PaneSpec::filling([left, top, split, bottom], full, main_aspect, &framing.main);
+            let mut main =
+                PaneSpec::filling([left, top, split, bottom], full, main_aspect, &framing.main);
             main.corners = [1.0, 0.0, 1.0, 0.0];
-            let mut comparison =
-                PaneSpec::filling([split, top, right, bottom], full, comparison_aspect, &framing.comparison);
+            let mut comparison = PaneSpec::filling(
+                [split, top, right, bottom],
+                full,
+                comparison_aspect,
+                &framing.comparison,
+            );
             comparison.corners = [0.0, 1.0, 0.0, 1.0];
             (main, comparison)
         }
@@ -1111,9 +1126,18 @@ mod tests {
 
     #[test]
     fn panning_moves_the_picture_with_the_pointer_and_stops_at_the_edge() {
-        let right = plan_with(&framed(zoomed(2.0, 1.0, 0.0), Framing::default()), &geometry());
-        let left = plan_with(&framed(zoomed(2.0, -1.0, 0.0), Framing::default()), &geometry());
-        let plain = plan_with(&framed(zoomed(2.0, 0.0, 0.0), Framing::default()), &geometry());
+        let right = plan_with(
+            &framed(zoomed(2.0, 1.0, 0.0), Framing::default()),
+            &geometry(),
+        );
+        let left = plan_with(
+            &framed(zoomed(2.0, -1.0, 0.0), Framing::default()),
+            &geometry(),
+        );
+        let plain = plan_with(
+            &framed(zoomed(2.0, 0.0, 0.0), Framing::default()),
+            &geometry(),
+        );
         assert!(right.main.crop[0] < plain.main.crop[0]);
         assert!(left.main.crop[2] > plain.main.crop[2]);
         assert!(left.main.crop[2] <= 1.001);
@@ -1131,7 +1155,10 @@ mod tests {
         let crop = right.comparison.unwrap().pane.crop;
         assert!(close(crop[0], 0.0) && close(crop[1], 0.0), "{crop:?}");
         assert!(close(crop[2], 0.5) && close(crop[3], 0.5), "{crop:?}");
-        let left = plan_with(&framed(Framing::default(), zoomed(2.0, -1.0, -1.0)), &source);
+        let left = plan_with(
+            &framed(Framing::default(), zoomed(2.0, -1.0, -1.0)),
+            &source,
+        );
         let crop = left.comparison.unwrap().pane.crop;
         assert!(close(crop[2], 1.0) && close(crop[3], 1.0), "{crop:?}");
     }
@@ -1149,14 +1176,29 @@ mod tests {
 
     #[test]
     fn zoom_and_pan_outside_their_range_are_held_inside_it() {
-        let wild = plan_with(&framed(zoomed(9.0, 5.0, -7.0), Framing::default()), &geometry());
-        let held = plan_with(&framed(zoomed(3.0, 1.0, -1.0), Framing::default()), &geometry());
+        let wild = plan_with(
+            &framed(zoomed(9.0, 5.0, -7.0), Framing::default()),
+            &geometry(),
+        );
+        let held = plan_with(
+            &framed(zoomed(3.0, 1.0, -1.0), Framing::default()),
+            &geometry(),
+        );
         assert_eq!(wild.main.crop, held.main.crop);
-        let under = plan_with(&framed(zoomed(0.2, 0.0, 0.0), Framing::default()), &geometry());
-        let one = plan_with(&framed(zoomed(1.0, 0.0, 0.0), Framing::default()), &geometry());
+        let under = plan_with(
+            &framed(zoomed(0.2, 0.0, 0.0), Framing::default()),
+            &geometry(),
+        );
+        let one = plan_with(
+            &framed(zoomed(1.0, 0.0, 0.0), Framing::default()),
+            &geometry(),
+        );
         assert_eq!(under.main.crop, one.main.crop);
         let broken = plan_with(
-            &framed(zoomed(f64::NAN, f64::INFINITY, f64::NAN), Framing::default()),
+            &framed(
+                zoomed(f64::NAN, f64::INFINITY, f64::NAN),
+                Framing::default(),
+            ),
             &geometry(),
         );
         assert_eq!(broken.main.crop, one.main.crop);
@@ -1171,7 +1213,11 @@ mod tests {
         let track = framed(Framing::default(), fitted(1.0));
         let plan = plan_with(&track, &wide);
         let pane = plan.comparison.unwrap().pane;
-        assert!(rect_close(pane.crop, [0.0, 0.0, 1.0, 1.0]), "{:?}", pane.crop);
+        assert!(
+            rect_close(pane.crop, [0.0, 0.0, 1.0, 1.0]),
+            "{:?}",
+            pane.crop
+        );
         let window = plan.comparison_bounds;
         let half = (1920.0 - GAP) / 2.0;
         assert!(close(window[0], half + GAP) && close(window[2], 1920.0));
@@ -1234,7 +1280,11 @@ mod tests {
             ..Default::default()
         };
         let plan = plan_with(&track, &geometry());
-        assert!(rect_close(plan.main.crop, [0.25, 0.25, 0.5, 0.75]), "{:?}", plan.main.crop);
+        assert!(
+            rect_close(plan.main.crop, [0.25, 0.25, 0.5, 0.75]),
+            "{:?}",
+            plan.main.crop
+        );
         assert!(rect_close(
             plan.comparison.unwrap().pane.crop,
             [0.5, 0.25, 0.75, 0.75]
@@ -1255,18 +1305,29 @@ mod tests {
         .unwrap();
         let without = plan_with(&track, &geometry());
         let width = without.main.crop[2] - without.main.crop[0];
-        assert!(close(with_view.main.crop[2] - with_view.main.crop[0], width / 2.0));
+        assert!(close(
+            with_view.main.crop[2] - with_view.main.crop[0],
+            width / 2.0
+        ));
     }
 
     #[test]
     fn framing_is_only_written_once_it_differs_from_the_default() {
         let plain = ComparisonTrack::default();
-        assert!(serde_json::to_value(&plain).unwrap().get("framing").is_none());
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("framing")
+                .is_none()
+        );
         let track = framed(Framing::default(), zoomed(1.5, 0.25, -0.5));
         let value = serde_json::to_value(&track).unwrap();
         assert_eq!(value["framing"]["comparison"]["zoom"], 1.5);
         assert!(value["framing"].get("main").is_some());
-        assert_eq!(serde_json::from_value::<ComparisonTrack>(value).unwrap(), track);
+        assert_eq!(
+            serde_json::from_value::<ComparisonTrack>(value).unwrap(),
+            track
+        );
         let fit: ComparisonTrack = serde_json::from_value(serde_json::json!({
             "clips": [],
             "framing": { "main": { "fit": "fit" } }
@@ -1358,7 +1419,10 @@ mod tests {
         track.audio.main_muted = true;
         let value = serde_json::to_value(&track).unwrap();
         assert_eq!(value["audio"]["comparisonMuted"], false);
-        assert_eq!(serde_json::from_value::<ComparisonTrack>(value).unwrap(), track);
+        assert_eq!(
+            serde_json::from_value::<ComparisonTrack>(value).unwrap(),
+            track
+        );
         let old: ComparisonTrack =
             serde_json::from_value(serde_json::json!({ "clips": [] })).unwrap();
         assert!(old.audio.comparison_muted);
@@ -1368,7 +1432,10 @@ mod tests {
     fn a_point_belongs_to_the_half_whose_window_holds_it() {
         let plan = plan_with(&framed(Framing::default(), Framing::default()), &geometry());
         assert_eq!(plan.panes.hit(100.0, 500.0), Some(ComparisonHalf::Main));
-        assert_eq!(plan.panes.hit(1800.0, 500.0), Some(ComparisonHalf::Comparison));
+        assert_eq!(
+            plan.panes.hit(1800.0, 500.0),
+            Some(ComparisonHalf::Comparison)
+        );
         assert_eq!(plan.panes.hit(960.0, 500.0), None);
         assert_eq!(plan.panes.hit(-5.0, 500.0), None);
     }
@@ -1385,7 +1452,10 @@ mod tests {
         let plan = plan_with(&track, &geometry());
         let inset = plan.comparison_bounds;
         let inside = ((inset[0] + inset[2]) / 2.0, (inset[1] + inset[3]) / 2.0);
-        assert_eq!(plan.panes.hit(inside.0, inside.1), Some(ComparisonHalf::Comparison));
+        assert_eq!(
+            plan.panes.hit(inside.0, inside.1),
+            Some(ComparisonHalf::Comparison)
+        );
         assert_eq!(plan.panes.hit(10.0, 540.0), Some(ComparisonHalf::Main));
     }
 

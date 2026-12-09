@@ -74,7 +74,11 @@ impl Framing {
     }
 
     fn held_zoom(&self) -> f64 {
-        let zoom = if self.zoom.is_finite() { self.zoom } else { 1.0 };
+        let zoom = if self.zoom.is_finite() {
+            self.zoom
+        } else {
+            1.0
+        };
         zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1)
     }
 
