@@ -153,21 +153,19 @@ const warnBtn = (s) =>
 		: "";
 
 const inputOn = (mode) => (mode === "instant" ? opt.input : opt.keys);
-const inputTitle = (mode, running) => {
+const inputTitle = (mode) => {
 	const state = inputOn(mode) ? pick("On", "开") : pick("Off", "关闭");
 	const name =
 		mode === "instant"
 			? pick("Show input", "显示操作")
-			: running
-				? pick("Record input (next recording)", "记录操作输入（下次录制）")
-				: pick("Record input", "记录操作输入");
+			: pick("Record input", "记录操作输入");
 	return `${name}: ${state}`;
 };
 const inputBtn = (s) =>
 	btn(
 		"input",
 		icon("keyboard"),
-		inputTitle(s.mode, true),
+		inputTitle(s.mode),
 		inputOn(s.mode) ? "on" : "",
 		busy(s) ? "disabled" : "",
 	);
@@ -505,7 +503,7 @@ const renderOptions = () => {
 	const start = L("Start recording", "开始录制");
 	const shotTitle = pick("Screenshot this display", "截取这个显示器");
 	const inputKey = mode === "instant" ? "input" : "keys";
-	const inputSwitch = `<button class="rb-btn sum-input ${inputOn(mode) ? "on" : ""}" data-o="${inputKey}" role="switch" aria-checked="${inputOn(mode)}" title="${inputTitle(mode, false)}" aria-label="${inputTitle(mode, false)}">${icon("keyboard")}</button>`;
+	const inputSwitch = `<button class="rb-btn sum-input ${inputOn(mode) ? "on" : ""}" data-o="${inputKey}" role="switch" aria-checked="${inputOn(mode)}" title="${inputTitle(mode)}" aria-label="${inputTitle(mode)}">${icon("keyboard")}</button>`;
 	const middle = `<button class="sum ${open ? "on" : ""}" data-opt="toggle" title="${pick("Recording options", "录制选项")}">${icon("sliders-horizontal")}${summaryState()}<span class="sum-tip">${summary()}</span></button>${inputSwitch}<span class="grow"></span>`;
 	document.getElementById("opt-stage").innerHTML =
 		`<div class="win" style="height:386px">
@@ -554,8 +552,8 @@ const copy = () => {
 		],
 		"t-states": ["Every state", "所有状态"],
 		"l-states": [
-			"These follow the mode chosen above. Stop is the bar's one solid blue button, with the app icon's white ring and navy gap around a red square, so it pairs with Start recording. Red appears on the recording dot, Stop's square, muted, Delete and errors. Amber means paused or a warning. Green means the microphone is live. Studio shows a level only, because its microphone is an editable track and muted spans would bake in silence. Instant can mute. Studio adds a flag after Delete that drops a chapter mark at the current recorded time; the marks in this take are counted on its corner, it lights for a moment after each one, and Settings → General can play a quiet sound. The keyboard button after Draw is the input display switch. It lights while on and its tooltip names the state. In Instant it shows or hides the keys and mouse in the video from that moment on, even if the recording started with it off (Windows). In Studio the keys were either recorded or not when the recording started, so the button flips Record input for the next recording and its tooltip says so. Either way the choice is saved and the next recording starts with it, and the same button sits in the compact window's footer for choosing before you start. Everything else is the same in both modes.",
-			"这些状态跟随上面选的模式。停止是控制条上唯一的实色蓝按钮，用应用图标的白环和海军蓝间隙托住红方块，和开始录制成一对。红色用在录制点、停止的方块、静音、删除和错误上。琥珀色表示暂停或警告。绿色表示麦克风正在收音。工作室只显示音量，因为麦克风是可编辑的轨道，中途静音会把静音写死。即时可以静音。工作室在删除后面多一个旗子，在当前录制时间打一个章节标记；角上数着这次录制的标记数，每打一个会亮一下，设置 → 通用里可以开一声轻提示音。录制条上画笔后面的键盘按钮是操作显示开关：开着时亮起，提示里写明当前状态。即时模式下，点它立刻在视频里显示或隐藏按键和鼠标，即使开始录制时是关着的（Windows）。工作室模式下，按键在开始录制时就已决定是否记录，所以这个按钮改的是下次录制的“记录操作输入”，提示里也这样写。无论哪种，选择都会保存，下次录制沿用；紧凑窗口底栏有同样的按钮，开始前就能选。其余两种模式相同。",
+			"These follow the mode chosen above. Stop is the bar's one solid blue button, with the app icon's white ring and navy gap around a red square, so it pairs with Start recording. Red appears on the recording dot, Stop's square, muted, Delete and errors. Amber means paused or a warning. Green means the microphone is live. Studio shows a level only, because its microphone is an editable track and muted spans would bake in silence. Instant can mute. Studio adds a flag after Delete that drops a chapter mark at the current recorded time; the marks in this take are counted on its corner, it lights for a moment after each one, and Settings → General can play a quiet sound. The keyboard button after Draw is the input display switch. It lights while on and its tooltip names the state. In Instant it shows or hides the keys and mouse in the video from that moment on, even if the recording started with it off (Windows). In Studio it starts or stops saving the keys and clicks into the project from that moment, even if the recording started with it off; what is pressed while it is off is never stored, so a password can be typed in peace, and the editor's key layer shows only the spans that were on. Either way the choice is saved and the next recording starts with it, and the same button sits in the compact window's footer for choosing before you start. Everything else is the same in both modes.",
+			"这些状态跟随上面选的模式。停止是控制条上唯一的实色蓝按钮，用应用图标的白环和海军蓝间隙托住红方块，和开始录制成一对。红色用在录制点、停止的方块、静音、删除和错误上。琥珀色表示暂停或警告。绿色表示麦克风正在收音。工作室只显示音量，因为麦克风是可编辑的轨道，中途静音会把静音写死。即时可以静音。工作室在删除后面多一个旗子，在当前录制时间打一个章节标记；角上数着这次录制的标记数，每打一个会亮一下，设置 → 通用里可以开一声轻提示音。录制条上画笔后面的键盘按钮是操作显示开关：开着时亮起，提示里写明当前状态。即时模式下，点它立刻在视频里显示或隐藏按键和鼠标，即使开始录制时是关着的（Windows）。工作室模式下，点它从这一刻起开始或停止把按键和点击存进项目，即使开始录制时是关着的；关着的时候按下的键不会被存下来，输入密码也放心，编辑器里的按键层只显示开着的那几段。无论哪种，选择都会保存，下次录制沿用；紧凑窗口底栏有同样的按钮，开始前就能选。其余两种模式相同。",
 		],
 		"t-options": ["Recording options before you start", "开始前的录制选项"],
 		"l-options": [

@@ -466,7 +466,7 @@ impl MainWindow {
         let theme = self.theme;
         let mode = recording_mode_for(self.mode);
         let shown = settings.input_shown(mode);
-        let label = crate::session::input_switch_label(mode, shown, false);
+        let label = crate::session::input_switch_label(mode, shown);
         let tooltip = label.clone();
         focus_ring(
             div()

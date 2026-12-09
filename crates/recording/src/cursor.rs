@@ -223,10 +223,14 @@ impl IncrementalSnapshot {
         if let (Some(path), Some((moves, clicks))) = (&outputs.cursor, &self.cursor) {
             flush_cursor_data(path, moves, clicks);
         }
-        if let (Some(path), Some(presses)) = (&outputs.keyboard, &self.keyboard) {
+        if let (Some(path), Some(presses)) = (&outputs.keyboard, &self.keyboard)
+            && !presses.is_empty()
+        {
             flush_keyboard_data(path, presses);
         }
-        if let (Some(path), Some(events)) = (&outputs.input, self.input) {
+        if let (Some(path), Some(events)) = (&outputs.input, self.input)
+            && !events.is_empty()
+        {
             flush_input_data(path, events);
         }
     }
@@ -600,9 +604,9 @@ pub fn spawn_cursor_recorder(
             let mouse_take = mouse_events.take();
             let mouse_state = device_state.get_mouse();
 
-            if let Some(take) =
-                input_take.get_or_insert_with(|| InputReader::new(&input).map(InputTake::new))
-            {
+            if let Some(take) = input_take.get_or_insert_with(|| {
+                InputReader::new(&input).map(|reader| InputTake::gated(reader, input.gate.clone()))
+            }) {
                 take.tick(
                     elapsed,
                     device_state.get_keys(),
@@ -2375,6 +2379,7 @@ mod stop_cut_input_tests {
             crate::input_reader::InputCapture {
                 record: true,
                 target_window: None,
+                gate: Default::default(),
             },
         )
     }

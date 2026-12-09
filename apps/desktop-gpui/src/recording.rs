@@ -671,6 +671,13 @@ impl ActiveRecording {
         }
     }
 
+    pub fn studio_input_gate(&self) -> Option<frameever_recording::input_reader::InputGate> {
+        match &self.handle {
+            Handle::Studio(handle) => Some(handle.input_gate()),
+            Handle::Instant(_) => None,
+        }
+    }
+
     fn microphone_switch(&self) -> Option<frameever_recording::sources::MicrophoneSwitch> {
         match &self.handle {
             Handle::Studio(_) => None,

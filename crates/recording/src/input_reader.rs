@@ -9,12 +9,42 @@ use frameever_project::{
     KeyPressEvent,
     input_display::{GamepadSnapshot, InputEvent, InputEventKind, key_code},
 };
-use std::time::Instant;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+#[derive(Clone, Debug)]
+pub struct InputGate(Arc<AtomicBool>);
+
+impl InputGate {
+    pub fn new(on: bool) -> Self {
+        Self(Arc::new(AtomicBool::new(on)))
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, on: bool) {
+        self.0.store(on, Ordering::Relaxed);
+    }
+}
+
+impl Default for InputGate {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct InputCapture {
     pub record: bool,
     pub target_window: Option<scap_targets::WindowId>,
+    pub gate: InputGate,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -274,14 +304,22 @@ pub struct InputReader {
 
 pub struct InputTake {
     reader: InputReader,
+    gate: InputGate,
+    skipped: bool,
     keys: Vec<device_query::Keycode>,
     sample: Option<InputSample>,
 }
 
 impl InputTake {
     pub fn new(reader: InputReader) -> Self {
+        Self::gated(reader, InputGate::default())
+    }
+
+    pub fn gated(reader: InputReader, gate: InputGate) -> Self {
         Self {
             reader,
+            gate,
+            skipped: false,
             keys: Vec::new(),
             sample: None,
         }
@@ -296,6 +334,13 @@ impl InputTake {
         presses: &mut Vec<KeyPressEvent>,
     ) {
         let mut sample = self.reader.sample(buttons);
+        if !self.gate.is_on() {
+            self.skipped = true;
+            self.sample = None;
+            self.keys = keys;
+            return;
+        }
+        let since = if self.skipped { time_ms } else { 0.0 };
         match &self.sample {
             Some(previous) => {
                 push_input_changes(previous, &sample, time_ms, events);
@@ -307,11 +352,11 @@ impl InputTake {
                     keys.iter()
                         .filter_map(|key| key_code(&crate::cursor::keycode_to_string(key).1))
                         .map(|code| InputEvent {
-                            time_ms: 0.0,
+                            time_ms: since,
                             kind: InputEventKind::HeldKey(code),
                         }),
                 );
-                push_input_changes(&InputSample::default(), &sample, 0.0, events);
+                push_input_changes(&InputSample::default(), &sample, since, events);
             }
         }
         sample.wheel_steps.clear();
@@ -393,6 +438,10 @@ mod tests {
     use super::*;
     use crate::mouse_hub::testing::ScriptedHub;
     use device_query::Keycode;
+    use frameever_project::{
+        KeyboardEvents,
+        input_display::{Input, InputEvents, InputRecord},
+    };
 
     fn scripted_reader(hub: &ScriptedHub) -> InputReader {
         InputReader {
@@ -922,6 +971,167 @@ mod tests {
         assert_eq!(
             clicks_of(&track.follow(events.take(), &buttons(&[]))),
             vec![(2, true, true), (2, false, true)]
+        );
+    }
+
+    fn gated_take(gate: &InputGate) -> InputTake {
+        gated_take_on(&ScriptedHub::new(), gate)
+    }
+
+    fn gated_take_on(hub: &ScriptedHub, gate: &InputGate) -> InputTake {
+        let reader = scripted_reader(hub).with_gamepads(GamepadWatch::new(
+            crate::gamepad::testing::Scripted::default(),
+        ));
+        InputTake::gated(reader, gate.clone())
+    }
+
+    fn record_of(events: Vec<InputEvent>, presses: Vec<KeyPressEvent>) -> InputRecord {
+        InputRecord::from_events(&KeyboardEvents { presses }, &InputEvents { events })
+    }
+
+    fn keys_held(record: &InputRecord, time_ms: f64) -> Vec<Input> {
+        record.state_at(time_ms).held().collect()
+    }
+
+    #[test]
+    fn keys_pressed_while_the_gate_is_off_are_not_recorded_and_later_ones_are() {
+        let gate = InputGate::new(true);
+        let mut take = gated_take(&gate);
+        let mut events = Vec::new();
+        let mut presses = Vec::new();
+        let idle = [false; 6];
+
+        take.tick(0.0, Vec::new(), &idle, &mut events, &mut presses);
+        take.tick(16.0, vec![Keycode::A], &idle, &mut events, &mut presses);
+        take.tick(32.0, Vec::new(), &idle, &mut events, &mut presses);
+
+        gate.set(false);
+        take.tick(48.0, vec![Keycode::P], &idle, &mut events, &mut presses);
+        take.tick(
+            64.0,
+            vec![Keycode::P, Keycode::W],
+            &idle,
+            &mut events,
+            &mut presses,
+        );
+        take.tick(80.0, Vec::new(), &idle, &mut events, &mut presses);
+
+        gate.set(true);
+        take.tick(96.0, Vec::new(), &idle, &mut events, &mut presses);
+        take.tick(112.0, vec![Keycode::B], &idle, &mut events, &mut presses);
+        take.tick(128.0, Vec::new(), &idle, &mut events, &mut presses);
+
+        assert_eq!(
+            presses
+                .iter()
+                .map(|press| (press.key_code.as_str(), press.time_ms, press.down))
+                .collect::<Vec<_>>(),
+            vec![
+                ("A", 16.0, true),
+                ("A", 32.0, false),
+                ("B", 112.0, true),
+                ("B", 128.0, false),
+            ]
+        );
+        let record = record_of(events, presses);
+        assert_eq!(keys_held(&record, 20.0), vec![Input::Key(0x41)]);
+        assert!(keys_held(&record, 70.0).is_empty());
+        assert_eq!(keys_held(&record, 115.0), vec![Input::Key(0x42)]);
+    }
+
+    #[test]
+    fn mouse_buttons_pressed_while_the_gate_is_off_are_not_recorded() {
+        let gate = InputGate::new(true);
+        let hub = ScriptedHub::new();
+        let mut take = gated_take_on(&hub, &gate);
+        let mut events = Vec::new();
+        let mut presses = Vec::new();
+        let idle = [false; 6];
+
+        take.tick(0.0, Vec::new(), &idle, &mut events, &mut presses);
+        gate.set(false);
+        hub.press(Instant::now(), 2, true);
+        take.tick(16.0, Vec::new(), &idle, &mut events, &mut presses);
+        hub.press(Instant::now(), 2, false);
+        take.tick(32.0, Vec::new(), &idle, &mut events, &mut presses);
+        gate.set(true);
+        hub.press(Instant::now(), 2, true);
+        take.tick(48.0, Vec::new(), &idle, &mut events, &mut presses);
+        hub.press(Instant::now(), 2, false);
+        take.tick(64.0, Vec::new(), &idle, &mut events, &mut presses);
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event.kind {
+                    InputEventKind::MouseButton { button, down } => {
+                        Some((event.time_ms, button, down))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![(48.0, 2, true), (64.0, 2, false)]
+        );
+    }
+
+    #[test]
+    fn a_take_that_starts_off_records_from_the_moment_the_gate_turns_on() {
+        let gate = InputGate::new(false);
+        let mut take = gated_take(&gate);
+        let mut events = Vec::new();
+        let mut presses = Vec::new();
+        let idle = [false; 6];
+
+        take.tick(0.0, vec![Keycode::P], &idle, &mut events, &mut presses);
+        take.tick(16.0, Vec::new(), &idle, &mut events, &mut presses);
+        take.tick(2000.0, Vec::new(), &idle, &mut events, &mut presses);
+        assert!(events.is_empty() && presses.is_empty());
+
+        gate.set(true);
+        take.tick(2016.0, vec![Keycode::W], &idle, &mut events, &mut presses);
+        take.tick(2032.0, vec![Keycode::W], &idle, &mut events, &mut presses);
+        take.tick(2048.0, Vec::new(), &idle, &mut events, &mut presses);
+
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.time_ms, event.kind))
+                .collect::<Vec<_>>(),
+            vec![(2016.0, InputEventKind::HeldKey(0x57))]
+        );
+        assert_eq!(
+            presses
+                .iter()
+                .map(|press| (press.key_code.as_str(), press.time_ms, press.down))
+                .collect::<Vec<_>>(),
+            vec![("W", 2048.0, false)]
+        );
+        let record = record_of(events, presses);
+        assert!(keys_held(&record, 1000.0).is_empty());
+        assert_eq!(keys_held(&record, 2040.0), vec![Input::Key(0x57)]);
+    }
+
+    #[test]
+    fn a_take_that_stays_on_keeps_what_was_held_at_its_start_at_time_zero() {
+        let gate = InputGate::new(true);
+        let mut take = gated_take(&gate);
+        let mut events = Vec::new();
+        let mut presses = Vec::new();
+
+        take.tick(
+            40.0,
+            vec![Keycode::W],
+            &[false; 6],
+            &mut events,
+            &mut presses,
+        );
+
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.time_ms, event.kind))
+                .collect::<Vec<_>>(),
+            vec![(0.0, InputEventKind::HeldKey(0x57))]
         );
     }
 }

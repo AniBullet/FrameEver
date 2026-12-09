@@ -17,6 +17,7 @@ use crate::{
     },
     feeds::{camera::CameraFeedLock, microphone::MicrophoneFeedLock},
     ffmpeg::{FragmentedAudioMuxer, FragmentedAudioMuxerConfig, OggMuxer},
+    input_reader::InputGate,
     output_pipeline::{
         AudioAnchor, AudioGapSummary, DoneFut, FinishedOutputPipeline, NoVideoFramesCaptured,
         OutputPipeline, OutputPipelineStopOutcome, PipelineDoneError,
@@ -521,7 +522,7 @@ pub struct ActorHandle {
     actor_ref: kameo::actor::ActorRef<Actor>,
     pub capture_target: screen_capture::ScreenCaptureTarget,
     done_fut: DoneFut,
-    // pub bounds: Bounds,
+    input_gate: InputGate,
 }
 
 #[derive(kameo::Actor)]
@@ -1911,6 +1912,10 @@ struct CursorPipeline {
 }
 
 impl ActorHandle {
+    pub fn input_gate(&self) -> InputGate {
+        self.input_gate.clone()
+    }
+
     pub async fn stop(&self) -> anyhow::Result<CompletedRecording> {
         self.stop_with_outcome()
             .await
@@ -2119,7 +2124,7 @@ pub struct ActorBuilder {
     mic_feed: Option<Arc<MicrophoneFeedLock>>,
     camera_feed: Option<Arc<CameraFeedLock>>,
     custom_cursor: bool,
-    keyboard_capture: bool,
+    input_gate: InputGate,
     fragmented: bool,
     use_oop_muxer: bool,
     max_fps: u32,
@@ -2142,7 +2147,7 @@ impl ActorBuilder {
             mic_feed: None,
             camera_feed: None,
             custom_cursor: false,
-            keyboard_capture: true,
+            input_gate: InputGate::default(),
             fragmented: true,
             use_oop_muxer: false,
             max_fps: 60,
@@ -2195,8 +2200,8 @@ impl ActorBuilder {
         self
     }
 
-    pub fn with_keyboard_capture(mut self, keyboard_capture: bool) -> Self {
-        self.keyboard_capture = keyboard_capture;
+    pub fn with_keyboard_capture(self, keyboard_capture: bool) -> Self {
+        self.input_gate.set(keyboard_capture);
         self
     }
 
@@ -2266,7 +2271,7 @@ impl ActorBuilder {
                 excluded_windows: self.excluded_windows,
             },
             self.custom_cursor && !audio_only,
-            self.keyboard_capture && !audio_only,
+            self.input_gate,
             self.fragmented || audio_only,
             self.use_oop_muxer && !audio_only,
             self.max_fps,
@@ -2310,7 +2315,7 @@ async fn spawn_studio_recording_actor(
     recording_dir: PathBuf,
     base_inputs: RecordingBaseInputs,
     custom_cursor_capture: bool,
-    keyboard_capture: bool,
+    input_gate: InputGate,
     fragmented: bool,
     use_oop_muxer: bool,
     max_fps: u32,
@@ -2391,7 +2396,7 @@ async fn spawn_studio_recording_actor(
         cursors_dir,
         base_inputs.clone(),
         custom_cursor_capture,
-        keyboard_capture,
+        input_gate.clone(),
         fragmented,
         use_oop_muxer,
         max_fps,
@@ -2465,6 +2470,7 @@ async fn spawn_studio_recording_actor(
         actor_ref,
         capture_target: base_inputs.capture_target,
         done_fut,
+        input_gate,
     })
 }
 
@@ -3064,7 +3070,7 @@ struct SegmentPipelineFactory {
     cursors_dir: PathBuf,
     base_inputs: RecordingBaseInputs,
     custom_cursor_capture: bool,
-    keyboard_capture: bool,
+    input_gate: InputGate,
     fragmented: bool,
     use_oop_muxer: bool,
     max_fps: u32,
@@ -3087,7 +3093,7 @@ impl SegmentPipelineFactory {
         cursors_dir: PathBuf,
         base_inputs: RecordingBaseInputs,
         custom_cursor_capture: bool,
-        keyboard_capture: bool,
+        input_gate: InputGate,
         fragmented: bool,
         use_oop_muxer: bool,
         max_fps: u32,
@@ -3102,7 +3108,7 @@ impl SegmentPipelineFactory {
             cursors_dir,
             base_inputs,
             custom_cursor_capture,
-            keyboard_capture,
+            input_gate,
             fragmented,
             use_oop_muxer,
             max_fps,
@@ -3139,7 +3145,7 @@ impl SegmentPipelineFactory {
                 cursors,
                 next_cursors_id,
                 self.custom_cursor_capture,
-                self.keyboard_capture,
+                self.input_gate.clone(),
                 self.fragmented,
                 self.use_oop_muxer,
                 self.max_fps,
@@ -3288,7 +3294,7 @@ async fn create_segment_pipeline(
     prev_cursors: Cursors,
     next_cursors_id: u32,
     custom_cursor_capture: bool,
-    keyboard_capture: bool,
+    input_gate: InputGate,
     fragmented: bool,
     use_oop_muxer: bool,
     max_fps: u32,
@@ -3595,68 +3601,71 @@ async fn create_segment_pipeline(
     let cursor = if camera_only || audio_only {
         None
     } else {
-        (custom_cursor_capture || keyboard_capture)
-            .then(move || {
-                let cursor_crop_bounds = base_inputs
-                    .capture_target
-                    .cursor_crop()
-                    .ok_or(CreateSegmentPipelineError::NoBounds)?;
+        let cursor_required = custom_cursor_capture || input_gate.is_on();
+        let spawned = (move || {
+            let cursor_crop_bounds = base_inputs
+                .capture_target
+                .cursor_crop()
+                .ok_or(CreateSegmentPipelineError::NoBounds)?;
 
-                let cursor_output_path = dir.join("cursor.json");
-                let keyboard_output_path = dir.join(frameever_project::KEYBOARD_EVENTS_FILE_NAME);
-                let incremental_output = if fragmented && custom_cursor_capture {
-                    Some(cursor_output_path.clone())
-                } else {
-                    None
-                };
-                let keyboard_incremental_output = if fragmented && keyboard_capture {
-                    Some(keyboard_output_path.clone())
-                } else {
-                    None
-                };
-                let input_output_path =
-                    dir.join(frameever_project::input_display::INPUT_EVENTS_FILE_NAME);
-                let input_incremental_output =
-                    (fragmented && keyboard_capture).then(|| input_output_path.clone());
+            let cursor_output_path = dir.join("cursor.json");
+            let keyboard_output_path = dir.join(frameever_project::KEYBOARD_EVENTS_FILE_NAME);
+            let incremental_output = if fragmented && custom_cursor_capture {
+                Some(cursor_output_path.clone())
+            } else {
+                None
+            };
+            let keyboard_incremental_output = fragmented.then(|| keyboard_output_path.clone());
+            let input_output_path =
+                dir.join(frameever_project::input_display::INPUT_EVENTS_FILE_NAME);
+            let input_incremental_output = fragmented.then(|| input_output_path.clone());
 
-                let cursor_display = cursor_display.ok_or(CreateSegmentPipelineError::NoDisplay)?;
-                let followed_window =
-                    crate::window_only_target(&base_inputs.capture_target, base_inputs.window_only);
-                #[cfg(target_os = "macos")]
-                let followed_window =
-                    followed_window.filter(|window| !base_inputs.excluded_windows.contains(window));
+            let cursor_display = cursor_display.ok_or(CreateSegmentPipelineError::NoDisplay)?;
+            let followed_window =
+                crate::window_only_target(&base_inputs.capture_target, base_inputs.window_only);
+            #[cfg(target_os = "macos")]
+            let followed_window =
+                followed_window.filter(|window| !base_inputs.excluded_windows.contains(window));
 
-                let cursor = spawn_cursor_recorder(
-                    crate::cursor::CursorCaptureTarget {
-                        crop_bounds: cursor_crop_bounds,
-                        display: cursor_display,
-                        window: followed_window,
-                        frame_size: screen_frame_size,
-                    },
-                    cursors_dir.to_path_buf(),
-                    prev_cursors,
-                    next_cursors_id,
-                    start_time,
-                    start_gate.clone(),
-                    IncrementalCaptureOutputs {
-                        cursor: incremental_output,
-                        keyboard: keyboard_incremental_output,
-                        input: input_incremental_output,
-                    },
-                    crate::input_reader::InputCapture {
-                        record: keyboard_capture,
-                        target_window: base_inputs.capture_target.window(),
-                    },
-                );
+            let cursor = spawn_cursor_recorder(
+                crate::cursor::CursorCaptureTarget {
+                    crop_bounds: cursor_crop_bounds,
+                    display: cursor_display,
+                    window: followed_window,
+                    frame_size: screen_frame_size,
+                },
+                cursors_dir.to_path_buf(),
+                prev_cursors,
+                next_cursors_id,
+                start_time,
+                start_gate.clone(),
+                IncrementalCaptureOutputs {
+                    cursor: incremental_output,
+                    keyboard: keyboard_incremental_output,
+                    input: input_incremental_output,
+                },
+                crate::input_reader::InputCapture {
+                    record: true,
+                    target_window: base_inputs.capture_target.window(),
+                    gate: input_gate,
+                },
+            );
 
-                Ok::<_, CreateSegmentPipelineError>(CursorPipeline {
-                    output_path: custom_cursor_capture.then_some(cursor_output_path),
-                    keyboard_output_path: keyboard_capture.then_some(keyboard_output_path),
-                    input_output_path: keyboard_capture.then_some(input_output_path),
-                    actor: cursor,
-                })
+            Ok::<_, CreateSegmentPipelineError>(CursorPipeline {
+                output_path: custom_cursor_capture.then_some(cursor_output_path),
+                keyboard_output_path: Some(keyboard_output_path),
+                input_output_path: Some(input_output_path),
+                actor: cursor,
             })
-            .transpose()?
+        })();
+        match spawned {
+            Ok(cursor) => Some(cursor),
+            Err(error) if !cursor_required => {
+                warn!("Input recording is unavailable for this target: {error}");
+                None
+            }
+            Err(error) => return Err(error.into()),
+        }
     };
 
     info!("pipeline playing");
@@ -4113,7 +4122,7 @@ mod tests {
                         excluded_windows: Vec::new(),
                     },
                     false,
-                    false,
+                    InputGate::new(false),
                     false,
                     false,
                     30,
@@ -4228,7 +4237,7 @@ mod tests {
                 excluded_windows: Vec::new(),
             },
             false,
-            false,
+            InputGate::new(false),
             false,
             false,
             30,
@@ -4265,6 +4274,7 @@ mod tests {
             actor_ref,
             capture_target: target,
             done_fut: completion_rx_to_done_fut(completion_rx),
+            input_gate: Default::default(),
         }
     }
 
@@ -4432,7 +4442,7 @@ mod tests {
                 start_gate: None,
             },
             false,
-            false,
+            InputGate::new(false),
             false,
             false,
             30,
@@ -4488,6 +4498,7 @@ mod tests {
             actor_ref,
             capture_target: target,
             done_fut: completion_rx_to_done_fut(completion_rx),
+            input_gate: Default::default(),
         };
         SlowFinishStudio {
             handle,
@@ -4927,7 +4938,7 @@ mod tests {
                 start_gate: None,
             },
             false,
-            false,
+            InputGate::new(false),
             false,
             false,
             30,
@@ -4980,7 +4991,7 @@ mod tests {
                 excluded_windows: Vec::new(),
             },
             false,
-            false,
+            InputGate::new(false),
             true,
             false,
             30,
@@ -5035,6 +5046,7 @@ mod tests {
             actor_ref,
             capture_target: target,
             done_fut: completion_rx_to_done_fut(completion_rx),
+            input_gate: Default::default(),
         }
     }
 
@@ -5096,7 +5108,7 @@ mod tests {
                 excluded_windows: Vec::new(),
             },
             false,
-            false,
+            InputGate::new(false),
             false,
             false,
             30,
@@ -5135,7 +5147,7 @@ mod tests {
                 excluded_windows: Vec::new(),
             },
             false,
-            false,
+            InputGate::new(false),
             false,
             false,
             30,
@@ -5219,7 +5231,7 @@ mod tests {
                     excluded_windows: Vec::new(),
                 },
                 false,
-                false,
+                InputGate::new(false),
                 false,
                 false,
                 30,
@@ -5284,6 +5296,7 @@ mod tests {
                 actor_ref,
                 capture_target: target,
                 done_fut: completion_rx_to_done_fut(completion_rx),
+                input_gate: Default::default(),
             }
         }
 
@@ -7114,6 +7127,7 @@ mod tests {
             actor_ref,
             capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
             done_fut,
+            input_gate: Default::default(),
         };
 
         let outcome = tokio::time::timeout(Duration::from_secs(10), handle.stop_with_outcome())
@@ -7184,6 +7198,7 @@ mod tests {
             actor_ref: actor_ref.clone(),
             capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
             done_fut,
+            input_gate: Default::default(),
         };
         let report = handle.stop_with_intent(StudioStopIntent::Preserve).await;
         assert!(!report.stop_acknowledged);
@@ -7294,7 +7309,7 @@ mod tests {
                 start_gate: None,
             },
             false,
-            false,
+            InputGate::new(false),
             true,
             false,
             30,
@@ -7385,6 +7400,7 @@ mod tests {
                 actor_ref: actor_ref.clone(),
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 done_fut,
+                input_gate: Default::default(),
             };
             let report = handle.stop_with_intent(first).await;
             assert!(report.accepted_intent);
@@ -7537,7 +7553,7 @@ mod windows_cancel_tests {
                 start_gate: None,
             },
             false,
-            false,
+            InputGate::new(false),
             true,
             false,
             30,

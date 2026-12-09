@@ -317,6 +317,7 @@ pub struct RecordingSession {
     /// resets with every new session).
     pub mic_muted: bool,
     input_display: Option<frameever_recording::live_input_display::LiveInputDisplay>,
+    input_gate: Option<frameever_recording::input_reader::InputGate>,
     input_shown: bool,
     pub mic_disconnected: bool,
     pub changing_input: bool,
@@ -373,15 +374,10 @@ pub struct RecordingSession {
 pub(crate) struct SessionGlobal(pub(crate) Entity<RecordingSession>);
 impl Global for SessionGlobal {}
 
-pub fn input_switch_label(
-    mode: recording::RecordingMode,
-    shown: bool,
-    recording: bool,
-) -> gpui::SharedString {
-    let name = match (mode, recording) {
-        (recording::RecordingMode::Instant, _) => t!("Show input"),
-        (recording::RecordingMode::Studio, false) => t!("Record input"),
-        (recording::RecordingMode::Studio, true) => t!("Record input (next recording)"),
+pub fn input_switch_label(mode: recording::RecordingMode, shown: bool) -> gpui::SharedString {
+    let name = match mode {
+        recording::RecordingMode::Instant => t!("Show input"),
+        recording::RecordingMode::Studio => t!("Record input"),
     };
     let state = if shown { t!("On") } else { t!("Off") };
     format!("{name}: {state}").into()
@@ -407,6 +403,7 @@ impl RecordingSession {
             controls_open: false,
             mic_muted: false,
             input_display: None,
+            input_gate: None,
             input_shown: false,
             mic_disconnected: false,
             changing_input: false,
@@ -630,6 +627,21 @@ impl RecordingSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn record_studio_for_test(
+        &mut self,
+        gate: Option<frameever_recording::input_reader::InputGate>,
+    ) {
+        self.record_target_for_test(
+            frameever_recording::sources::screen_capture::ScreenCaptureTarget::Display {
+                id: "1".parse().unwrap(),
+            },
+        );
+        self.input_gate = gate;
+        self.sync_input_shown();
+        self.phase = Phase::Recording { paused: false };
+    }
+
+    #[cfg(test)]
     pub(crate) fn record_target_for_test(
         &mut self,
         target: frameever_recording::sources::screen_capture::ScreenCaptureTarget,
@@ -706,10 +718,11 @@ impl RecordingSession {
     }
 
     pub(crate) fn sync_input_shown(&mut self) {
-        self.input_shown = match (&self.input_display, self.mode()) {
-            (Some(display), _) => display.is_visible(),
-            (None, Some(mode)) => crate::store::GeneralSettings::load().input_shown(mode),
-            (None, None) => false,
+        self.input_shown = match (&self.input_display, &self.input_gate, self.mode()) {
+            (Some(display), _, _) => display.is_visible(),
+            (None, Some(gate), _) => gate.is_on(),
+            (None, None, Some(mode)) => crate::store::GeneralSettings::load().input_shown(mode),
+            (None, None, None) => false,
         };
     }
 
@@ -737,6 +750,9 @@ impl RecordingSession {
         let shown = !self.input_shown;
         if let Some(display) = &self.input_display {
             display.set_visible(shown);
+        }
+        if let Some(gate) = &self.input_gate {
+            gate.set(shown);
         }
         if !crate::store::set_input_shown(mode, shown) {
             tracing::warn!("Could not save the input display setting");
@@ -1158,6 +1174,7 @@ impl RecordingSession {
         let done = active.done_fut();
         self.mic_muted = self.mute_for_push_to_talk(&active) && active.mic_mute.is_some();
         self.input_display = active.live_input_display();
+        self.input_gate = active.studio_input_gate();
         self.sync_input_shown();
         self.active = Some(active);
         self.phase = Phase::Recording { paused: false };
@@ -2227,6 +2244,7 @@ impl RecordingSession {
         self.phase = Phase::Idle;
         self.mic_muted = false;
         self.input_display = None;
+        self.input_gate = None;
         self.input_shown = false;
         self.storage_warning = false;
         self.stopped_elapsed = None;

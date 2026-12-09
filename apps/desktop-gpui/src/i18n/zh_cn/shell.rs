@@ -951,7 +951,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Auto-stop, minutes", "自动停止（分钟）"),
     ("Click highlight", "点击高亮"),
     ("Show input", "显示操作"),
-    ("Record input (next recording)", "记录操作输入（下次录制）"),
     ("Preset", "预设"),
     ("Position", "位置"),
     ("Top left", "左上"),

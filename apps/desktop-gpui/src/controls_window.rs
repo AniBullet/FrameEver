@@ -1958,7 +1958,7 @@ impl ControlsWindow {
             .map(|mode| {
                 (
                     session.input_shown(),
-                    crate::session::input_switch_label(mode, session.input_shown(), true),
+                    crate::session::input_switch_label(mode, session.input_shown()),
                 )
             });
         let pause_pending = session.pause_pending();
@@ -2609,32 +2609,82 @@ mod repaint_tests {
     }
 
     #[gpui::test]
-    fn in_a_studio_recording_the_input_button_flips_record_input_only(
+    fn in_a_studio_recording_the_input_button_flips_the_live_gate_and_the_setting(
         cx: &mut gpui::TestAppContext,
     ) {
+        use frameever_recording::input_reader::InputGate;
         let _store = StoreGuard::new();
         cx.update(|cx| {
             Feeds::init(cx);
             RecordingSession::init(cx);
         });
-        let (controls, cx) = cx.add_window_view(|window, cx| {
+        let gate = InputGate::new(true);
+        let live = gate.clone();
+        let (controls, cx) = cx.add_window_view(move |window, cx| {
             let session = RecordingSession::global(cx);
-            session.update(cx, |session, _| {
-                session.record_target_for_test(screen_target());
-                session.sync_input_shown();
-                session.phase = Phase::Recording { paused: false };
-            });
+            session.update(cx, |session, _| session.record_studio_for_test(Some(live)));
             ControlsWindow::new(session, false, window, cx)
         });
         assert!(crate::store::GeneralSettings::load().capture_keyboard_events);
 
         press_input_button(&controls, cx);
+        assert!(!gate.is_on());
         let settings = crate::store::GeneralSettings::load();
         assert!(!settings.capture_keyboard_events);
         assert!(!settings.instant_show_input);
+        controls.update(cx, |controls, cx| {
+            assert!(!controls.session.read(cx).input_shown());
+        });
 
         press_input_button(&controls, cx);
+        assert!(gate.is_on());
         assert!(crate::store::GeneralSettings::load().capture_keyboard_events);
+        controls.update(cx, |controls, cx| {
+            assert!(controls.session.read(cx).input_shown());
+        });
+    }
+
+    #[gpui::test]
+    fn a_studio_recording_started_with_record_input_off_turns_it_on_mid_way(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use frameever_recording::input_reader::InputGate;
+        let _store = StoreGuard::new();
+        assert!(crate::store::set_input_shown(
+            crate::recording::RecordingMode::Studio,
+            false
+        ));
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+        });
+        let gate = InputGate::new(false);
+        let live = gate.clone();
+        let (controls, cx) = cx.add_window_view(move |window, cx| {
+            let session = RecordingSession::global(cx);
+            session.update(cx, |session, _| session.record_studio_for_test(Some(live)));
+            ControlsWindow::new(session, false, window, cx)
+        });
+        controls.update(cx, |controls, cx| {
+            assert!(!controls.session.read(cx).input_shown());
+        });
+
+        press_input_button(&controls, cx);
+        assert!(gate.is_on());
+        assert!(crate::store::GeneralSettings::load().capture_keyboard_events);
+    }
+
+    #[test]
+    fn the_input_switch_names_only_its_state() {
+        use crate::recording::RecordingMode::{Instant, Studio};
+        assert_eq!(
+            crate::session::input_switch_label(Studio, true).as_ref(),
+            "Record input: On"
+        );
+        assert_eq!(
+            crate::session::input_switch_label(Instant, false).as_ref(),
+            "Show input: Off"
+        );
     }
 
     #[gpui::test]
