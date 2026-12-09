@@ -2200,7 +2200,7 @@ mod gpu_tests {
             image_segments: vec![],
             shape_segments: Vec::new(),
             camera3d_segments: vec![],
-            comparison: None,
+            video: Default::default(),
         });
         uniforms
     }
@@ -2214,7 +2214,7 @@ mod gpu_tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         }
     }
 

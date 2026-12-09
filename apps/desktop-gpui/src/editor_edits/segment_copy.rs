@@ -1,7 +1,7 @@
 use frameever_project::{
-    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ComparisonClip,
-    ComparisonLayoutSegment, ImageSegment, KeyboardTrackSegment, MaskSegment, SceneSegment,
-    ShapeSegment, StyleSegment, TextSegment, TimelineConfiguration, ZoomSegment,
+    AudioTrackSegment, Camera3DSegment, CaptionTrackSegment, ImageSegment, KeyboardTrackSegment,
+    MaskSegment, SceneSegment, ShapeSegment, StyleSegment, TextSegment, TimelineConfiguration,
+    VideoClip, VideoLayoutSegment, ZoomSegment,
 };
 
 use super::{Selection, TrackSegmentOps, sort_track, split_id};
@@ -32,8 +32,8 @@ impl PastedSegment for TextSegment {}
 impl PastedSegment for MaskSegment {}
 impl PastedSegment for ShapeSegment {}
 impl PastedSegment for AudioTrackSegment {}
-impl PastedSegment for ComparisonClip {}
-impl PastedSegment for ComparisonLayoutSegment {}
+impl PastedSegment for VideoClip {}
+impl PastedSegment for VideoLayoutSegment {}
 
 impl PastedSegment for Camera3DSegment {
     fn pasted(&self, shift: f64) -> Self {
@@ -79,28 +79,12 @@ macro_rules! with_track_pair {
                 let ($segments, $copies) = (&mut $target.scene_segments, &$source.scene_segments);
                 $body
             }
-            TrackKind::Comparison => {
-                let empty = Vec::new();
-                let $copies = match &$source.comparison {
-                    Some(track) => &track.clips,
-                    None => &empty,
-                };
-                let $segments = &mut $target
-                    .comparison
-                    .get_or_insert_with(Default::default)
-                    .clips;
+            TrackKind::VideoTrack => {
+                let ($segments, $copies) = (&mut $target.video.clips, &$source.video.clips);
                 $body
             }
-            TrackKind::ComparisonLayout => {
-                let empty = Vec::new();
-                let $copies = match &$source.comparison {
-                    Some(track) => &track.layouts,
-                    None => &empty,
-                };
-                let $segments = &mut $target
-                    .comparison
-                    .get_or_insert_with(Default::default)
-                    .layouts;
+            TrackKind::VideoLayout => {
+                let ($segments, $copies) = (&mut $target.video.layouts, &$source.video.layouts);
                 $body
             }
             TrackKind::ThreeD => {

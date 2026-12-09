@@ -96,12 +96,7 @@ fn played_recordings(
         .segments
         .iter()
         .map(|clip| clip.recording_clip)
-        .chain(
-            timeline
-                .comparison
-                .iter()
-                .flat_map(|track| track.clips.iter().map(|clip| clip.recording_clip)),
-        )
+        .chain(timeline.video.clips.iter().map(|clip| clip.recording_clip))
 }
 
 fn keep_blank_canvas(used: &mut [bool], blank: bool) {
@@ -586,11 +581,9 @@ pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan,
             clip.recording_clip =
                 remap_index(clip.recording_clip, &removed).ok_or(Skip::Invalid)?;
         }
-        if let Some(comparison) = timeline.comparison.as_mut() {
-            for clip in &mut comparison.clips {
-                clip.recording_clip =
-                    remap_index(clip.recording_clip, &removed).ok_or(Skip::Invalid)?;
-            }
+        for clip in &mut timeline.video.clips {
+            clip.recording_clip =
+                remap_index(clip.recording_clip, &removed).ok_or(Skip::Invalid)?;
         }
     }
     new_config

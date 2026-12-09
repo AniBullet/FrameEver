@@ -398,11 +398,11 @@ async fn render_source_frame(
         .await
         .ok_or_else(|| ExportError::Other("Failed to decode frame".to_string()))?;
     if !cursor_only {
-        segment_frames.comparison = frameever_rendering::decode_comparison(
+        segment_frames.videos = frameever_rendering::decode_videos(
             project_config,
             frame_time,
             |clip| segments.get(clip as usize).map(|media| media.decoders),
-            frameever_rendering::ComparisonFetch::Export { initial: true },
+            frameever_rendering::VideoFetch::Export { initial: true },
         )
         .await;
     }

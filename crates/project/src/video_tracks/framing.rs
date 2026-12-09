@@ -9,7 +9,7 @@ fn unit_zoom() -> f64 {
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum ComparisonFit {
+pub enum FramingFit {
     #[default]
     Fill,
     Fit,
@@ -18,7 +18,7 @@ pub enum ComparisonFit {
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Framing {
-    pub fit: ComparisonFit,
+    pub fit: FramingFit,
     #[serde(default = "unit_zoom")]
     pub zoom: f64,
     pub pan_x: f64,
@@ -28,7 +28,7 @@ pub struct Framing {
 impl Default for Framing {
     fn default() -> Self {
         Self {
-            fit: ComparisonFit::Fill,
+            fit: FramingFit::Fill,
             zoom: 1.0,
             pan_x: 0.0,
             pan_y: 0.0,
@@ -37,9 +37,25 @@ impl Default for Framing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ComparisonHalf {
+pub enum Picture {
     Main,
-    Comparison,
+    Track(usize),
+}
+
+impl Picture {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Main => 0,
+            Self::Track(track) => track + 1,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::Main,
+            index => Self::Track(index - 1),
+        }
+    }
 }
 
 impl Framing {
@@ -97,33 +113,6 @@ impl Framing {
     }
 }
 
-#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ComparisonFraming {
-    pub main: Framing,
-    pub comparison: Framing,
-}
-
-impl ComparisonFraming {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn half(&self, half: ComparisonHalf) -> &Framing {
-        match half {
-            ComparisonHalf::Main => &self.main,
-            ComparisonHalf::Comparison => &self.comparison,
-        }
-    }
-
-    pub fn half_mut(&mut self, half: ComparisonHalf) -> &mut Framing {
-        match half {
-            ComparisonHalf::Main => &mut self.main,
-            ComparisonHalf::Comparison => &mut self.comparison,
-        }
-    }
-}
-
 const VISIBLE_OPACITY: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,8 +123,12 @@ pub struct PaneArea {
 }
 
 impl PaneArea {
-    fn holds(&self, x: f32, y: f32) -> bool {
+    pub fn is_showing(&self) -> bool {
         self.opacity > VISIBLE_OPACITY
+    }
+
+    fn holds(&self, x: f32, y: f32) -> bool {
+        self.is_showing()
             && x >= self.window[0]
             && x < self.window[2]
             && y >= self.window[1]
@@ -143,27 +136,28 @@ impl PaneArea {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ComparisonPanes {
-    pub main: PaneArea,
-    pub comparison: PaneArea,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pictures {
+    pub areas: Vec<PaneArea>,
 }
 
-impl ComparisonPanes {
-    pub fn hit(&self, x: f32, y: f32) -> Option<ComparisonHalf> {
-        if self.comparison.holds(x, y) {
-            Some(ComparisonHalf::Comparison)
-        } else if self.main.holds(x, y) {
-            Some(ComparisonHalf::Main)
-        } else {
-            None
-        }
+impl Pictures {
+    pub fn hit(&self, x: f32, y: f32) -> Option<Picture> {
+        self.top_down()
+            .find(|picture| self.area(*picture).is_some_and(|area| area.holds(x, y)))
     }
 
-    pub fn area(&self, half: ComparisonHalf) -> &PaneArea {
-        match half {
-            ComparisonHalf::Main => &self.main,
-            ComparisonHalf::Comparison => &self.comparison,
-        }
+    pub fn top_down(&self) -> impl Iterator<Item = Picture> + '_ {
+        (1..self.areas.len())
+            .map(Picture::from_index)
+            .chain(std::iter::once(Picture::Main))
+    }
+
+    pub fn area(&self, picture: Picture) -> Option<&PaneArea> {
+        self.areas.get(picture.index())
+    }
+
+    pub fn tracks(&self) -> usize {
+        self.areas.len().saturating_sub(1)
     }
 }

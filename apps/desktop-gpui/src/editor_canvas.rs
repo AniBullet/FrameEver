@@ -611,14 +611,15 @@ impl EditorWindow {
         )
     }
 
-    fn comparison_engaged(&self) -> bool {
+    fn video_engaged(&self) -> bool {
         self.frame_layout
-            .is_some_and(|layout| layout.comparison_content.is_some())
+            .as_ref()
+            .is_some_and(|layout| layout.video_content.is_some())
     }
 
     fn show_display(&self) -> bool {
         self.canvas_overlay_visible()
-            && !self.comparison_engaged()
+            && !self.video_engaged()
             && !self.pane_scene()
             && !matches!(
                 self.scene_mode_at(self.preview_or_playhead()),
@@ -628,7 +629,7 @@ impl EditorWindow {
 
     fn show_camera(&self) -> bool {
         self.canvas_overlay_visible()
-            && !self.comparison_engaged()
+            && !self.video_engaged()
             && !self.pane_scene()
             && self.camera_rect().is_some()
     }
@@ -911,7 +912,7 @@ impl EditorWindow {
         let Some(rect) = self.element_rect(element) else {
             return;
         };
-        let Some(layout) = self.frame_layout else {
+        let Some(layout) = self.frame_layout.clone() else {
             return;
         };
         let effective = self
@@ -1603,7 +1604,7 @@ impl EditorWindow {
             );
         }
 
-        if let Some(surface) = self.render_comparison_reframe(cw, ch, cx) {
+        if let Some(surface) = self.render_video_reframe(cw, ch, cx) {
             layer = layer.child(surface);
         }
 
@@ -1688,7 +1689,7 @@ impl EditorWindow {
                 }
             }
         }
-        if let Some(handle) = self.render_comparison_divider(cw, ch, cx) {
+        if let Some(handle) = self.render_video_divider(cw, ch, cx) {
             layer = layer.child(handle);
         }
         if let Some(rect) = self.input_display_canvas_rect() {
@@ -2373,8 +2374,8 @@ mod tests {
             camera: None,
             output_size: [width, height],
             caption: None,
-            comparison_content: None,
-            comparison_panes: None,
+            video_content: None,
+            video_pictures: None,
         }
     }
 

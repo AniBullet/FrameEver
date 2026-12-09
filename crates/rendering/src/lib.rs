@@ -38,10 +38,9 @@ use tokio::sync::mpsc;
 pub mod audio_visualizer;
 pub mod camera3d;
 pub mod camera_picture;
-mod comparison;
-pub use comparison::{
-    ComparisonFetch, ComparisonTarget, comparison_target, decode_comparison, fetch_comparison,
-    with_comparison,
+mod video_tracks;
+pub use video_tracks::{
+    VideoFetch, VideoTarget, decode_videos, fetch_video, video_targets, with_videos,
 };
 pub mod composite_frame;
 #[cfg(test)]
@@ -170,7 +169,7 @@ mod font_family_tests {
 pub use audio_visualizer::AudioLevels;
 use camera3d::{Camera3DFrame, interpolate_camera3d};
 pub use cursor_interpolation::{
-    ComparisonCursorSource, CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline,
+    CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline, VideoCursorSource,
 };
 use mask::interpolate_masks;
 use scene::*;
@@ -472,7 +471,7 @@ pub struct RecordingSegmentDecoders {
     source_video: Option<Arc<SourceVideo>>,
     pub segment_offset: f64,
     transition_readers: Option<Arc<TransitionSideDecoders>>,
-    comparison_cursor: Option<Arc<ComparisonCursorSource>>,
+    video_cursor: Option<Arc<VideoCursorSource>>,
 }
 
 pub fn source_video_path(display: &Path) -> PathBuf {
@@ -661,12 +660,12 @@ impl RecordingSegmentDecoders {
                 force_ffmpeg,
                 decoders: tokio::sync::OnceCell::new(),
             })),
-            comparison_cursor: None,
+            video_cursor: None,
         })
     }
 
-    pub fn with_comparison_cursor(mut self, events: Arc<CursorEvents>) -> Self {
-        self.comparison_cursor = Some(Arc::new(ComparisonCursorSource::new(events)));
+    pub fn with_video_cursor(mut self, events: Arc<CursorEvents>) -> Self {
+        self.video_cursor = Some(Arc::new(VideoCursorSource::new(events)));
         self
     }
 
@@ -710,7 +709,7 @@ impl RecordingSegmentDecoders {
                         source_video: self.source_video.as_ref().map(|video| video.reopened()),
                         segment_offset: self.segment_offset,
                         transition_readers: None,
-                        comparison_cursor: None,
+                        video_cursor: None,
                     }),
                     Err(error) => {
                         tracing::warn!(
@@ -874,7 +873,7 @@ impl RecordingSegmentDecoders {
                 recording_time,
                 segment_has_camera: self.camera.is_some(),
                 display_placeholder: self.display_placeholder,
-                comparison: None,
+                videos: Vec::new(),
             }))
         } else {
             let camera_frame =
@@ -896,22 +895,22 @@ impl RecordingSegmentDecoders {
                 recording_time,
                 segment_has_camera: self.camera.is_some(),
                 display_placeholder: self.display_placeholder,
-                comparison: None,
+                videos: Vec::new(),
             }))
         }
     }
 
-    pub async fn comparison_frame(
+    pub async fn video_track_frame(
         &self,
         source_time: f32,
         offsets: ClipOffsets,
-        how: ComparisonFetch,
+        how: VideoFetch,
     ) -> Option<DecodedFrame> {
         let fetch = match how {
-            ComparisonFetch::Playback => FrameFetch::Playback,
-            ComparisonFetch::Initial => FrameFetch::PlaybackInitial,
-            ComparisonFetch::Still => FrameFetch::Still,
-            ComparisonFetch::Export { initial } => FrameFetch::Export { initial },
+            VideoFetch::Playback => FrameFetch::Playback,
+            VideoFetch::Initial => FrameFetch::PlaybackInitial,
+            VideoFetch::Still => FrameFetch::Still,
+            VideoFetch::Export { initial } => FrameFetch::Export { initial },
         };
         let decoders = self.transition_side().await;
         match decoders
@@ -920,7 +919,11 @@ impl RecordingSegmentDecoders {
         {
             Ok(frames) => frames.and_then(|frames| frames.screen_frame),
             Err(error) => {
-                tracing::warn!(?error, source_time, "comparison frame could not be decoded");
+                tracing::warn!(
+                    ?error,
+                    source_time,
+                    "video track frame could not be decoded"
+                );
                 None
             }
         }
@@ -1095,7 +1098,7 @@ pub(crate) fn export_may_need_layer_filters(
             text_segments,
             style_segments,
             camera3d_segments,
-            comparison,
+            video,
             segments: _,
             mask_segments: _,
             caption_segments: _,
@@ -1110,7 +1113,7 @@ pub(crate) fn export_may_need_layer_filters(
             || !text_segments.is_empty()
             || !style_segments.is_empty()
             || !camera3d_segments.is_empty()
-            || comparison.is_some()
+            || !video.is_empty()
     });
     if enhances || framed || camera_shown || animated {
         return true;
@@ -1364,7 +1367,7 @@ pub async fn render_video_to_channel(
         };
         let mut segment_frames = segment_frames?;
         if let Some(frames) = &mut segment_frames {
-            frames.comparison = decode_comparison(
+            frames.videos = decode_videos(
                 project,
                 frame_time,
                 |clip| {
@@ -1372,7 +1375,7 @@ pub async fn render_video_to_channel(
                         .get(clip as usize)
                         .map(|segment| &segment.decoders)
                 },
-                ComparisonFetch::Export {
+                VideoFetch::Export {
                     initial: is_initial_frame,
                 },
             )
@@ -1981,7 +1984,7 @@ pub async fn render_video_to_channel_nv12(
         };
         let mut segment_frames = segment_frames?;
         if let Some(frames) = &mut segment_frames {
-            frames.comparison = decode_comparison(
+            frames.videos = decode_videos(
                 project,
                 frame_time,
                 |clip| {
@@ -1989,7 +1992,7 @@ pub async fn render_video_to_channel_nv12(
                         .get(clip as usize)
                         .map(|segment| &segment.decoders)
                 },
-                ComparisonFetch::Export {
+                VideoFetch::Export {
                     initial: is_initial_frame,
                 },
             )
@@ -2597,7 +2600,7 @@ async fn render_transition_rgba(
             .await;
     };
     let mut outgoing_frames = outgoing_frames;
-    outgoing_frames.comparison = incoming.segment_frames.comparison.clone();
+    outgoing_frames.videos = incoming.segment_frames.videos.clone();
     let outgoing_uniforms = ProjectUniforms::new_with_precomputed_cursor(
         context.constants,
         context.project,
@@ -2659,7 +2662,7 @@ async fn render_transition_nv12_export(
             .await;
     };
     let mut outgoing_frames = outgoing_frames;
-    outgoing_frames.comparison = incoming.segment_frames.comparison.clone();
+    outgoing_frames.videos = incoming.segment_frames.videos.clone();
     let outgoing_uniforms = ProjectUniforms::new_with_precomputed_cursor(
         context.constants,
         context.project,
@@ -3385,7 +3388,7 @@ pub struct ProjectUniforms {
     pub frame_number: u32,
     pub recording_time: f64,
     display: CompositeVideoFrameUniforms,
-    comparison: Option<CompositeVideoFrameUniforms>,
+    videos: Vec<video_tracks::VideoUniforms>,
     camera: Option<CompositeVideoFrameUniforms>,
     camera_only: Option<CompositeVideoFrameUniforms>,
     camera_is_picture: bool,
@@ -3401,9 +3404,8 @@ pub struct ProjectUniforms {
     /// Final placement of the outer display card (chrome included) in output
     /// px. Equals `display.target_bounds` when no frame is active.
     display_outer_bounds: [f32; 4],
-    comparison_content: Option<[f32; 4]>,
-    comparison_panes: Option<frameever_project::ComparisonPanes>,
-    comparison_cursor: Option<cursor_interpolation::ComparisonCursorPlan>,
+    video_content: Option<[f32; 4]>,
+    video_pictures: Option<frameever_project::Pictures>,
     interpolated_cursor: Option<InterpolatedCursorPosition>,
     pub prev_cursor: Option<InterpolatedCursorPosition>,
     /// 0..1 multiplier from clips that hide the cursor (with the fade at
@@ -3954,14 +3956,14 @@ impl MotionBlurDescriptor {
 /// on-canvas move/resize overlays. `display` is the outer card — chrome
 /// included when a decorative frame is active — so the overlay handles glue
 /// to what the user actually sees.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FrameLayout {
     pub display: [f32; 4],
     pub camera: Option<[f32; 4]>,
     pub output_size: [u32; 2],
     pub caption: Option<CaptionFrameBox>,
-    pub comparison_content: Option<[f32; 4]>,
-    pub comparison_panes: Option<frameever_project::ComparisonPanes>,
+    pub video_content: Option<[f32; 4]>,
+    pub video_pictures: Option<frameever_project::Pictures>,
 }
 
 /// Unzoomed placement of the display card in output-frame pixels. Without a
@@ -4001,8 +4003,8 @@ impl ProjectUniforms {
             camera: self.camera.as_ref().map(|c| c.target_bounds),
             output_size: [self.output_size.0, self.output_size.1],
             caption: None,
-            comparison_content: self.comparison_content,
-            comparison_panes: self.comparison_panes,
+            video_content: self.video_content,
+            video_pictures: self.video_pictures.clone(),
         }
     }
 
@@ -4838,13 +4840,8 @@ impl ProjectUniforms {
             scene.screen_opacity = 0.0;
             prev_scene.screen_opacity = 0.0;
         }
-        let comparison_engaged = !audio_only
-            && project
-                .timeline
-                .as_ref()
-                .and_then(|timeline| timeline.comparison.as_ref())
-                .is_some_and(frameever_project::ComparisonTrack::is_engaged);
-        if comparison_engaged {
+        let video_engaged = !audio_only && video_tracks::is_engaged(project);
+        if video_engaged {
             for scene in [&mut scene, &mut prev_scene] {
                 scene.split_factor = 0.0;
                 scene.floating_factor = 0.0;
@@ -5479,42 +5476,46 @@ impl ProjectUniforms {
                 ((1.0 - zoom.bounds.top_left.y) / height).clamp(0.0, 1.0) as f32,
             ]
         };
-        let comparison_content = [
+        let video_content = [
             display_layout.content_offset.x as f32,
             display_layout.content_offset.y as f32,
             (display_layout.content_offset.x + display_layout.content_size.x) as f32,
             (display_layout.content_offset.y + display_layout.content_size.y) as f32,
         ];
-        let engaged = comparison_engaged
+        let engaged = video_engaged
             .then(|| {
-                comparison::engage(
+                video_tracks::engage(
                     project,
                     timeline_time,
-                    comparison_content,
+                    video_content,
                     &display,
                     segment_frames,
                     main_view,
+                    fps,
                 )
             })
             .flatten();
-        let comparison_content = engaged.is_some().then_some(comparison_content);
-        let comparison_panes = engaged.as_ref().map(|engaged| engaged.panes);
-        let comparison_cursor = engaged
-            .as_ref()
-            .filter(|engaged| engaged.comparison.is_some() && !project.cursor.hide)
-            .and(segment_frames.comparison.as_ref())
-            .and_then(|frame| {
-                frame
-                    .cursor
-                    .as_ref()?
-                    .plan(project, timeline_time, frame.recording_time, fps)
-            });
-        let (display, comparison_uniforms, frame_chrome, notch, display_motion_delta) =
+        let video_content = engaged.is_some().then_some(video_content);
+        let (display, video_uniforms, video_pictures, frame_chrome, notch, display_motion_delta) =
             match engaged {
-                Some(engaged) => (engaged.display, engaged.comparison, None, None, None),
-                None => (display, None, frame_chrome, notch, display_motion_delta),
+                Some(engaged) => (
+                    engaged.display,
+                    engaged.tracks,
+                    Some(engaged.pictures),
+                    None,
+                    None,
+                    None,
+                ),
+                None => (
+                    display,
+                    Vec::new(),
+                    None,
+                    frame_chrome,
+                    notch,
+                    display_motion_delta,
+                ),
             };
-        let screen_enhance = if options.preserve_screen_alpha || comparison_engaged {
+        let screen_enhance = if options.preserve_screen_alpha || video_engaged {
             ScreenEnhanceFrame::NONE
         } else {
             ScreenEnhanceFrame::resolve(
@@ -5941,16 +5942,15 @@ impl ProjectUniforms {
             cursor_x_axis_tilt_radians,
             resolution_base,
             display,
-            comparison: comparison_uniforms,
+            videos: video_uniforms,
             camera,
             camera_only,
             camera_is_picture: camera_picture.is_some(),
             frame_chrome,
             notch,
             display_outer_bounds,
-            comparison_content,
-            comparison_panes,
-            comparison_cursor,
+            video_content,
+            video_pictures,
             project: styled_project.into_owned(),
             zoom,
             scene,
@@ -7047,16 +7047,17 @@ pub struct DecodedSegmentFrames {
     pub recording_time: f32,
     pub segment_has_camera: bool,
     pub display_placeholder: bool,
-    pub comparison: Option<ComparisonFrame>,
+    pub videos: Vec<VideoFrame>,
 }
 
 #[derive(Clone)]
-pub struct ComparisonFrame {
+pub struct VideoFrame {
+    pub track: usize,
     pub frame: DecodedFrame,
     pub recording_clip: u32,
     pub source_time: f32,
     pub recording_time: f32,
-    pub cursor: Option<Arc<ComparisonCursorSource>>,
+    pub cursor: Option<Arc<VideoCursorSource>>,
 }
 
 #[derive(Clone)]
@@ -7148,7 +7149,7 @@ mod style_image_tests {
             recording_time: 3.0,
             segment_has_camera: true,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let zoom = ZoomTransformTimeline::from_project(&project, &cursor, 6.0, size);
         let at = |project: &ProjectConfiguration, frame| {
@@ -7377,7 +7378,7 @@ mod style_image_tests {
             recording_time: 0.0,
             segment_has_camera: true,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let zoom = ZoomTransformTimeline::from_project(&project, &cursor, 3.0, XY::new(160, 90));
         let mut layers = RendererLayers::new(&constants.device, &constants.queue);
@@ -7548,7 +7549,7 @@ mod next_index_tests {
             source_video: None,
             segment_offset: 0.0,
             transition_readers: None,
-            comparison_cursor: None,
+            video_cursor: None,
         }
     }
 
@@ -7578,7 +7579,7 @@ mod next_index_tests {
             source_video: None,
             segment_offset: 0.0,
             transition_readers: None,
-            comparison_cursor: None,
+            video_cursor: None,
         };
         let result = decode_segment_frames_with_retry(
             &decoders,
@@ -7814,7 +7815,7 @@ mod export_order_tests {
                 source_video: None,
                 segment_offset: 0.0,
                 transition_readers: None,
-                comparison_cursor: None,
+                video_cursor: None,
             },
             render_display: true,
         }];
@@ -8044,7 +8045,7 @@ mod nv12_flush_tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let uniforms_for = |project: &ProjectConfiguration| {
             let zoom = ZoomTransformTimeline::from_project(project, &cursor, 1.0, XY::new(4, 4));
@@ -8098,7 +8099,7 @@ mod nv12_flush_tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let zoom = ZoomTransformTimeline::from_project(&project, &cursor, 1.0, XY::new(4, 4));
         let mut renderer = FrameRenderer::new(&constants);
@@ -8225,7 +8226,7 @@ mod nv12_flush_tests {
                 recording_time: 0.0,
                 segment_has_camera: false,
                 display_placeholder: false,
-                comparison: None,
+                videos: Vec::new(),
             };
             let zoom = ZoomTransformTimeline::from_project(&project, &cursor, 1.0, XY::new(4, 4));
             let uniforms = ProjectUniforms::new(
@@ -9166,8 +9167,12 @@ pub struct RendererLayers {
     cursor: CursorLayer,
     camera: CameraLayer,
     camera_only: CameraLayer,
-    comparison: CameraLayer,
-    comparison_cursor: Option<CursorLayer>,
+    videos: Vec<CameraLayer>,
+    video_cursors: Vec<Option<CursorLayer>>,
+    video_pipelines: (
+        Arc<yuv_converter::YuvConverterPipelines>,
+        Arc<composite_frame::CompositeVideoFramePipeline>,
+    ),
     mask: MaskLayer,
     overlays: Option<OverlayLayers>,
     audio_visualizer: Option<ShapeLayer>,
@@ -9203,7 +9208,9 @@ impl RendererLayers {
         self.display.reset_frame_state();
         self.camera.reset_frame_state();
         self.camera_only.reset_frame_state();
-        self.comparison.reset_frame_state();
+        for layer in &mut self.videos {
+            layer.reset_frame_state();
+        }
         self.camera_picture_shown = None;
     }
 
@@ -9381,14 +9388,15 @@ impl RendererLayers {
                         shared_composite_pipeline.clone(),
                     )
                 }),
-                comparison_cursor: None,
-                comparison: readiness::measure("layers.comparison", || {
+                video_cursors: Vec::new(),
+                videos: vec![readiness::measure("layers.video_track", || {
                     CameraLayer::new_with_all_shared_pipelines(
                         device,
-                        shared_yuv_pipelines,
-                        shared_composite_pipeline,
+                        shared_yuv_pipelines.clone(),
+                        shared_composite_pipeline.clone(),
                     )
-                }),
+                })],
+                video_pipelines: (shared_yuv_pipelines, shared_composite_pipeline),
                 mask: join_layer(mask),
                 overlays: join_layer(overlays),
                 audio_visualizer: None,
@@ -9406,64 +9414,76 @@ impl RendererLayers {
         layers
     }
 
-    fn prepare_comparison(
+    fn prepare_videos(
         &mut self,
         constants: &RenderVideoConstants,
         uniforms: &ProjectUniforms,
         segment_frames: &DecodedSegmentFrames,
         render_display: bool,
     ) {
-        let frame = segment_frames
-            .comparison
-            .as_ref()
-            .filter(|_| render_display && uniforms.comparison.is_some());
-        let frame_data = frame.map(|comparison| {
-            (
-                XY::new(comparison.frame.width(), comparison.frame.height()),
-                &comparison.frame,
-                uniforms.frame_number as f32 / uniforms.frame_rate.max(1) as f32,
-            )
-        });
-        self.comparison.prepare(
-            &constants.device,
-            &constants.queue,
-            uniforms.comparison.filter(|_| frame_data.is_some()),
-            frame_data,
-        );
-    }
-
-    fn prepare_comparison_cursor(
-        &mut self,
-        constants: &RenderVideoConstants,
-        uniforms: &ProjectUniforms,
-        segment_frames: &DecodedSegmentFrames,
-        render_display: bool,
-    ) {
-        let planned = uniforms
-            .comparison_cursor
-            .as_ref()
-            .zip(uniforms.comparison)
-            .filter(|_| render_display);
-        let Some((plan, display)) = planned else {
-            if let Some(layer) = &mut self.comparison_cursor {
-                layer.clear();
-            }
-            return;
-        };
-        let layer = self
-            .comparison_cursor
-            .get_or_insert_with(|| CursorLayer::new(&constants.device));
-        let mut inside = uniforms.clone();
-        inside.display = display;
-        inside.interpolated_cursor = Some(plan.current.clone());
-        inside.prev_cursor = plan.previous.clone();
-        inside.cursor_event_order = plan.event_order;
-        inside.display_motion = None;
-        inside.takeover = None;
-        inside.split = None;
-        let mut frames = segment_frames.clone();
-        frames.recording_time = plan.recording_time;
-        layer.prepare(&frames, &plan.events, &inside, constants);
+        let tracks = uniforms
+            .videos
+            .iter()
+            .map(|video| video.track + 1)
+            .max()
+            .unwrap_or(0)
+            .max(self.videos.len());
+        while self.videos.len() < tracks {
+            self.videos.push(CameraLayer::new_with_all_shared_pipelines(
+                &constants.device,
+                self.video_pipelines.0.clone(),
+                self.video_pipelines.1.clone(),
+            ));
+        }
+        self.video_cursors.resize_with(tracks, || None);
+        for track in 0..tracks {
+            let video = uniforms
+                .videos
+                .iter()
+                .find(|video| video.track == track)
+                .filter(|_| render_display);
+            let frame = video.and_then(|_| {
+                segment_frames
+                    .videos
+                    .iter()
+                    .find(|frame| frame.track == track)
+            });
+            let frame_data = frame.map(|frame| {
+                (
+                    XY::new(frame.frame.width(), frame.frame.height()),
+                    &frame.frame,
+                    uniforms.frame_number as f32 / uniforms.frame_rate.max(1) as f32,
+                )
+            });
+            self.videos[track].prepare(
+                &constants.device,
+                &constants.queue,
+                video
+                    .map(|video| video.display)
+                    .filter(|_| frame_data.is_some()),
+                frame_data,
+            );
+            let planned = video.and_then(|video| video.cursor.as_ref().map(|plan| (plan, video)));
+            let Some((plan, video)) = planned else {
+                if let Some(layer) = &mut self.video_cursors[track] {
+                    layer.clear();
+                }
+                continue;
+            };
+            let layer = self.video_cursors[track]
+                .get_or_insert_with(|| CursorLayer::new(&constants.device));
+            let mut inside = uniforms.clone();
+            inside.display = video.display;
+            inside.interpolated_cursor = Some(plan.current.clone());
+            inside.prev_cursor = plan.previous.clone();
+            inside.cursor_event_order = plan.event_order;
+            inside.display_motion = None;
+            inside.takeover = None;
+            inside.split = None;
+            let mut frames = segment_frames.clone();
+            frames.recording_time = plan.recording_time;
+            layer.prepare(&frames, &plan.events, &inside, constants);
+        }
     }
 
     fn prepare_audio_visualizer(
@@ -9757,8 +9777,7 @@ impl RendererLayers {
             camera_frame_data,
         );
 
-        self.prepare_comparison(constants, uniforms, segment_frames, render_display);
-        self.prepare_comparison_cursor(constants, uniforms, segment_frames, render_display);
+        self.prepare_videos(constants, uniforms, segment_frames, render_display);
 
         if let Some(mode) = uniforms.camera_background_effect_mode() {
             self.run_shared_camera_blur(&constants.device, &constants.queue, mode);
@@ -9951,8 +9970,7 @@ impl RendererLayers {
             encoder,
         );
         timings.camera_only_prepare_duration = start.elapsed();
-        self.prepare_comparison(constants, uniforms, segment_frames, render_display);
-        self.prepare_comparison_cursor(constants, uniforms, segment_frames, render_display);
+        self.prepare_videos(constants, uniforms, segment_frames, render_display);
 
         let start = Instant::now();
         if let Some(mode) = uniforms.camera_background_effect_mode() {
@@ -10263,8 +10281,15 @@ impl RendererLayers {
 
         if should_render_screen {
             self.display.render(passes.pass(content_view!(), load));
-            if uniforms.comparison.is_some() {
-                self.comparison.render(passes.pass(content_view!(), load));
+            for video in &uniforms.videos {
+                if let Some(layer) = self.videos.get(video.track) {
+                    layer.render(passes.pass(content_view!(), load));
+                }
+                if should_render_cursor
+                    && let Some(Some(layer)) = self.video_cursors.get(video.track)
+                {
+                    layer.render(passes.pass(content_view!(), load));
+                }
             }
         }
 
@@ -10272,9 +10297,6 @@ impl RendererLayers {
             let pass = passes.pass(content_view!(), load);
             self.click_ripple.render(pass);
             self.cursor.render(pass);
-            if let Some(layer) = &self.comparison_cursor {
-                layer.render(pass);
-            }
         }
 
         // After the cursor, which really does disappear behind the notch on a
@@ -11231,7 +11253,7 @@ mod project_uniforms_tests {
                     recording_time: time,
                     segment_has_camera: false,
                     display_placeholder: false,
-                    comparison: None,
+                    videos: Vec::new(),
                 };
                 let legacy = ProjectUniforms::new(
                     &constants,
@@ -11342,7 +11364,7 @@ mod project_uniforms_tests {
                     recording_time: time,
                     segment_has_camera: false,
                     display_placeholder: false,
-                    comparison: None,
+                    videos: Vec::new(),
                 };
                 let started = Instant::now();
                 let uniforms = ProjectUniforms::new_with_precomputed_cursor(
@@ -11493,7 +11515,7 @@ mod project_uniforms_tests {
                     recording_time: time,
                     segment_has_camera: false,
                     display_placeholder: false,
-                    comparison: None,
+                    videos: Vec::new(),
                 };
                 let linear = ProjectUniforms::new(
                     &constants,
@@ -11613,7 +11635,7 @@ mod project_uniforms_tests {
                         recording_time: time,
                         segment_has_camera: false,
                         display_placeholder: false,
-                        comparison: None,
+                        videos: Vec::new(),
                     };
                     let old = || {
                         ProjectUniforms::new(
@@ -11752,7 +11774,7 @@ mod project_uniforms_tests {
                 recording_time: time,
                 segment_has_camera: false,
                 display_placeholder: false,
-                comparison: None,
+                videos: Vec::new(),
             };
             let ordered = ProjectUniforms::new_with_precomputed_cursor(
                 &constants,
@@ -11838,7 +11860,7 @@ mod project_uniforms_tests {
                 recording_time: time,
                 segment_has_camera: false,
                 display_placeholder: false,
-                comparison: None,
+                videos: Vec::new(),
             };
             let uniforms = ProjectUniforms::new_with_precomputed_cursor(
                 &constants,
@@ -11978,7 +12000,7 @@ mod project_uniforms_tests {
                         recording_time: time,
                         segment_has_camera: false,
                         display_placeholder: false,
-                        comparison: None,
+                        videos: Vec::new(),
                     };
                     let started = Instant::now();
                     let uniforms = ProjectUniforms::new_with_precomputed_cursor(
@@ -12046,7 +12068,7 @@ mod project_uniforms_tests {
                 recording_time: 0.0,
                 segment_has_camera: false,
                 display_placeholder: false,
-                comparison: None,
+                videos: Vec::new(),
             };
             for decode_display in [true, false] {
                 frames.screen_size = if decode_display {
@@ -12236,7 +12258,7 @@ mod project_uniforms_tests {
     }
 
     #[tokio::test]
-    async fn a_camera_split_screen_gives_way_to_an_active_comparison_layout() {
+    async fn a_camera_split_screen_gives_way_to_an_active_video_layout() {
         let mut constants = cursor_test_constants().await;
         constants.options.camera_size = Some(XY::new(1280, 720));
         let mut project = ProjectConfiguration::default();
@@ -12252,23 +12274,22 @@ mod project_uniforms_tests {
             .unwrap(),
         );
         let mut compared = project.clone();
-        compared.timeline.as_mut().unwrap().comparison = Some(frameever_project::ComparisonTrack {
-            clips: vec![frameever_project::ComparisonClip {
-                recording_clip: 0,
-                start: 0.0,
-                trim_start: 0.0,
-                trim_end: 4.0,
-                name: None,
-                muted: false,
-                volume: 1.0,
-            }],
-            layouts: vec![frameever_project::ComparisonLayoutSegment::new(
-                0.0,
-                4.0,
-                frameever_project::ComparisonLayoutKind::SideBySide,
-            )],
-            ..Default::default()
-        });
+        let video = &mut compared.timeline.as_mut().unwrap().video;
+        video.push_track(vec![frameever_project::VideoClip {
+            track: 0,
+            recording_clip: 0,
+            start: 0.0,
+            trim_start: 0.0,
+            trim_end: 4.0,
+            name: None,
+            muted: false,
+            volume: 1.0,
+        }]);
+        video.layouts = vec![frameever_project::VideoLayoutSegment::new(
+            0.0,
+            4.0,
+            frameever_project::VideoLayoutKind::SideBySide,
+        )];
         let mut default_scene = compared.clone();
         default_scene
             .timeline
@@ -12290,7 +12311,7 @@ mod project_uniforms_tests {
             recording_time: 1.0,
             segment_has_camera: true,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let events = CursorEvents::default();
         let camera_bounds = |project: &ProjectConfiguration| {
@@ -12443,7 +12464,7 @@ mod project_uniforms_tests {
                 recording_time: index as f32 * 0.125,
                 segment_has_camera: true,
                 display_placeholder: false,
-                comparison: None,
+                videos: Vec::new(),
             };
             let events = CursorEvents {
                 moves: vec![cursor_move(0.0, position.x, position.y)],
@@ -12798,7 +12819,7 @@ mod source_video_tests {
             }),
             segment_offset: 0.0,
             transition_readers: None,
-            comparison_cursor: None,
+            video_cursor: None,
         }
     }
 

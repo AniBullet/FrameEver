@@ -7,10 +7,9 @@ use frameever_project::{
     TimelineFrameMapping, TimelineSegment, XY,
 };
 use frameever_rendering::{
-    ComparisonFetch, CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline,
-    ProjectRecordingsMeta, ProjectUniforms, RecordingSegmentDecoders, RenderQuality,
-    RenderVideoConstants, SegmentVideoPaths, SharedWgpuDevice, Video, ZoomTransformTimeline,
-    get_duration,
+    CursorAnchors, CursorEventOrder, PrecomputedCursorTimeline, ProjectRecordingsMeta,
+    ProjectUniforms, RecordingSegmentDecoders, RenderQuality, RenderVideoConstants,
+    SegmentVideoPaths, SharedWgpuDevice, Video, VideoFetch, ZoomTransformTimeline, get_duration,
 };
 use std::{
     collections::HashMap,
@@ -314,14 +313,14 @@ pub struct EditorInstance {
 }
 
 impl EditorInstance {
-    pub(crate) async fn with_comparison(
+    pub(crate) async fn with_videos(
         &self,
         frames: Option<frameever_rendering::DecodedSegmentFrames>,
         project: &ProjectConfiguration,
         timeline_time: f64,
-        how: ComparisonFetch,
+        how: VideoFetch,
     ) -> Option<frameever_rendering::DecodedSegmentFrames> {
-        frameever_rendering::with_comparison(
+        frameever_rendering::with_videos(
             frames,
             project,
             timeline_time,
@@ -566,7 +565,7 @@ impl EditorInstance {
                     keyboard_segments: Vec::new(),
                     audio_segments: Vec::new(),
                     camera3d_segments: Vec::new(),
-                    comparison: None,
+                    video: Default::default(),
                 });
 
                 if let Err(e) = project.write(&recording_meta.project_path) {
@@ -1393,11 +1392,11 @@ impl EditorInstance {
                                     clip_offsets,
                                 ).await
                             };
-                            self.with_comparison(
+                            self.with_videos(
                                 frames,
                                 &project,
                                 frame_time,
-                                if still_now { ComparisonFetch::Still } else { ComparisonFetch::Initial },
+                                if still_now { VideoFetch::Still } else { VideoFetch::Initial },
                             ).await
                         } => {
                             if preview_superseded(&preview_rx, last_presented)
@@ -1695,11 +1694,11 @@ impl EditorInstance {
                                         )
                                         .await;
                                     next_segment_frames = self
-                                        .with_comparison(
+                                        .with_videos(
                                             retried,
                                             &project,
                                             frame_time,
-                                            ComparisonFetch::Playback,
+                                            VideoFetch::Playback,
                                         )
                                         .await;
                                 }
@@ -2151,7 +2150,7 @@ async fn create_segments_with_audio(
             )
             .await
             .map_err(|e| format!("SingleSegment / {e}"))?
-            .with_comparison_cursor(cursor.clone());
+            .with_video_cursor(cursor.clone());
 
             Ok(vec![SegmentMedia {
                 audio,
@@ -2213,7 +2212,7 @@ async fn create_segments_with_audio(
                 )
                 .await
                 .map_err(|e| format!("MultipleSegments {i} / {e}"))?
-                .with_comparison_cursor(cursor.clone());
+                .with_video_cursor(cursor.clone());
 
                 let keyboard = Arc::new(s.keyboard_events(recording_meta));
 

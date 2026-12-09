@@ -726,7 +726,7 @@ async fn run_preview(
                 }
                 Err(error) => return Err(PreparingPreviewError::Render(error.to_string())),
             };
-            validate_output(&output, request, layout)?;
+            validate_output(&output, request, layout.clone())?;
             callback(request, output, layout);
             control.check()?;
             if !is_current(&requests, request) {

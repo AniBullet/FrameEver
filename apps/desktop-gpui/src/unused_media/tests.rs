@@ -1476,8 +1476,7 @@ fn the_close_check_counts_the_comparison_track_as_use() {
     };
     let mut config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
     assert!(Request::new(&config, &recordings, false).is_some());
-    config.timeline.as_mut().unwrap().comparison =
-        Some(serde_json::from_value(comparison_on(1)).unwrap());
+    config.timeline.as_mut().unwrap().video = serde_json::from_value(comparison_on(1)).unwrap();
     assert!(Request::new(&config, &recordings, false).is_none());
 }
 
@@ -1489,13 +1488,6 @@ fn comparison_clips_follow_their_recording_when_an_earlier_one_goes() {
     let fixture = Fixture::with(meta_json(3), config);
     let plan = fixture.plan().unwrap();
     assert_eq!(plan.removed, vec![1]);
-    let comparison = plan
-        .config
-        .timeline
-        .as_ref()
-        .unwrap()
-        .comparison
-        .as_ref()
-        .unwrap();
-    assert_eq!(comparison.clips[0].recording_clip, 1);
+    let video = &plan.config.timeline.as_ref().unwrap().video;
+    assert_eq!(video.clips[0].recording_clip, 1);
 }

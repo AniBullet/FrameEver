@@ -143,7 +143,7 @@ async fn export_frames(
             source_video: None,
             segment_offset: 0.0,
             transition_readers: None,
-            comparison_cursor: None,
+            video_cursor: None,
         },
         render_display: true,
     }];
@@ -211,7 +211,7 @@ async fn preview_frames(constants: &RenderVideoConstants) -> (Vec<u8>, f64, f64)
             recording_time: time,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let uniforms = ProjectUniforms::new(
             constants, &project, frame, FPS, OUTPUT, &cursor, &frames, duration, &zoom,
@@ -283,7 +283,7 @@ fn pair_frame(shift: u32) -> DecodedFrame {
     DecodedFrame::new(rgba, PAIR_SOURCE.x, PAIR_SOURCE.y)
 }
 
-fn pair_project(compared: bool) -> ProjectConfiguration {
+fn pair_project(tracks: usize) -> ProjectConfiguration {
     let mut project = still_project();
     let seconds = PAIR_FRAMES as f64 / PAIR_FPS as f64;
     let mut timeline: frameever_project::TimelineConfiguration =
@@ -297,26 +297,26 @@ fn pair_project(compared: bool) -> ProjectConfiguration {
             "zoomSegments": []
         }))
         .expect("timeline");
-    if compared {
-        timeline.comparison = Some(frameever_project::ComparisonTrack {
-            clips: vec![frameever_project::ComparisonClip {
-                recording_clip: 1,
+    for track in 0..tracks {
+        timeline
+            .video
+            .push_track(vec![frameever_project::VideoClip {
+                track: 0,
+                recording_clip: track as u32 + 1,
                 start: 0.0,
                 trim_start: 0.0,
                 trim_end: seconds,
                 name: None,
                 muted: false,
                 volume: 1.0,
-            }],
-            ..Default::default()
-        });
+            }]);
     }
     project.timeline = Some(timeline);
     project
 }
 
-async fn pair_milliseconds(constants: &RenderVideoConstants, compared: bool) -> Vec<f64> {
-    let project = pair_project(compared);
+async fn pair_milliseconds(constants: &RenderVideoConstants, tracks: usize) -> Vec<f64> {
+    let project = pair_project(tracks);
     let cursor = CursorEvents::default();
     let duration = PAIR_FRAMES as f64 / PAIR_FPS as f64;
     let mut zoom = ZoomTransformTimeline::from_project(&project, &cursor, duration, PAIR_SOURCE);
@@ -324,7 +324,9 @@ async fn pair_milliseconds(constants: &RenderVideoConstants, compared: bool) -> 
     let mut layers = editor_layers(constants);
     let mut renderer = FrameRenderer::new(constants);
     let main = pair_frame(0);
-    let other = pair_frame(240);
+    let others: Vec<DecodedFrame> = (0..tracks)
+        .map(|track| pair_frame(60 * (track as u32 + 1)))
+        .collect();
     let mut milliseconds = Vec::new();
     for frame in 0..PAIR_FRAMES {
         let time = frame as f32 / PAIR_FPS as f32;
@@ -337,13 +339,18 @@ async fn pair_milliseconds(constants: &RenderVideoConstants, compared: bool) -> 
             recording_time: time,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: compared.then(|| crate::ComparisonFrame {
-                frame: other.clone(),
-                recording_clip: 1,
-                source_time: time,
-                recording_time: time,
-                cursor: None,
-            }),
+            videos: others
+                .iter()
+                .enumerate()
+                .map(|(track, other)| crate::VideoFrame {
+                    track,
+                    frame: other.clone(),
+                    recording_clip: track as u32 + 1,
+                    source_time: time,
+                    recording_time: time,
+                    cursor: None,
+                })
+                .collect(),
         };
         let uniforms = ProjectUniforms::new(
             constants,
@@ -376,7 +383,7 @@ fn summarize(milliseconds: &mut [f64]) -> (f64, f64, f64) {
 
 #[test]
 #[ignore = "measurement; requires a graphics adapter"]
-fn comparison_pair_at_1080p60() {
+fn video_tracks_at_1080p60() {
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
@@ -386,22 +393,16 @@ fn comparison_pair_at_1080p60() {
                 .expect("runtime")
                 .block_on(async {
                     let constants = constants().await;
-                    let mut single = pair_milliseconds(&constants, false).await;
-                    let mut pair = pair_milliseconds(&constants, true).await;
-                    let single = summarize(&mut single);
-                    let pair = summarize(&mut pair);
-                    println!(
-                        "adapter {:?} software {}: 1080p one clip mean {:.2} ms p95 {:.2} ms max {:.2} ms; pair mean {:.2} ms p95 {:.2} ms max {:.2} ms; budget {:.2} ms",
-                        constants.adapter_name,
-                        constants.is_software_adapter,
-                        single.0,
-                        single.1,
-                        single.2,
-                        pair.0,
-                        pair.1,
-                        pair.2,
-                        1e3 / PAIR_FPS as f64
-                    );
+                    for tracks in [0, 1, 4] {
+                        let (mean, p95, max) =
+                            summarize(&mut pair_milliseconds(&constants, tracks).await);
+                        println!(
+                            "adapter {:?} software {}: 1080p main + {tracks} video tracks mean {mean:.2} ms p95 {p95:.2} ms max {max:.2} ms; budget {:.2} ms",
+                            constants.adapter_name,
+                            constants.is_software_adapter,
+                            1e3 / PAIR_FPS as f64
+                        );
+                    }
                 })
         })
         .expect("measurement thread")

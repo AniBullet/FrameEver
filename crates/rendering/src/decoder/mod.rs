@@ -3315,7 +3315,7 @@ mod managed_worker_tests {
             source_video: None,
             segment_offset: 10.25,
             transition_readers: None,
-            comparison_cursor: None,
+            video_cursor: None,
         };
         let input = ManagedSegmentVideoInput::new(
             0,

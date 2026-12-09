@@ -43,8 +43,8 @@ mod playback_follow;
 pub use playback_follow::PlaybackFollow;
 
 use frameever_project::{
-    CaptionTrackSegment, ComparisonLayoutKind, MaskKind, OverlayTrack, OverlayTrackKind,
-    ProjectConfiguration, SceneMode, ShapeKind, TextLayout, TimelineConfiguration, ZoomMode,
+    CaptionTrackSegment, MaskKind, OverlayTrack, OverlayTrackKind, ProjectConfiguration, SceneMode,
+    ShapeKind, TextLayout, TimelineConfiguration, VideoLayoutKind, ZoomMode,
 };
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -259,7 +259,7 @@ pub fn segment_fill(theme: &Theme, kind: TrackKind) -> Hsla {
         TrackKind::Zoom => theme.track_zoom,
         TrackKind::Caption | TrackKind::Text => theme.track_text,
         TrackKind::Audio => theme.track_audio,
-        TrackKind::Scene | TrackKind::Comparison | TrackKind::ComparisonLayout => theme.track_scene,
+        TrackKind::Scene | TrackKind::VideoTrack | TrackKind::VideoLayout => theme.track_scene,
         TrackKind::Keyboard | TrackKind::Image | TrackKind::Shape => theme.track_input,
         TrackKind::Style => theme.track_style,
         TrackKind::Mask => theme.track_mask,
@@ -903,8 +903,8 @@ pub enum TrackKind {
     Zoom,
     ThreeD,
     Scene,
-    Comparison,
-    ComparisonLayout,
+    VideoTrack,
+    VideoLayout,
 }
 
 impl TrackKind {
@@ -933,8 +933,8 @@ impl TrackKind {
             Self::Zoom => t!("Zoom"),
             Self::ThreeD => "3D",
             Self::Scene => t!("Scene"),
-            Self::Comparison => tc!("track", "Compare"),
-            Self::ComparisonLayout => tc!("track", "Layout"),
+            Self::VideoTrack => t!("Video track"),
+            Self::VideoLayout => tc!("track", "Layout"),
         }
     }
 
@@ -952,8 +952,8 @@ impl TrackKind {
             Self::Zoom => "icons/search.svg",
             Self::ThreeD => "icons/rotate-3d.svg",
             Self::Scene => "icons/video.svg",
-            Self::Comparison => "icons/columns-2.svg",
-            Self::ComparisonLayout => "icons/layout-grid.svg",
+            Self::VideoTrack => "icons/clapperboard.svg",
+            Self::VideoLayout => "icons/layout-grid.svg",
         }
     }
 
@@ -970,14 +970,14 @@ impl TrackKind {
             Self::Audio => track_color::AUDIO,
             Self::Zoom => track_color::ZOOM,
             Self::ThreeD => track_color::THREE_D,
-            Self::Scene | Self::Comparison | Self::ComparisonLayout => track_color::SCENE,
+            Self::Scene | Self::VideoTrack | Self::VideoLayout => track_color::SCENE,
         })
         .into()
     }
 
     pub fn picker_label(self) -> &'static str {
         match self {
-            Self::Clip | Self::Comparison => t!("Clip"),
+            Self::Clip | Self::VideoTrack => t!("Clip"),
             other => other.label(),
         }
     }
@@ -996,8 +996,10 @@ impl TrackKind {
             Self::Audio => t!("Add background music or import your own audio."),
             Self::Scene => t!("Switch layouts between your screen and camera."),
             Self::ThreeD => t!("Tilt the scene in 3D perspective."),
-            Self::Comparison => t!("Play a second clip beside your recording to compare them."),
-            Self::ComparisonLayout => t!("Choose how the two clips share the frame over time."),
+            Self::VideoTrack => {
+                t!("Another picture over your recording, from a recording or an MP4.")
+            }
+            Self::VideoLayout => t!("Choose how the pictures share the frame over time."),
         }
     }
 
@@ -1028,7 +1030,7 @@ impl TrackKind {
 }
 
 pub const ADD_TRACK_OPTIONS: &[TrackKind] = &[
-    TrackKind::Comparison,
+    TrackKind::VideoTrack,
     TrackKind::Style,
     TrackKind::Image,
     TrackKind::Caption,
@@ -1048,7 +1050,7 @@ pub struct TrackLanes {
     pub caption: bool,
     pub keyboard: bool,
     pub scene: bool,
-    pub comparison: bool,
+    pub video: u32,
     pub three_d: bool,
     pub text: u32,
     pub shape: u32,
@@ -1087,7 +1089,7 @@ impl TrackLanes {
                 .as_ref()
                 .is_some_and(|keyboard| keyboard.settings.enabled),
             scene: scene_available(config, has_camera),
-            comparison: timeline.is_some_and(|timeline| timeline.comparison.is_some()),
+            video: timeline.map_or(0, |timeline| timeline.video.tracks.len() as u32),
             three_d: timeline.is_some_and(|timeline| !timeline.camera3d_segments.is_empty()),
             text: timeline.map_or(0, |timeline| {
                 used_config_lane_count(timeline.text_segments.iter().map(|segment| segment.track))
@@ -1109,7 +1111,7 @@ impl TrackLanes {
             TrackKind::Caption => self.caption,
             TrackKind::Keyboard => self.keyboard,
             TrackKind::Scene => self.scene,
-            TrackKind::Comparison | TrackKind::ComparisonLayout => self.comparison,
+            TrackKind::VideoTrack | TrackKind::VideoLayout => self.video > 0,
             TrackKind::ThreeD => self.three_d,
             TrackKind::Style => self.style > 0,
             TrackKind::Image => self.image > 0,
@@ -1129,6 +1131,7 @@ impl TrackLanes {
             TrackKind::Shape => self.shape,
             TrackKind::Mask => self.mask,
             TrackKind::Audio => self.audio,
+            TrackKind::VideoTrack => self.video,
             _ => 0,
         }
     }
@@ -1186,12 +1189,12 @@ pub enum SegmentDetail {
         holds: Arc<[(f64, f64)]>,
         transition_in: Option<f64>,
     },
-    Comparison {
+    VideoTrack {
         name: SharedString,
         muted: bool,
     },
-    ComparisonLayout {
-        kind: ComparisonLayoutKind,
+    VideoLayout {
+        kind: VideoLayoutKind,
         transition_in: f64,
         transition_out: f64,
     },
@@ -1297,8 +1300,8 @@ pub struct TimelineModel {
     pub clips: Vec<Segment>,
     pub zoom: Vec<Segment>,
     pub scene: Vec<Segment>,
-    pub comparison: Vec<Segment>,
-    pub comparison_layout: Vec<Segment>,
+    pub video_clips: Vec<Segment>,
+    pub video_layouts: Vec<Segment>,
     pub three_d: Vec<Segment>,
     pub text: Vec<Segment>,
     pub shape: Vec<Segment>,
@@ -1380,8 +1383,8 @@ impl TimelineModel {
             TrackKind::Zoom => &self.zoom,
             TrackKind::ThreeD => &self.three_d,
             TrackKind::Scene => &self.scene,
-            TrackKind::Comparison => &self.comparison,
-            TrackKind::ComparisonLayout => &self.comparison_layout,
+            TrackKind::VideoTrack => &self.video_clips,
+            TrackKind::VideoLayout => &self.video_layouts,
         }
     }
 
@@ -1426,47 +1429,42 @@ impl TimelineModel {
             })
             .collect();
 
-        let comparison = timeline
-            .comparison
-            .as_ref()
-            .map(|track| {
-                track
-                    .clips
-                    .iter()
-                    .enumerate()
-                    .map(|(index, clip)| Segment {
-                        start: clip.start,
-                        end: clip.end(),
-                        lane: 0,
-                        detail: SegmentDetail::Comparison {
-                            name: comparison_clip_name(clip, index),
-                            muted: clip.muted,
-                        },
-                    })
-                    .collect()
+        let video_clips = timeline
+            .video
+            .clips
+            .iter()
+            .enumerate()
+            .map(|(index, clip)| Segment {
+                start: clip.start,
+                end: clip.end(),
+                lane: clip.track,
+                detail: SegmentDetail::VideoTrack {
+                    name: video_clip_name(clip, index),
+                    muted: clip.muted
+                        || timeline
+                            .video
+                            .tracks
+                            .get(clip.track as usize)
+                            .is_none_or(|track| track.muted),
+                },
             })
-            .unwrap_or_default();
+            .collect();
 
-        let comparison_layout = timeline
-            .comparison
-            .as_ref()
-            .map(|track| {
-                track
-                    .layouts
-                    .iter()
-                    .map(|layout| Segment {
-                        start: layout.start,
-                        end: layout.end,
-                        lane: 0,
-                        detail: SegmentDetail::ComparisonLayout {
-                            kind: layout.kind,
-                            transition_in: layout.transition_in,
-                            transition_out: layout.transition_out,
-                        },
-                    })
-                    .collect()
+        let video_layouts = timeline
+            .video
+            .layouts
+            .iter()
+            .map(|layout| Segment {
+                start: layout.start,
+                end: layout.end,
+                lane: 0,
+                detail: SegmentDetail::VideoLayout {
+                    kind: layout.kind,
+                    transition_in: layout.transition_in,
+                    transition_out: layout.transition_out,
+                },
             })
-            .unwrap_or_default();
+            .collect();
 
         let three_d = timeline
             .camera3d_segments
@@ -1629,8 +1627,8 @@ impl TimelineModel {
             clips,
             zoom,
             scene,
-            comparison,
-            comparison_layout,
+            video_clips,
+            video_layouts,
             three_d,
             text,
             shape,
@@ -1751,29 +1749,22 @@ fn build_rows(
             lane: 0,
         });
     }
-    if lanes.comparison {
-        rows.insert(
-            1,
-            TrackRow {
-                kind: TrackKind::ComparisonLayout,
+    if lanes.video > 0 {
+        let video_rows = (0..lanes.video)
+            .map(|lane| TrackRow {
+                kind: TrackKind::VideoTrack,
+                lane,
+            })
+            .chain(std::iter::once(TrackRow {
+                kind: TrackKind::VideoLayout,
                 lane: 0,
-            },
-        );
-        rows.insert(
-            1,
-            TrackRow {
-                kind: TrackKind::Comparison,
-                lane: 0,
-            },
-        );
+            }));
+        rows.splice(1..1, video_rows);
     }
     rows
 }
 
-pub fn comparison_clip_name(
-    clip: &frameever_project::ComparisonClip,
-    index: usize,
-) -> SharedString {
+pub fn video_clip_name(clip: &frameever_project::VideoClip, index: usize) -> SharedString {
     match clip
         .name
         .as_deref()
@@ -2027,25 +2018,31 @@ fn parse_hex_color(value: &str) -> Option<Hsla> {
     Some(gpui::rgb(rgb).into())
 }
 
-pub fn comparison_layout_label(kind: ComparisonLayoutKind) -> &'static str {
+pub fn video_layout_label(kind: VideoLayoutKind) -> &'static str {
     match kind {
-        ComparisonLayoutKind::SideBySide => t!("Side by side"),
-        ComparisonLayoutKind::TopBottom => t!("Top and bottom"),
-        ComparisonLayoutKind::PictureInPicture => t!("Picture in picture"),
-        ComparisonLayoutKind::Wipe => t!("Wipe"),
-        ComparisonLayoutKind::MainOnly => t!("Main only"),
-        ComparisonLayoutKind::ComparisonOnly => t!("Comparison only"),
+        VideoLayoutKind::SideBySide => t!("Side by side"),
+        VideoLayoutKind::TopBottom => t!("Top and bottom"),
+        VideoLayoutKind::PictureInPicture => t!("Picture in picture"),
+        VideoLayoutKind::Wipe => t!("Wipe"),
+        VideoLayoutKind::MainOnly => t!("Main only"),
+        VideoLayoutKind::TrackOnly => t!("Video only"),
+        VideoLayoutKind::Grid => t!("Grid"),
+        VideoLayoutKind::Feature => t!("1 large 2 small"),
+        VideoLayoutKind::Free => t!("Free"),
     }
 }
 
-pub fn comparison_layout_icon(kind: ComparisonLayoutKind) -> &'static str {
+pub fn video_layout_icon(kind: VideoLayoutKind) -> &'static str {
     match kind {
-        ComparisonLayoutKind::SideBySide => "icons/columns-2.svg",
-        ComparisonLayoutKind::TopBottom => "icons/rows-2.svg",
-        ComparisonLayoutKind::PictureInPicture => "icons/picture-in-picture.svg",
-        ComparisonLayoutKind::Wipe => "icons/square-split-horizontal.svg",
-        ComparisonLayoutKind::MainOnly => "icons/monitor.svg",
-        ComparisonLayoutKind::ComparisonOnly => "icons/clapperboard.svg",
+        VideoLayoutKind::SideBySide => "icons/columns-2.svg",
+        VideoLayoutKind::TopBottom => "icons/rows-2.svg",
+        VideoLayoutKind::PictureInPicture => "icons/picture-in-picture.svg",
+        VideoLayoutKind::Wipe => "icons/square-split-horizontal.svg",
+        VideoLayoutKind::MainOnly => "icons/monitor.svg",
+        VideoLayoutKind::TrackOnly => "icons/clapperboard.svg",
+        VideoLayoutKind::Grid => "icons/layout-grid.svg",
+        VideoLayoutKind::Feature => "icons/panel-left.svg",
+        VideoLayoutKind::Free => "icons/move.svg",
     }
 }
 
@@ -2134,6 +2131,7 @@ pub struct SegmentUi<'a> {
     /// Which end of the selected 3D shot the panel is editing, for the pose
     /// dots on its box.
     pub camera3d_editing_end: bool,
+    pub selected_row: Option<TrackRow>,
 }
 
 impl SegmentUi<'_> {
@@ -2147,16 +2145,17 @@ impl SegmentUi<'_> {
     }
 
     fn row_selected(&self, model: &TimelineModel, row: TrackRow) -> bool {
-        self.selection.is_some_and(|selection| {
-            selection.track == row.kind
-                && model
-                    .segments_for(row)
-                    .iter()
-                    .enumerate()
-                    .any(|(index, segment)| {
-                        segment.lane == row.lane && selection.indices.contains(&index)
-                    })
-        })
+        self.selected_row == Some(row)
+            || self.selection.is_some_and(|selection| {
+                selection.track == row.kind
+                    && model
+                        .segments_for(row)
+                        .iter()
+                        .enumerate()
+                        .any(|(index, segment)| {
+                            segment.lane == row.lane && selection.indices.contains(&index)
+                        })
+            })
     }
 }
 
@@ -2164,7 +2163,17 @@ impl SegmentUi<'_> {
 // Rendering
 // ---------------------------------------------------------------------------
 
-pub fn track_chip(kind: TrackKind, audio_only: bool, rest: Hsla, active: Hsla) -> impl IntoElement {
+pub fn video_track_name(track: usize) -> SharedString {
+    t!("Video {number}", number = track + 1).into()
+}
+
+pub fn track_chip(
+    kind: TrackKind,
+    lane: u32,
+    audio_only: bool,
+    rest: Hsla,
+    active: Hsla,
+) -> impl IntoElement {
     let recording = audio_only && kind == TrackKind::Clip;
     div()
         .w_full()
@@ -2195,9 +2204,11 @@ pub fn track_chip(kind: TrackKind, audio_only: bool, rest: Hsla, active: Hsla) -
                 .line_height(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(if recording {
-                    tc!("timeline lane", "Recording")
+                    SharedString::from(tc!("timeline lane", "Recording"))
+                } else if kind == TrackKind::VideoTrack {
+                    video_track_name(lane as usize)
                 } else {
-                    kind.label()
+                    SharedString::from(kind.label())
                 }),
         )
 }
@@ -2549,6 +2560,7 @@ pub fn render_row(
                 .relative()
                 .child(track_chip(
                     row.kind,
+                    row.lane,
                     model.audio_only,
                     rest_text,
                     active_text,
@@ -2790,14 +2802,14 @@ pub fn new_layout_segment(model: &TimelineModel, preview: f64) -> Option<(f64, f
         || !model.total_duration.is_finite()
         || preview >= model.total_duration
         || model
-            .comparison_layout
+            .video_layouts
             .iter()
             .any(|segment| preview >= segment.start && preview < segment.end)
     {
         return None;
     }
     let end = model
-        .comparison_layout
+        .video_layouts
         .iter()
         .filter(|segment| segment.start > preview)
         .map(|segment| segment.start)
@@ -3077,11 +3089,11 @@ fn render_empty_track(
             kind.picker_description().trim_end_matches(['.', '。']),
             Some(t!("Add scene")),
         ),
-        TrackKind::Comparison => (
+        TrackKind::VideoTrack => (
             kind.picker_description().trim_end_matches(['.', '。']),
             Some(t!("Add clip")),
         ),
-        TrackKind::ComparisonLayout => (t!("Default: side by side"), None),
+        TrackKind::VideoLayout => (t!("Project layout"), None),
         _ => return None,
     };
     Some(render_empty_prompt(
@@ -3229,7 +3241,7 @@ fn render_segment(
         kind,
     ));
 
-    if let SegmentDetail::ComparisonLayout {
+    if let SegmentDetail::VideoLayout {
         transition_in,
         transition_out,
         ..
@@ -4164,16 +4176,16 @@ fn label_body(
             label_glyph(theme, scene_icon(*mode), 14.)
         }
 
-        (SegmentDetail::ComparisonLayout { kind, .. }, LabelTier::Full | LabelTier::Compact) => {
+        (SegmentDetail::VideoLayout { kind, .. }, LabelTier::Full | LabelTier::Compact) => {
             label_row()
-                .child(label_primary(theme).child(comparison_layout_label(*kind)))
+                .child(label_primary(theme).child(video_layout_label(*kind)))
                 .into_any_element()
         }
-        (SegmentDetail::ComparisonLayout { kind, .. }, LabelTier::Glyph) => {
-            label_glyph(theme, comparison_layout_icon(*kind), 14.)
+        (SegmentDetail::VideoLayout { kind, .. }, LabelTier::Glyph) => {
+            label_glyph(theme, video_layout_icon(*kind), 14.)
         }
 
-        (SegmentDetail::Comparison { name, muted, .. }, LabelTier::Full | LabelTier::Compact) => {
+        (SegmentDetail::VideoTrack { name, muted, .. }, LabelTier::Full | LabelTier::Compact) => {
             label_row()
                 .child(label_primary(theme).child(name.clone()))
                 .when(*muted, |this| {
@@ -4182,7 +4194,7 @@ fn label_body(
                 .child(label_secondary(theme).child(format_clip_time(segment.end - segment.start)))
                 .into_any_element()
         }
-        (SegmentDetail::Comparison { .. }, LabelTier::Glyph) => {
+        (SegmentDetail::VideoTrack { .. }, LabelTier::Glyph) => {
             label_glyph(theme, "icons/columns-2.svg", 14.)
         }
 

@@ -419,7 +419,8 @@ pub(crate) struct ClipDrag {
 pub(crate) enum ImportDestination {
     #[default]
     Main,
-    Comparison {
+    VideoTrack {
+        track: usize,
         start: f64,
     },
 }
@@ -1540,12 +1541,16 @@ impl EditorWindow {
                                         })),
                                 )
                                 .children(removes_track.then(|| {
-                                    row("clips-import-remove", t!("Remove comparison track"))
+                                    row("clips-import-remove", t!("Remove video track"))
                                         .hover(move |style| style.bg(Hsla::from(theme.secondary)))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clips.import_menu = None;
                                             cx.notify();
-                                            this.remove_comparison_track(window, cx);
+                                            if let ImportDestination::VideoTrack { track, .. } =
+                                                this.clips.import_destination
+                                            {
+                                                this.remove_video_track(track, window, cx);
+                                            }
                                         }))
                                 })),
                         ),
@@ -2136,11 +2141,10 @@ impl PreparedMp4Import {
                 voice_eq: None,
                 volume: None,
             }),
-            ImportDestination::Comparison { start } => {
+            ImportDestination::VideoTrack { track, start } => {
                 timeline
-                    .comparison
-                    .get_or_insert_with(Default::default)
-                    .add_clip(index, start, 0.0, self.duration, self.name.clone());
+                    .video
+                    .add_clip(track, index, start, 0.0, self.duration, self.name.clone());
             }
         }
         add_clip_configs(&mut config, index, std::slice::from_ref(&self.segment));
@@ -2567,16 +2571,15 @@ fn source_asset_path(
 
 fn clear_untouched_canvas(config: &mut ProjectConfiguration, blank: bool, recordings: usize) {
     let mut main_only = config.clone();
-    let mut comparison_only = std::collections::BTreeSet::new();
+    let mut video_only = std::collections::BTreeSet::new();
     if let Some(timeline) = main_only.timeline.as_mut() {
-        if let Some(track) = timeline.comparison.take() {
-            comparison_only.extend(track.clips.iter().map(|clip| clip.recording_clip));
-        }
+        let video = std::mem::take(&mut timeline.video);
+        video_only.extend(video.clips.iter().map(|clip| clip.recording_clip));
         for segment in &timeline.segments {
-            comparison_only.remove(&segment.recording_clip);
+            video_only.remove(&segment.recording_clip);
         }
     }
-    let recordings = recordings.saturating_sub(comparison_only.len());
+    let recordings = recordings.saturating_sub(video_only.len());
     if !crate::editor_window::blank_canvas_untouched(&main_only, blank, false, recordings, false) {
         return;
     }
@@ -2681,7 +2684,7 @@ fn ensure_project_timeline<'a>(
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
-            comparison: None,
+            video: Default::default(),
             style_segments: Vec::new(),
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
@@ -3621,8 +3624,8 @@ pub(crate) fn append_cap_project_with(
     {
         let timeline =
             ensure_project_timeline(&mut config, target_project_path, &existing_segments)?;
-        let mut comparison_at = match destination {
-            ImportDestination::Comparison { start } => start,
+        let mut video_at = match destination {
+            ImportDestination::VideoTrack { start, .. } => start,
             ImportDestination::Main => 0.0,
         };
         for source_segment in source_timeline {
@@ -3631,16 +3634,16 @@ pub(crate) fn append_cap_project_with(
                 continue;
             };
 
-            if matches!(destination, ImportDestination::Comparison { .. }) {
-                let track = timeline.comparison.get_or_insert_with(Default::default);
-                let placed = track.add_clip(
+            if let ImportDestination::VideoTrack { track, .. } = destination {
+                let placed = timeline.video.add_clip(
+                    track,
                     *target_index,
-                    comparison_at,
+                    video_at,
                     source_segment.start,
                     source_segment.end,
                     source_segment.name,
                 );
-                comparison_at = placed.end();
+                video_at = placed.end();
                 continue;
             }
 
@@ -4655,7 +4658,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_imported_as_a_comparison_clip_leaves_the_main_track_alone() {
+    fn a_recording_imported_onto_a_video_track_leaves_the_main_track_alone() {
         let target = ImportFixture::new(MP4_WITHOUT_AUDIO);
         let source = target.root.join("source.ever");
         let source_segment = source.join("content/segments/segment-0");
@@ -4682,7 +4685,10 @@ mod tests {
             append_cap_project_with(
                 &target.project,
                 &source,
-                ImportDestination::Comparison { start: 2.0 }
+                ImportDestination::VideoTrack {
+                    track: 0,
+                    start: 2.0
+                }
             )
             .unwrap(),
             1
@@ -4690,7 +4696,7 @@ mod tests {
         let config = ProjectConfiguration::load(&target.project).unwrap();
         let timeline = config.timeline.unwrap();
         assert_eq!(main(&timeline), main_before);
-        let clips = timeline.comparison.unwrap().clips;
+        let clips = timeline.video.clips;
         assert_eq!(clips.len(), 1);
         assert_eq!(clips[0].recording_clip, 1);
         assert_eq!(clips[0].start, 2.0);
@@ -4699,15 +4705,20 @@ mod tests {
     }
 
     #[test]
-    fn an_mp4_imported_as_a_comparison_clip_is_not_a_main_clip() {
+    fn an_mp4_imported_onto_the_second_video_track_lands_there_and_not_on_the_main_track() {
         let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
         let mut prepared = fixture.prepare(Arc::new(AtomicBool::new(false)));
-        prepared.destination = ImportDestination::Comparison { start: 1.5 };
+        prepared.destination = ImportDestination::VideoTrack {
+            track: 1,
+            start: 1.5,
+        };
         let result = prepared.commit(&fixture.config).unwrap();
         let timeline = result.timeline.as_ref().unwrap();
         assert_eq!(timeline.segments.len(), 1);
-        let clips = &timeline.comparison.as_ref().unwrap().clips;
+        assert_eq!(timeline.video.tracks.len(), 2);
+        let clips = &timeline.video.clips;
         assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].track, 1);
         assert_eq!(clips[0].recording_clip, 1);
         assert_eq!(clips[0].start, 1.5);
         assert_eq!(clips[0].trim_start, 0.0);
@@ -4762,14 +4773,17 @@ mod tests {
     }
 
     #[test]
-    fn a_comparison_clip_does_not_stop_the_first_main_clip_replacing_the_canvas() {
+    fn a_video_track_clip_does_not_stop_the_first_main_clip_replacing_the_canvas() {
         let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
         let blank = blank_target(&fixture);
         assert_eq!(
             append_cap_project_with(
                 &blank,
                 &fixture.project,
-                ImportDestination::Comparison { start: 0.0 }
+                ImportDestination::VideoTrack {
+                    track: 0,
+                    start: 0.0
+                }
             )
             .unwrap(),
             1
@@ -4782,8 +4796,8 @@ mod tests {
         );
         assert_eq!(clip_order(&blank), [2]);
         let config = ProjectConfiguration::load(&blank).unwrap();
-        let comparison = config.timeline.unwrap().comparison.unwrap();
-        assert_eq!(comparison.clips[0].recording_clip, 1);
+        let video = config.timeline.unwrap().video;
+        assert_eq!(video.clips[0].recording_clip, 1);
     }
 
     #[test]

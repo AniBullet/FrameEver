@@ -2941,6 +2941,7 @@ impl EditorWindow {
         let editor = self.theme.editor;
         let frame_size = self
             .frame_layout
+            .as_ref()
             .map(|layout| (layout.output_size[0] as f32, layout.output_size[1] as f32))
             .unwrap_or((1920., 1080.));
         let (fitted_w, fitted_h) = letterbox((f32::from(w), f32::from(h)), frame_size);

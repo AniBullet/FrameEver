@@ -48,7 +48,7 @@ pub struct AudioRenderer {
     speed_audio_use_counter: u64,
     voice_enhancement: VoiceEnhancementCache,
     input_sounds: Option<Arc<InputSounds>>,
-    comparison_enhancement: VoiceEnhancementCache,
+    video_enhancement: Vec<VoiceEnhancementCache>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -214,7 +214,7 @@ impl AudioRenderer {
             speed_audio_use_counter: 0,
             voice_enhancement: VoiceEnhancementCache::default(),
             input_sounds: None,
-            comparison_enhancement: VoiceEnhancementCache::default(),
+            video_enhancement: Vec::new(),
         }
     }
 
@@ -232,7 +232,7 @@ impl AudioRenderer {
         self.elapsed_samples = self.playhead_to_samples(playhead);
         self.speed_audio_processors = [None, None];
         self.voice_enhancement = VoiceEnhancementCache::default();
-        self.comparison_enhancement = VoiceEnhancementCache::default();
+        self.video_enhancement.clear();
 
         self.cursor = match project.get_segment_time(playhead) {
             Some((segment_time, segment)) => AudioRendererCursor {
@@ -283,12 +283,9 @@ impl AudioRenderer {
             // it, so timeline-positioned music is aligned to the same grid.
             let frame_start = self.elapsed_samples;
             let (written, mut buf) = self.render_timeline_frame_raw(samples, project, timeline)?;
-            let comparison = timeline
-                .comparison
-                .as_ref()
-                .filter(|track| track.is_engaged());
-            if let Some(track) = comparison {
-                apply_gain(&mut buf, track.main_gain());
+            let video = Some(&timeline.video).filter(|video| video.is_engaged());
+            if let Some(video) = video {
+                apply_gain(&mut buf, video.main_gain());
             }
             let joins = crate::join_fade::hard_cut_joins(timeline, Self::SAMPLE_RATE);
             crate::join_fade::apply_join_fades(
@@ -301,8 +298,8 @@ impl AudioRenderer {
             if !self.music.is_empty() && !timeline.audio_segments.is_empty() {
                 mix_music(&self.music, timeline, frame_start, written, &mut buf);
             }
-            if let Some(track) = comparison {
-                self.mix_comparison(track, project, frame_start, written, &mut buf);
+            if let Some(video) = video {
+                self.mix_video_tracks(video, project, frame_start, written, &mut buf);
             }
             if let Some(input_sounds) = &self.input_sounds {
                 input_sounds.mix(&mut buf, frame_start);
@@ -314,15 +311,19 @@ impl AudioRenderer {
         self.render_linear_frame_raw(samples, project)
     }
 
-    fn mix_comparison(
+    fn mix_video_tracks(
         &mut self,
-        track: &frameever_project::ComparisonTrack,
+        video: &frameever_project::VideoTracks,
         project: &ProjectConfiguration,
         start: usize,
         count: usize,
         buf: &mut [f32],
     ) {
-        for slice in track.audio_slices(Self::SAMPLE_RATE, start, count) {
+        if self.video_enhancement.len() < video.tracks.len() {
+            self.video_enhancement
+                .resize_with(video.tracks.len(), VoiceEnhancementCache::default);
+        }
+        for slice in video.audio_slices(Self::SAMPLE_RATE, start, count) {
             let mut scratch = vec![0.0; slice.count * 2];
             let rendered = render_audio_data_chunk(
                 ClipAudio {
@@ -338,7 +339,7 @@ impl AudioRenderer {
                 slice.count,
                 0,
                 &mut scratch,
-                &mut self.comparison_enhancement,
+                &mut self.video_enhancement[slice.track],
             );
             let target = &mut buf[slice.out_offset * 2..(slice.out_offset + rendered) * 2];
             for (out, sample) in target.iter_mut().zip(&scratch) {
@@ -387,10 +388,7 @@ impl AudioRenderer {
             return Ok((written != 0).then_some(written));
         };
         let joins = crate::join_fade::hard_cut_joins(timeline, Self::SAMPLE_RATE);
-        let main_gain = timeline
-            .comparison
-            .as_ref()
-            .map_or(1.0, frameever_project::ComparisonTrack::main_gain);
+        let main_gain = timeline.video.main_gain();
         while written < samples {
             sources.check_cancelled()?;
             let (mapping, span) = if !timeline.transitions.is_empty()
@@ -3065,7 +3063,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![
                 ClipConfiguration {
@@ -3174,22 +3172,21 @@ mod tests {
         ));
     }
 
-    fn compared_level(configure: impl FnOnce(&mut frameever_project::ComparisonTrack)) -> f32 {
+    fn compared_level(configure: impl FnOnce(&mut frameever_project::VideoTracks)) -> f32 {
         let (_dir, mut renderer, mut project) = build_renderer_fixture();
-        let mut track = frameever_project::ComparisonTrack {
-            clips: vec![frameever_project::ComparisonClip {
-                recording_clip: 1,
-                start: 0.0,
-                trim_start: 0.0,
-                trim_end: 1.0,
-                name: None,
-                muted: false,
-                volume: 1.0,
-            }],
-            ..Default::default()
-        };
-        configure(&mut track);
-        project.timeline.as_mut().unwrap().comparison = Some(track);
+        let mut video = frameever_project::VideoTracks::default();
+        video.push_track(vec![frameever_project::VideoClip {
+            track: 0,
+            recording_clip: 1,
+            start: 0.0,
+            trim_start: 0.0,
+            trim_end: 1.0,
+            name: None,
+            muted: false,
+            volume: 1.0,
+        }]);
+        configure(&mut video);
+        project.timeline.as_mut().unwrap().video = video;
         renderer.set_playhead(0.1, &project);
         let (rendered, samples) = renderer.render_frame_raw(1920, &project).unwrap();
         assert_eq!(rendered, 1920);
@@ -3204,22 +3201,22 @@ mod tests {
     }
 
     #[test]
-    fn the_comparison_track_is_not_heard_until_it_is_unmuted() {
+    fn a_video_track_is_not_heard_until_it_is_unmuted() {
         let level = compared_level(|_| {});
         assert!((level / plain_level() - 1.0).abs() < 0.001);
     }
 
     #[test]
-    fn an_unmuted_comparison_clip_plays_on_top_of_the_clip_track() {
-        let level = compared_level(|track| track.audio.comparison_muted = false);
+    fn an_unmuted_video_clip_plays_on_top_of_the_clip_track() {
+        let level = compared_level(|track| track.tracks[0].muted = false);
         assert!((level / plain_level() - 5.0).abs() < 0.01, "{level}");
     }
 
     #[test]
-    fn muting_the_clip_track_leaves_only_the_comparison() {
+    fn muting_the_clip_track_leaves_only_the_video_track() {
         let level = compared_level(|track| {
-            track.audio.comparison_muted = false;
-            track.audio.main_muted = true;
+            track.tracks[0].muted = false;
+            track.main_audio.muted = true;
         });
         assert!((level / plain_level() - 4.0).abs() < 0.01, "{level}");
     }
@@ -3227,27 +3224,39 @@ mod tests {
     #[test]
     fn the_track_volumes_scale_each_side() {
         let level = compared_level(|track| {
-            track.audio.comparison_muted = false;
-            track.audio.main_volume = 0.5;
-            track.audio.comparison_volume = 0.25;
+            track.tracks[0].muted = false;
+            track.main_audio.volume = 0.5;
+            track.tracks[0].volume = 0.25;
         });
         assert!((level / plain_level() - 1.5).abs() < 0.01, "{level}");
         let clip = compared_level(|track| {
-            track.audio.comparison_muted = false;
+            track.tracks[0].muted = false;
             track.clips[0].volume = 0.5;
             track.clips[0].muted = false;
         });
         assert!((clip / plain_level() - 3.0).abs() < 0.01, "{clip}");
         let silenced = compared_level(|track| {
-            track.audio.comparison_muted = false;
+            track.tracks[0].muted = false;
             track.clips[0].muted = true;
         });
         assert!((silenced / plain_level() - 1.0).abs() < 0.001);
     }
 
     #[test]
-    fn the_clip_track_volume_applies_even_when_the_comparison_is_muted() {
-        let level = compared_level(|track| track.audio.main_volume = 0.5);
+    fn every_unmuted_video_track_is_mixed_in() {
+        let level = compared_level(|video| {
+            video.push_track(video.clips.clone());
+            video.push_track(video.clips[..1].to_vec());
+            for track in &mut video.tracks {
+                track.muted = false;
+            }
+        });
+        assert!((level / plain_level() - 13.0).abs() < 0.02, "{level}");
+    }
+
+    #[test]
+    fn the_clip_track_volume_applies_even_when_the_video_tracks_are_muted() {
+        let level = compared_level(|track| track.main_audio.volume = 0.5);
         assert!((level / plain_level() - 0.5).abs() < 0.001, "{level}");
     }
 
@@ -3326,7 +3335,7 @@ mod tests {
                     keyboard_segments: Vec::new(),
                     audio_segments: Vec::new(),
                     camera3d_segments: Vec::new(),
-                    comparison: None,
+                    video: Default::default(),
                 }),
                 clips: vec![ClipConfiguration {
                     index: 0,
@@ -3732,7 +3741,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![ClipConfiguration {
                 index: 0,
@@ -3851,7 +3860,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![
                 ClipConfiguration {
@@ -4101,7 +4110,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![ClipConfiguration {
                 index: 0,
@@ -4145,7 +4154,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![ClipConfiguration {
                 index: 0,
@@ -4293,7 +4302,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments,
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             clips: vec![ClipConfiguration {
                 index: 0,
