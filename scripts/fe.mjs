@@ -21,6 +21,7 @@ import {
 	mainBinaryName,
 } from "./bundle-gpui.mjs";
 import { describe as describeFinding, privacyCheck } from "./privacy.mjs";
+import { whatsNew } from "./whats-new.mjs";
 
 export const root = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -108,6 +109,8 @@ const COMMANDS = {
 	design: "Generate docs/design/tokens.css and tokens.js from tokens.json",
 	icons:
 		"Copy every icon in assets/icons/sources.json from its pinned Lucide or Tabler release",
+	"whats-new":
+		"Render the What's new clips for a version from docs/design/surfaces/whats-new-media.html into assets/whats-new/<version>/: fe whats-new <x.y.z> [--fps 20] [--quality 70] [--width 800]",
 };
 
 export function parseArgs(argv) {
@@ -934,6 +937,7 @@ function test({ flags, positional }) {
 			"scripts/prepare-gpui-dependency.test.mjs",
 			"scripts/privacy.test.mjs",
 			"scripts/repo-invariants.test.mjs",
+			"scripts/whats-new.test.mjs",
 		]);
 	}
 	console.log("\n\u001b[32m✓ Tests passed\u001b[0m");
@@ -2081,7 +2085,7 @@ function icons() {
 function help() {
 	console.log("Usage: pnpm fe <command> [options]\n");
 	for (const [name, description] of Object.entries(COMMANDS)) {
-		console.log(`  ${name.padEnd(8)} ${description}`);
+		console.log(`  ${name.padEnd(10)} ${description}`);
 	}
 }
 
@@ -2105,6 +2109,13 @@ const HANDLERS = {
 	privacy,
 	design,
 	icons,
+	"whats-new": async (args) => {
+		try {
+			await whatsNew(args);
+		} catch (error) {
+			fail(error.message);
+		}
+	},
 };
 
 if (
