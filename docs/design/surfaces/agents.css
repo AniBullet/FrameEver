@@ -107,18 +107,6 @@
 	flex-shrink: 0;
 }
 
-.agent-line {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 6px 0;
-}
-
-.agent-lines {
-	padding-bottom: 8px;
-}
-
 .status {
 	position: relative;
 	display: inline-flex;
@@ -180,4 +168,150 @@
 .inv thead th {
 	color: var(--muted-foreground);
 	font-weight: 500;
+}
+
+.stage figure.stack > .group-card + .group-card {
+	margin-top: 12px;
+}
+
+.place {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 0;
+	border-top: 1px solid var(--border);
+}
+
+.place:first-child {
+	border-top: 0;
+}
+
+.place-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.place-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.place-path {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: var(--text-small);
+	color: var(--muted-foreground);
+	background: none;
+	padding: 0;
+}
+
+.readers {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	margin-top: 4px;
+	font-size: var(--text-small);
+	color: var(--foreground);
+}
+
+.reader.more {
+	color: var(--muted-foreground);
+}
+
+.place .ctl {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+}
+
+.tipped {
+	position: relative;
+	display: inline-flex;
+	outline: none;
+}
+
+.tipped .tooltip {
+	position: absolute;
+	left: 0;
+	bottom: 100%;
+	margin-bottom: 6px;
+	white-space: nowrap;
+	z-index: 2;
+}
+
+.tipped.more .tooltip {
+	white-space: normal;
+	width: 300px;
+}
+
+.status .tooltip {
+	left: auto;
+	right: 0;
+}
+
+.add-row {
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+}
+
+.add-row .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.mini-title {
+	width: 360px;
+	height: 36px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 8px 0 12px;
+	border-radius: var(--radius-lg);
+	background: var(--card);
+	border: 1px solid var(--border);
+}
+
+.mini-logo {
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	background: var(--primary);
+}
+
+.mini-name {
+	font-size: var(--text-small);
+	color: var(--foreground);
+	flex: 1;
+}
+
+.mini-icons {
+	display: flex;
+	gap: 4px;
+}
+
+.mini-icon {
+	position: relative;
+	width: 28px;
+	height: 28px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--muted-foreground);
+	border-radius: var(--radius-sm);
+}
+
+.attention-dot {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--link);
+	box-shadow: 0 0 0 2px var(--card);
 }
