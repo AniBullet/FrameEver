@@ -784,7 +784,7 @@ impl ControlsWindow {
     fn action_button(
         &self,
         id: &'static str,
-        name: &'static str,
+        name: impl Into<SharedString>,
         icon: &'static str,
         disabled: bool,
         control: Control,
@@ -1606,6 +1606,10 @@ impl ControlsWindow {
                 self.session.read(cx).chapter_marks_available(),
             ),
             (Control::Draw, self.can_draw(cx)),
+            (
+                Control::InputDisplay,
+                !busy && self.session.read(cx).input_switch_available(),
+            ),
             (Control::Options, true),
         ]);
         groups
@@ -1637,6 +1641,12 @@ impl ControlsWindow {
             Control::Delete => self.confirm_action(DestructiveAction::Delete, window, cx),
             Control::Issue | Control::DismissIssue => self.toggle_issue_card(window, cx),
             Control::Draw => self.toggle_draw(window, cx),
+            Control::InputDisplay => {
+                if !self.busy(cx) {
+                    self.session
+                        .update(cx, |session, cx| session.toggle_input_shown(cx));
+                }
+            }
             Control::ChapterMark => {
                 self.session
                     .update(cx, |session, cx| session.add_chapter_marker(cx));
@@ -1942,6 +1952,15 @@ impl ControlsWindow {
         let busy = self.busy(cx);
         let can_draw = self.can_draw(cx);
         let draw_surface = self.draw_surface(cx);
+        let input_switch = session
+            .mode()
+            .filter(|_| session.input_switch_available())
+            .map(|mode| {
+                (
+                    session.input_shown(),
+                    crate::session::input_switch_label(mode, session.input_shown(), true),
+                )
+            });
         let pause_pending = session.pause_pending();
         let pause_tooltip = if session.pause_uncertain() {
             t!("Capture state is unconfirmed. Use Stop.")
@@ -2106,6 +2125,25 @@ impl ControlsWindow {
                                 this.press(Control::Draw, window, cx)
                             }),
                         )
+                    }),
+                )
+            })
+            .when_some(input_switch, |this, (shown, label)| {
+                let tooltip = label.clone();
+                this.child(
+                    self.action_button(
+                        "input-display",
+                        label,
+                        "icons/keyboard.svg",
+                        busy,
+                        Control::InputDisplay,
+                    )
+                    .when(shown, |this| this.bg(theme.selection))
+                    .tooltip(move |_, cx| ui::Tooltip::new(&theme, tooltip.clone()).view(cx))
+                    .when(!busy, |this| {
+                        this.on_click(cx.listener(|this, _, window, cx| {
+                            this.press(Control::InputDisplay, window, cx);
+                        }))
                     }),
                 )
             })
@@ -2500,6 +2538,122 @@ mod repaint_tests {
         frameever_recording::sources::screen_capture::ScreenCaptureTarget::Display {
             id: "1".parse().unwrap(),
         }
+    }
+
+    struct StoreGuard {
+        _directory: tempfile::TempDir,
+    }
+
+    impl StoreGuard {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            crate::store::set_test_tauri_store_path(Some(directory.path().join("store")));
+            Self {
+                _directory: directory,
+            }
+        }
+    }
+
+    impl Drop for StoreGuard {
+        fn drop(&mut self) {
+            crate::store::set_test_tauri_store_path(None);
+        }
+    }
+
+    fn press_input_button(
+        controls: &gpui::Entity<ControlsWindow>,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        controls.update_in(cx, |controls, window, cx| {
+            controls.press(Control::InputDisplay, window, cx)
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_input_button_shows_and_hides_the_live_display_and_remembers_the_choice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use frameever_recording::live_input_display::{InstantInputDisplay, LiveInputDisplay};
+        let _store = StoreGuard::new();
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+        });
+        let display = LiveInputDisplay::new(InstantInputDisplay {
+            shown: false,
+            ..Default::default()
+        });
+        let live = display.clone();
+        let (controls, cx) = cx.add_window_view(move |window, cx| {
+            let session = RecordingSession::global(cx);
+            session.update(cx, |session, _| session.record_instant_for_test(Some(live)));
+            ControlsWindow::new(session, false, window, cx)
+        });
+        assert!(!display.is_visible());
+        assert!(!crate::store::GeneralSettings::load().instant_show_input);
+
+        press_input_button(&controls, cx);
+        assert!(display.is_visible());
+        assert!(crate::store::GeneralSettings::load().instant_show_input);
+        controls.update(cx, |controls, cx| {
+            assert!(controls.session.read(cx).input_shown());
+        });
+
+        press_input_button(&controls, cx);
+        assert!(!display.is_visible());
+        assert!(!crate::store::GeneralSettings::load().instant_show_input);
+        controls.update(cx, |controls, cx| {
+            assert!(!controls.session.read(cx).input_shown());
+        });
+    }
+
+    #[gpui::test]
+    fn in_a_studio_recording_the_input_button_flips_record_input_only(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _store = StoreGuard::new();
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+        });
+        let (controls, cx) = cx.add_window_view(|window, cx| {
+            let session = RecordingSession::global(cx);
+            session.update(cx, |session, _| {
+                session.record_target_for_test(screen_target());
+                session.sync_input_shown();
+                session.phase = Phase::Recording { paused: false };
+            });
+            ControlsWindow::new(session, false, window, cx)
+        });
+        assert!(crate::store::GeneralSettings::load().capture_keyboard_events);
+
+        press_input_button(&controls, cx);
+        let settings = crate::store::GeneralSettings::load();
+        assert!(!settings.capture_keyboard_events);
+        assert!(!settings.instant_show_input);
+
+        press_input_button(&controls, cx);
+        assert!(crate::store::GeneralSettings::load().capture_keyboard_events);
+    }
+
+    #[gpui::test]
+    fn the_input_button_is_only_offered_where_input_can_be_shown_or_recorded(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+        });
+        let session = cx.update(|cx| RecordingSession::global(cx));
+        session.update(cx, |session, _| {
+            session.record_for_test(None);
+            assert!(!session.input_switch_available());
+            session.record_target_for_test(screen_target());
+            assert!(session.input_switch_available());
+            session.record_instant_for_test(None);
+            assert!(!session.input_switch_available());
+        });
     }
 
     #[gpui::test]

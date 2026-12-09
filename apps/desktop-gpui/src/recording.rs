@@ -662,6 +662,15 @@ impl ActiveRecording {
         }
     }
 
+    pub fn live_input_display(
+        &self,
+    ) -> Option<frameever_recording::live_input_display::LiveInputDisplay> {
+        match &self.handle {
+            Handle::Studio(_) => None,
+            Handle::Instant(handle) => handle.input_display(),
+        }
+    }
+
     fn microphone_switch(&self) -> Option<frameever_recording::sources::MicrophoneSwitch> {
         match &self.handle {
             Handle::Studio(_) => None,
@@ -2059,7 +2068,7 @@ async fn start_attempt(
                     .with_window_only(window_only)
                     .with_max_output_size(instant_max_resolution)
                     .with_click_highlight(settings.instant_click_highlight)
-                    .with_input_display(settings.instant_input_display()),
+                    .with_input_display(Some(settings.instant_input_display())),
             );
             if let Some(gate) = config.start_gate.clone() {
                 builder = builder.with_start_gate(gate);

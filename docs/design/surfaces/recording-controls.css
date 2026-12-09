@@ -628,6 +628,11 @@
 	overflow: hidden;
 }
 
+.sum-input {
+	border-radius: var(--radius-sm);
+	margin-left: 2px;
+}
+
 .sum-state {
 	display: flex;
 	align-items: center;

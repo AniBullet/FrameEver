@@ -391,6 +391,32 @@ main > section .seg {
 	cursor: pointer;
 }
 
+.sum-input {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-left: 2px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+
+.sum-input.on {
+	background: var(--selection);
+	color: var(--selection-foreground);
+}
+
+.sum-input:hover {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
 .sum-state {
 	display: flex;
 	align-items: center;

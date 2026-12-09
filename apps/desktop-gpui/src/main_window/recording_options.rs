@@ -56,16 +56,11 @@ fn state_icons(mode: Mode, settings: &GeneralSettings) -> Vec<&'static str> {
     if mode != Mode::Instant {
         return Vec::new();
     }
-    [
-        (
-            settings.instant_click_highlight,
-            "icons/mouse-pointer-2.svg",
-        ),
-        (settings.instant_show_input, "icons/keyboard.svg"),
-    ]
-    .into_iter()
-    .filter_map(|(on, icon)| on.then_some(icon))
-    .collect()
+    settings
+        .instant_click_highlight
+        .then_some("icons/mouse-pointer-2.svg")
+        .into_iter()
+        .collect()
 }
 
 const MATCH_DISPLAY_CHOICE: &str = "matchDisplay";
@@ -456,9 +451,67 @@ impl MainWindow {
                 .flex_1()
                 .min_w_0()
                 .items_center()
+                .gap(px(2.))
                 .child(button)
+                .child(self.render_input_switch(&settings, cx))
                 .into_any_element(),
         )
+    }
+
+    fn render_input_switch(
+        &self,
+        settings: &GeneralSettings,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let mode = recording_mode_for(self.mode);
+        let shown = settings.input_shown(mode);
+        let label = crate::session::input_switch_label(mode, shown, false);
+        let tooltip = label.clone();
+        focus_ring(
+            div()
+                .id("input-switch")
+                .role(gpui::Role::Switch)
+                .aria_toggled(if shown {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .aria_label(label)
+                .accessibility_id("input-display")
+                .tab_index(0)
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(8.))
+                .when(shown, |this| this.bg(theme.selection))
+                .hover(move |style| style.bg(theme.accent))
+                .tooltip(move |_, cx| ui::Tooltip::new(&theme, tooltip.clone()).view(cx))
+                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                .child(
+                    svg()
+                        .path("icons/keyboard.svg")
+                        .size(px(16.))
+                        .text_color(if shown {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
+                ),
+            theme,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_input_shown(cx)))
+    }
+
+    pub(super) fn toggle_input_shown(&mut self, cx: &mut Context<Self>) {
+        let mode = recording_mode_for(self.mode);
+        let shown = !GeneralSettings::load().input_shown(mode);
+        if !store::set_input_shown(mode, shown) {
+            tracing::warn!("Could not save the input display setting");
+        }
+        cx.notify();
     }
 
     pub(super) fn render_recording_options(
@@ -955,14 +1008,11 @@ mod tests {
         settings.instant_show_input = false;
         assert!(state_icons(Mode::Instant, &settings).is_empty());
         settings.instant_show_input = true;
-        assert_eq!(
-            state_icons(Mode::Instant, &settings),
-            ["icons/keyboard.svg"]
-        );
+        assert!(state_icons(Mode::Instant, &settings).is_empty());
         settings.instant_click_highlight = true;
         assert_eq!(
             state_icons(Mode::Instant, &settings),
-            ["icons/mouse-pointer-2.svg", "icons/keyboard.svg"]
+            ["icons/mouse-pointer-2.svg"]
         );
         assert!(state_icons(Mode::Studio, &settings).is_empty());
     }
@@ -1054,7 +1104,7 @@ mod tests {
         };
         assert_eq!(keys(Mode::Instant), ["instantShowInput"]);
         assert!(keys(Mode::Studio).is_empty());
-        assert_eq!(GeneralSettings::load().instant_input_display(), None);
+        assert!(!GeneralSettings::load().instant_input_display().shown);
         choose("instantShowInput", Value::Bool(true));
         assert_eq!(
             keys(Mode::Instant),
@@ -1100,7 +1150,7 @@ mod tests {
         );
         choose("instantInputSize", Value::from(90.0));
         choose("instantInputOpacity", Value::from(40.0));
-        let shown = GeneralSettings::load().instant_input_display().unwrap();
+        let shown = GeneralSettings::load().instant_input_display();
         assert_eq!(shown.preset, "full-keyboard");
         assert_eq!((shown.position.x, shown.position.y), (1.0, 0.0));
         assert_eq!((shown.size, shown.opacity), (90.0, 40.0));
@@ -1132,14 +1182,11 @@ mod tests {
         assert_eq!(row("instantInputGamepadPreset").chosen(), Some(0));
         choose("instantShowInput", Value::Bool(false));
         assert_eq!(keys(Mode::Instant), ["instantShowInput"]);
-        assert_eq!(GeneralSettings::load().instant_input_display(), None);
+        assert!(!GeneralSettings::load().instant_input_display().shown);
     }
 
     fn shown_device() -> frameever_recording::live_input_display::InputDevice {
-        GeneralSettings::load()
-            .instant_input_display()
-            .unwrap()
-            .device
+        GeneralSettings::load().instant_input_display().device
     }
 
     #[test]
@@ -1188,10 +1235,7 @@ mod tests {
         assert!(row().save(3));
         assert_eq!(row().chosen(), Some(3));
         assert_eq!(
-            GeneralSettings::load()
-                .instant_input_display()
-                .unwrap()
-                .preset,
+            GeneralSettings::load().instant_input_display().preset,
             "user:p-2"
         );
         assert_eq!(
@@ -1219,7 +1263,7 @@ mod tests {
             ]
         );
         assert!(pads.save(1));
-        let shown = GeneralSettings::load().instant_input_display().unwrap();
+        let shown = GeneralSettings::load().instant_input_display();
         assert_eq!(
             (shown.gamepad_preset.as_str(), shown.preset.as_str()),
             ("user:p-3", "user:p-2")
@@ -1242,6 +1286,39 @@ mod tests {
             std::fs::read(fixture.0.path().join("store")).unwrap(),
             b"invalid json"
         );
+    }
+
+    #[gpui::test]
+    fn the_footer_switch_flips_the_input_setting_of_the_mode_it_is_in(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _store = TestStore::new();
+        let session = cx.update(|cx| {
+            crate::main_window::bind_keys(cx);
+            crate::feeds::Feeds::init(cx);
+            crate::media_access::MediaAccess::init(cx);
+            crate::target_overlay::TargetSelect::init(cx);
+            crate::session::RecordingSession::init(cx)
+        });
+        let (main, cx) = cx.add_window_view(move |window, cx| MainWindow::new(session, window, cx));
+        main.update(cx, |main, cx| {
+            main.mode = Mode::Studio;
+            assert!(GeneralSettings::load().capture_keyboard_events);
+            main.toggle_input_shown(cx);
+            assert!(!GeneralSettings::load().capture_keyboard_events);
+            assert!(!GeneralSettings::load().instant_show_input);
+
+            main.mode = Mode::Instant;
+            main.toggle_input_shown(cx);
+            assert!(GeneralSettings::load().instant_show_input);
+            assert!(!GeneralSettings::load().capture_keyboard_events);
+            main.toggle_input_shown(cx);
+            assert!(!GeneralSettings::load().instant_show_input);
+
+            main.mode = Mode::Studio;
+            main.toggle_input_shown(cx);
+            assert!(GeneralSettings::load().capture_keyboard_events);
+        });
     }
 
     #[gpui::test]

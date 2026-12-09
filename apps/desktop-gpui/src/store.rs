@@ -1555,6 +1555,14 @@ pub fn set_recording_system_audio(enabled: bool) -> bool {
     set_store_setting(RECORDING_SETTINGS, "systemAudio", Value::Bool(enabled))
 }
 
+pub fn set_input_shown(mode: crate::recording::RecordingMode, shown: bool) -> bool {
+    let key = match mode {
+        crate::recording::RecordingMode::Instant => "instantShowInput",
+        crate::recording::RecordingMode::Studio => "captureKeyboardEvents",
+    };
+    set_store_setting(GENERAL_SETTINGS, key, Value::Bool(shown))
+}
+
 pub fn set_recording_microphone_name(name: Option<&str>) -> bool {
     set_store_setting(
         RECORDING_SETTINGS,
@@ -1681,21 +1689,27 @@ impl GeneralSettings {
 
     pub fn instant_input_display(
         &self,
-    ) -> Option<frameever_recording::live_input_display::InstantInputDisplay> {
-        self.instant_show_input.then(|| {
-            frameever_recording::live_input_display::InstantInputDisplay {
-                preset: self.instant_input_preset.clone(),
-                gamepad_preset: self.instant_input_gamepad_preset.clone(),
-                style: Default::default(),
-                device: self.instant_input_device.into(),
-                position: frameever_project::XY::new(
-                    self.instant_input_position.0,
-                    self.instant_input_position.1,
-                ),
-                size: self.instant_input_size,
-                opacity: self.instant_input_opacity,
-            }
-        })
+    ) -> frameever_recording::live_input_display::InstantInputDisplay {
+        frameever_recording::live_input_display::InstantInputDisplay {
+            preset: self.instant_input_preset.clone(),
+            gamepad_preset: self.instant_input_gamepad_preset.clone(),
+            style: Default::default(),
+            device: self.instant_input_device.into(),
+            position: frameever_project::XY::new(
+                self.instant_input_position.0,
+                self.instant_input_position.1,
+            ),
+            size: self.instant_input_size,
+            opacity: self.instant_input_opacity,
+            shown: self.instant_show_input,
+        }
+    }
+
+    pub fn input_shown(&self, mode: crate::recording::RecordingMode) -> bool {
+        match mode {
+            crate::recording::RecordingMode::Instant => self.instant_show_input,
+            crate::recording::RecordingMode::Studio => self.capture_keyboard_events,
+        }
     }
 
     pub fn load() -> Self {
@@ -3723,7 +3737,7 @@ mod tests {
     }
 
     #[test]
-    fn instant_recordings_show_input_only_when_the_setting_is_on() {
+    fn instant_recordings_start_with_the_display_shown_only_when_the_setting_is_on() {
         use frameever_project::XY;
         use frameever_recording::live_input_display::{InputDevice, InstantInputDisplay};
         let shown = |general: &str| {
@@ -3733,11 +3747,17 @@ mod tests {
             );
             GeneralSettings::load().instant_input_display()
         };
-        assert_eq!(GeneralSettings::default().instant_input_display(), None);
-        assert_eq!(shown("{}"), None);
+        assert!(!GeneralSettings::default().instant_input_display().shown);
+        assert_eq!(
+            shown("{}"),
+            InstantInputDisplay {
+                shown: false,
+                ..Default::default()
+            }
+        );
         assert_eq!(
             shown(r#"{ "instantShowInput": true }"#),
-            Some(InstantInputDisplay {
+            InstantInputDisplay {
                 preset: "wasd-mouse".into(),
                 gamepad_preset: "gamepad".into(),
                 style: Default::default(),
@@ -3745,13 +3765,14 @@ mod tests {
                 position: XY::new(0.0, 1.0),
                 size: 60.0,
                 opacity: 80.0,
-            })
+                shown: true,
+            }
         );
         assert_eq!(
             shown(
                 r#"{ "instantShowInput": true, "instantInputPreset": "full-keyboard", "instantInputGamepadPreset": "user:p-pad", "instantInputDevice": "keyboardAndMouse", "instantInputSize": 90, "instantInputOpacity": 45, "instantInputPosition": { "x": 0.5, "y": 0.25 } }"#
             ),
-            Some(InstantInputDisplay {
+            InstantInputDisplay {
                 preset: "full-keyboard".into(),
                 gamepad_preset: "user:p-pad".into(),
                 style: Default::default(),
@@ -3759,14 +3780,30 @@ mod tests {
                 position: XY::new(0.5, 0.25),
                 size: 90.0,
                 opacity: 45.0,
-            })
+                shown: true,
+            }
         );
-        assert_eq!(
-            shown(
-                r#"{ "instantShowInput": false, "instantInputPreset": "full-keyboard", "instantInputSize": 90 }"#
-            ),
-            None
+        let off = shown(
+            r#"{ "instantShowInput": false, "instantInputPreset": "full-keyboard", "instantInputSize": 90 }"#,
         );
+        assert!(!off.shown);
+        assert_eq!((off.preset.as_str(), off.size), ("full-keyboard", 90.0));
+    }
+
+    #[test]
+    fn the_input_switch_writes_the_setting_of_the_mode_it_is_in() {
+        use crate::recording::RecordingMode::{Instant, Studio};
+        let _store = TempStore::new("input-switch", None);
+        assert!(!GeneralSettings::load().input_shown(Instant));
+        assert!(GeneralSettings::load().input_shown(Studio));
+        assert!(set_input_shown(Instant, true));
+        assert!(GeneralSettings::load().input_shown(Instant));
+        assert!(GeneralSettings::load().input_shown(Studio));
+        assert!(set_input_shown(Studio, false));
+        assert!(!GeneralSettings::load().input_shown(Studio));
+        assert!(GeneralSettings::load().input_shown(Instant));
+        assert!(GeneralSettings::load().instant_show_input);
+        assert!(!GeneralSettings::load().capture_keyboard_events);
     }
 
     #[test]
@@ -3777,7 +3814,7 @@ mod tests {
                 "instant-input-before",
                 Some(&format!(r#"{{ "general_settings": {general} }}"#)),
             );
-            GeneralSettings::load().instant_input_display().unwrap()
+            GeneralSettings::load().instant_input_display()
         };
         let corner = shown(r#"{ "instantShowInput": true, "instantInputCorner": "topRight" }"#);
         assert_eq!((corner.position.x, corner.position.y), (1.0, 0.0));

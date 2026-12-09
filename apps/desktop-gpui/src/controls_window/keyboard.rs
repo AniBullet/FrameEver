@@ -7,6 +7,7 @@ pub(super) enum Control {
     Delete,
     ChapterMark,
     Draw,
+    InputDisplay,
     Options,
     Stop,
     DrawTool(usize),

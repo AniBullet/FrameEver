@@ -47,6 +47,7 @@ pub struct InstantInputDisplay {
     pub position: XY<f64>,
     pub size: f64,
     pub opacity: f64,
+    pub shown: bool,
 }
 
 impl Default for InstantInputDisplay {
@@ -59,6 +60,7 @@ impl Default for InstantInputDisplay {
             position: XY::new(0.0, 1.0),
             size: INPUT_DISPLAY_DEFAULT_SIZE,
             opacity: INSTANT_INPUT_DEFAULT_OPACITY,
+            shown: true,
         }
     }
 }
@@ -230,6 +232,7 @@ struct Shared {
     settings: InstantInputDisplay,
     state: Mutex<DisplayState>,
     paused: AtomicBool,
+    visible: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -237,11 +240,25 @@ pub struct LiveInputDisplay(Arc<Shared>);
 
 impl LiveInputDisplay {
     pub fn new(settings: InstantInputDisplay) -> Self {
+        let visible = settings.shown;
         Self(Arc::new(Shared {
             settings,
             state: Mutex::new(DisplayState::default()),
             paused: AtomicBool::new(false),
+            visible: AtomicBool::new(visible),
         }))
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        let mut state = self.0.state.lock();
+        self.0.visible.store(visible, Ordering::SeqCst);
+        if !visible {
+            *state = DisplayState::default();
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.visible.load(Ordering::SeqCst)
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -293,6 +310,7 @@ impl LiveInputDisplay {
             display: self.clone(),
             prepared_for: None,
             prepared: None,
+            drawn: false,
         }
     }
 }
@@ -310,7 +328,10 @@ fn watch_sources(
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        if shared.paused.load(Ordering::SeqCst) || !recording() {
+        if shared.paused.load(Ordering::SeqCst)
+            || !shared.visible.load(Ordering::SeqCst)
+            || !recording()
+        {
             for source in &mut sources {
                 source.idle();
             }
@@ -325,7 +346,7 @@ fn watch_sources(
             rule.follow(&polled, target.read().unwrap_or(true)),
         );
         let mut state = shared.state.lock();
-        if !shared.paused.load(Ordering::SeqCst) {
+        if !shared.paused.load(Ordering::SeqCst) && shared.visible.load(Ordering::SeqCst) {
             *state = shown;
         }
     }
@@ -612,32 +633,47 @@ pub(crate) struct Painter {
     display: LiveInputDisplay,
     prepared_for: Option<(u32, u32)>,
     prepared: Option<Prepared>,
+    drawn: bool,
 }
 
 impl Painter {
     pub(crate) fn prepare(&mut self, frame: (u32, u32)) {
-        if self.prepared_for != Some(frame) {
+        if self.display.is_visible() && self.prepared_for != Some(frame) {
             self.prepared_for = Some(frame);
             self.prepared = Prepared::new(&self.display.0.settings, None, frame);
         }
     }
 
     pub(crate) fn changed(&self, frame: (u32, u32)) -> bool {
-        self.prepared.as_ref().is_some_and(|prepared| {
-            prepared.frame == frame && *self.display.0.state.lock() != prepared.shown
-        })
+        if !self.display.is_visible() {
+            return self.drawn;
+        }
+        match &self.prepared {
+            Some(prepared) => {
+                prepared.frame == frame
+                    && (!self.drawn || *self.display.0.state.lock() != prepared.shown)
+            }
+            None => self.prepared_for != Some(frame),
+        }
+    }
+
+    pub(crate) fn withdraw(&mut self) {
+        self.drawn = false;
     }
 
     pub(crate) fn bounds(&self) -> Option<(usize, usize, usize, usize)> {
-        self.prepared.as_ref().map(|prepared| {
-            let rect = prepared.rect;
-            (
-                rect.left,
-                rect.top,
-                rect.left + rect.width,
-                rect.top + rect.height,
-            )
-        })
+        self.prepared
+            .as_ref()
+            .filter(|_| self.display.is_visible())
+            .map(|prepared| {
+                let rect = prepared.rect;
+                (
+                    rect.left,
+                    rect.top,
+                    rect.left + rect.width,
+                    rect.top + rect.height,
+                )
+            })
     }
 
     pub(crate) fn paint(&mut self, pixels: &mut [u8], stride: usize, order: ChannelOrder) {
@@ -655,6 +691,7 @@ impl Painter {
         };
         prepared.show(state);
         blend(&prepared.picture, prepared.rect, pixels, stride, order);
+        self.drawn = true;
     }
 }
 
@@ -876,6 +913,56 @@ mod tests {
         let released = baker.repeated(&pressed, now).unwrap();
         assert!(differing(&released, &resting).is_empty());
         assert!(baker.repeated(&released, now).is_none());
+    }
+
+    const NOTHING_PAINTED: (u32, u32, u32, u32) = (u32::MAX, u32::MAX, 0, 0);
+
+    #[test]
+    fn a_hidden_display_draws_nothing_and_a_shown_one_draws_again() {
+        let display = display(BOTTOM_LEFT);
+        let shown = captured(&display);
+        assert_ne!(painted(&shown), NOTHING_PAINTED);
+        display.show(held(&[KEY_W]));
+        display.set_visible(false);
+        assert_eq!(display.state(), DisplayState::default());
+        assert_eq!(painted(&captured(&display)), NOTHING_PAINTED);
+        display.set_visible(true);
+        assert!(differing(&shown, &captured(&display)).is_empty());
+    }
+
+    #[test]
+    fn a_display_that_starts_hidden_can_be_turned_on_while_recording() {
+        let display = LiveInputDisplay::new(InstantInputDisplay {
+            position: BOTTOM_LEFT,
+            shown: false,
+            ..Default::default()
+        });
+        assert!(!display.is_visible());
+        assert_eq!(painted(&captured(&display)), NOTHING_PAINTED);
+        display.set_visible(true);
+        assert_ne!(painted(&captured(&display)), NOTHING_PAINTED);
+    }
+
+    #[test]
+    fn a_still_screen_loses_and_regains_the_display_when_it_is_switched() {
+        let display = display(BOTTOM_LEFT);
+        let mut baker = overlays(&display).baker().unwrap();
+        let now = Instant::now();
+        let bare = black_frame(ffmpeg::format::Pixel::RGBA);
+        let mut with_display = bare.clone();
+        baker.captured(&mut with_display, now);
+        assert_ne!(painted(&with_display), NOTHING_PAINTED);
+        assert!(baker.repeated(&with_display, now).is_none());
+
+        display.set_visible(false);
+        let cleared = baker.repeated(&with_display, now).unwrap();
+        assert!(differing(&cleared, &bare).is_empty());
+        assert!(baker.repeated(&cleared, now).is_none());
+
+        display.set_visible(true);
+        let back = baker.repeated(&cleared, now).unwrap();
+        assert!(differing(&back, &with_display).is_empty());
+        assert!(baker.repeated(&back, now).is_none());
     }
 
     #[test]
@@ -1667,6 +1754,43 @@ mod tests {
         display.set_paused(false);
         assert!(eventually(|| display.state() == held(&[KEY_W])));
         assert!(reads.load(Ordering::SeqCst) > while_paused);
+    }
+
+    #[test]
+    fn nothing_is_read_while_the_display_is_hidden_and_keys_show_once_it_is_back() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let down = Arc::new(AtomicBool::new(true));
+        let display = LiveInputDisplay::new(InstantInputDisplay {
+            shown: false,
+            ..Default::default()
+        });
+        let source = Scripted {
+            reads: reads.clone(),
+            down: down.clone(),
+        };
+        display.watch_with(
+            move || vec![Box::new(source) as Box<dyn InputSource>],
+            TargetFocus::none,
+            || true,
+        );
+        std::thread::sleep(POLL_INTERVAL * 6);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert_eq!(display.state(), DisplayState::default());
+
+        display.set_visible(true);
+        assert!(eventually(|| display.state() == held(&[KEY_W])));
+
+        display.set_visible(false);
+        let while_hidden = settled(&reads);
+        assert_eq!(display.state(), DisplayState::default());
+        display.set_paused(true);
+        display.set_paused(false);
+        std::thread::sleep(POLL_INTERVAL * 6);
+        assert_eq!(reads.load(Ordering::SeqCst), while_hidden);
+        assert_eq!(display.state(), DisplayState::default());
+
+        display.set_visible(true);
+        assert!(eventually(|| display.state() == held(&[KEY_W])));
     }
 
     #[test]

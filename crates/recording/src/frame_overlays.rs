@@ -143,6 +143,8 @@ impl FrameBaker {
         let size = (frame.width(), frame.height());
         painter.prepare(size);
         let Some(bounds) = painter.bounds() else {
+            painter.withdraw();
+            self.under_input_display = Patch::default();
             return;
         };
         let stride = frame.stride(0);

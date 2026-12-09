@@ -34,7 +34,7 @@ const opt = {
 	countdown: "3",
 	autostop: "0",
 	cursor: true,
-	keys: false,
+	keys: true,
 	clicks: false,
 	input: false,
 	device: "auto",
@@ -152,6 +152,26 @@ const warnBtn = (s) =>
 			)
 		: "";
 
+const inputOn = (mode) => (mode === "instant" ? opt.input : opt.keys);
+const inputTitle = (mode, running) => {
+	const state = inputOn(mode) ? pick("On", "开") : pick("Off", "关闭");
+	const name =
+		mode === "instant"
+			? pick("Show input", "显示操作")
+			: running
+				? pick("Record input (next recording)", "记录操作输入（下次录制）")
+				: pick("Record input", "记录操作输入");
+	return `${name}: ${state}`;
+};
+const inputBtn = (s) =>
+	btn(
+		"input",
+		icon("keyboard"),
+		inputTitle(s.mode, true),
+		inputOn(s.mode) ? "on" : "",
+		busy(s) ? "disabled" : "",
+	);
+
 const markBtn = (s) =>
 	s.mode === "studio" && !busy(s)
 		? `<button class="rb-btn mark" data-a="mark" title="${pick("Add chapter mark", "添加章节标记")}" aria-label="${pick("Add chapter mark", "添加章节标记")}">${icon("flag")}${s.marks ? `<span class="mark-count tnum">${s.marks > 99 ? "99+" : s.marks}</span>` : ""}</button>`
@@ -165,7 +185,7 @@ const bar = (
 	s,
 ) => `<div class="rb ${s.paused ? "paused" : ""}" role="toolbar" aria-label="${pick("Recording controls", "录制控制条")}">
 	${grip()}${endBtn(s)}${timeLabel(s)}${sep()}${mic(s)}${pauseBtn(s)}${btn("ask-restart", icon("rotate-ccw"), pick("Restart", "重新开始"), "", busy(s) ? "disabled" : "")}${warnBtn(s)}${sep()}
-	${btn("ask-delete", icon("trash"), pick("Delete", "删除"), "", busy(s) ? "disabled" : "")}${markBtn(s)}${btn("draw", icon("pencil"), pick("Draw on screen", "屏幕画笔"), s.draw ? "on" : "", busy(s) ? "disabled" : "")}${btn("pop", icon("sliders-horizontal"), pick("Recording options", "录制选项"), s.pop ? "on" : "")}</div>`;
+	${btn("ask-delete", icon("trash"), pick("Delete", "删除"), "", busy(s) ? "disabled" : "")}${markBtn(s)}${btn("draw", icon("pencil"), pick("Draw on screen", "屏幕画笔"), s.draw ? "on" : "", busy(s) ? "disabled" : "")}${inputBtn(s)}${btn("pop", icon("sliders-horizontal"), pick("Recording options", "录制选项"), s.pop ? "on" : "")}</div>`;
 
 const device = (id, ic, en, zh, value, off, list, s, chosen) => {
 	const locked = off;
@@ -365,8 +385,8 @@ const summary = () => {
 	return `<span class="tnum">${first}${drawn} · ${rate}${cd}</span>`;
 };
 const summaryState = () =>
-	opt.mode === "instant" && (opt.clicks || opt.input)
-		? `<span class="sum-state">${opt.clicks ? icon("mouse-pointer-2", "sm") : ""}${opt.input ? icon("keyboard", "sm") : ""}</span>`
+	opt.mode === "instant" && opt.clicks
+		? `<span class="sum-state">${icon("mouse-pointer-2", "sm")}</span>`
 		: "";
 
 const fpsSegments = (current) => {
@@ -484,7 +504,9 @@ const renderOptions = () => {
 	const { mode, open } = opt;
 	const start = L("Start recording", "开始录制");
 	const shotTitle = pick("Screenshot this display", "截取这个显示器");
-	const middle = `<button class="sum ${open ? "on" : ""}" data-opt="toggle" title="${pick("Recording options", "录制选项")}">${icon("sliders-horizontal")}${summaryState()}<span class="sum-tip">${summary()}</span></button><span class="grow"></span>`;
+	const inputKey = mode === "instant" ? "input" : "keys";
+	const inputSwitch = `<button class="rb-btn sum-input ${inputOn(mode) ? "on" : ""}" data-o="${inputKey}" role="switch" aria-checked="${inputOn(mode)}" title="${inputTitle(mode, false)}" aria-label="${inputTitle(mode, false)}">${icon("keyboard")}</button>`;
+	const middle = `<button class="sum ${open ? "on" : ""}" data-opt="toggle" title="${pick("Recording options", "录制选项")}">${icon("sliders-horizontal")}${summaryState()}<span class="sum-tip">${summary()}</span></button>${inputSwitch}<span class="grow"></span>`;
 	document.getElementById("opt-stage").innerHTML =
 		`<div class="win" style="height:386px">
 		<div class="titlebar"><span class="mark"></span><span>FrameEver</span></div>
@@ -527,18 +549,18 @@ const copy = () => {
 	const text = {
 		"t-live": ["Recording bar", "录制控制条"],
 		"l-live": [
-			"Runs for real: the timer counts, and Pause, Options, Restart, Delete, Chapter mark, Draw and Hide all work. Stop comes first with the time beside it, then the actions. The bar never takes focus from what you're recording, and it is left out of the video.",
-			"下面可以真的操作：计时在走，暂停、选项、重新开始、删除、章节标记、画笔和隐藏都能点。停止在最前，时间紧跟其后，然后是各项操作。控制条不会抢走被录内容的焦点，也不会出现在视频里。",
+			"Runs for real: the timer counts, and Pause, Options, Restart, Delete, Chapter mark, Draw, Input display and Hide all work. Stop comes first with the time beside it, then the actions. The bar never takes focus from what you're recording, and it is left out of the video.",
+			"下面可以真的操作：计时在走，暂停、选项、重新开始、删除、章节标记、画笔、操作显示和隐藏都能点。停止在最前，时间紧跟其后，然后是各项操作。控制条不会抢走被录内容的焦点，也不会出现在视频里。",
 		],
 		"t-states": ["Every state", "所有状态"],
 		"l-states": [
-			"These follow the mode chosen above. Stop is the bar's one solid blue button, with the app icon's white ring and navy gap around a red square, so it pairs with Start recording. Red appears on the recording dot, Stop's square, muted, Delete and errors. Amber means paused or a warning. Green means the microphone is live. Studio shows a level only, because its microphone is an editable track and muted spans would bake in silence. Instant can mute. Studio adds a flag after Delete that drops a chapter mark at the current recorded time; the marks in this take are counted on its corner, it lights for a moment after each one, and Settings → General can play a quiet sound. Everything else is the same in both modes.",
-			"这些状态跟随上面选的模式。停止是控制条上唯一的实色蓝按钮，用应用图标的白环和海军蓝间隙托住红方块，和开始录制成一对。红色用在录制点、停止的方块、静音、删除和错误上。琥珀色表示暂停或警告。绿色表示麦克风正在收音。工作室只显示音量，因为麦克风是可编辑的轨道，中途静音会把静音写死。即时可以静音。工作室在删除后面多一个旗子，在当前录制时间打一个章节标记；角上数着这次录制的标记数，每打一个会亮一下，设置 → 通用里可以开一声轻提示音。其余两种模式相同。",
+			"These follow the mode chosen above. Stop is the bar's one solid blue button, with the app icon's white ring and navy gap around a red square, so it pairs with Start recording. Red appears on the recording dot, Stop's square, muted, Delete and errors. Amber means paused or a warning. Green means the microphone is live. Studio shows a level only, because its microphone is an editable track and muted spans would bake in silence. Instant can mute. Studio adds a flag after Delete that drops a chapter mark at the current recorded time; the marks in this take are counted on its corner, it lights for a moment after each one, and Settings → General can play a quiet sound. The keyboard button after Draw is the input display switch. It lights while on and its tooltip names the state. In Instant it shows or hides the keys and mouse in the video from that moment on, even if the recording started with it off (Windows). In Studio the keys were either recorded or not when the recording started, so the button flips Record input for the next recording and its tooltip says so. Either way the choice is saved and the next recording starts with it, and the same button sits in the compact window's footer for choosing before you start. Everything else is the same in both modes.",
+			"这些状态跟随上面选的模式。停止是控制条上唯一的实色蓝按钮，用应用图标的白环和海军蓝间隙托住红方块，和开始录制成一对。红色用在录制点、停止的方块、静音、删除和错误上。琥珀色表示暂停或警告。绿色表示麦克风正在收音。工作室只显示音量，因为麦克风是可编辑的轨道，中途静音会把静音写死。即时可以静音。工作室在删除后面多一个旗子，在当前录制时间打一个章节标记；角上数着这次录制的标记数，每打一个会亮一下，设置 → 通用里可以开一声轻提示音。录制条上画笔后面的键盘按钮是操作显示开关：开着时亮起，提示里写明当前状态。即时模式下，点它立刻在视频里显示或隐藏按键和鼠标，即使开始录制时是关着的（Windows）。工作室模式下，按键在开始录制时就已决定是否记录，所以这个按钮改的是下次录制的“记录操作输入”，提示里也这样写。无论哪种，选择都会保存，下次录制沿用；紧凑窗口底栏有同样的按钮，开始前就能选。其余两种模式相同。",
 		],
 		"t-options": ["Recording options before you start", "开始前的录制选项"],
 		"l-options": [
-			"The compact window already holds source, camera, microphone and system audio, so the popover carries only what lives on the Recording settings page, with the same names, in the order they are used: quality, frame rate (each mode keeps its own), countdown, then the mode's own options (Studio: separate cursor and record input; Instant: click highlight and show input with its device, preset, size, opacity and corner), then auto-stop. Studio quality uses the summary's short names and adds Custom, which records at the bitrate set in Settings; the slider stays there. A frame rate only Settings offers (144, 165 or 240 FPS on macOS) takes the nearest segment's place, so the current one is always selected. The preset list holds gamepad presets while the device is Gamepad and keyboard presets otherwise. Size and opacity are steps here and sliders in Settings; the corner here is one of four, and Settings places the display anywhere. It opens from an icon button in the footer, so the window stays 386 px. The button's tooltip reads the whole setting (quality or resolution, frame rate, countdown). For Instant, a pointer icon and a keyboard icon sit beside it while click highlight and show input are on, because they change what the video contains. All recording settings opens the Studio or Instant page of the settings window. The button replaces the item count, which the library shows anyway. Open it with Tab and Enter, close it with Esc. The recording mode is Studio or Instant only. A screenshot is its own button beside Start recording: it captures the chosen source at once and takes none of these options.",
-			"紧凑窗口已经有来源、摄像头、麦克风和系统声音，所以这个浮层只放设置“录制”页里的项目，名称完全一致，按使用顺序排：画质、帧率（两种模式各有一个）、倒计时，然后是这个模式自己的选项（工作室：单独捕获光标和记录操作输入；即时：点击高亮、显示操作及其设备、预设、大小、不透明度和角落），最后是自动停止。工作室画质用摘要里的短名，并多一个“自定义”，按设置里定的码率录制，滑块只在设置里。只有设置里才有的帧率（macOS 上的 144、165、240 帧/秒）会顶替最接近的那一段，所以当前帧率总有一段选中。设备选“手柄”时预设列表列手柄预设，否则列键盘预设。大小和不透明度在这里是几档，在设置里是滑块；这里的位置只有四个角，设置里可以放到任意位置。它从底栏的图标按钮打开，所以窗口保持 386 px。按钮的悬停提示写出完整设置（画质或分辨率、帧率、倒计时）。即时模式下，点击高亮和显示操作开着时，按钮旁边各有一个指针图标和键盘图标，因为它们会改变视频的内容。“全部录制设置”打开设置窗口的工作室页或即时页。这个按钮替换的是条目数，资源库里本来就有。Tab 加 Enter 打开，Esc 关闭。录制模式只有工作室和即时。截图是“开始录制”旁边单独的按钮：点一下就截取当前选的来源，不受这些选项影响。",
+			"The compact window already holds source, camera, microphone and system audio, so the popover carries only what lives on the Recording settings page, with the same names, in the order they are used: quality, frame rate (each mode keeps its own), countdown, then the mode's own options (Studio: separate cursor and record input; Instant: click highlight and show input with its device, preset, size, opacity and corner), then auto-stop. Studio quality uses the summary's short names and adds Custom, which records at the bitrate set in Settings; the slider stays there. A frame rate only Settings offers (144, 165 or 240 FPS on macOS) takes the nearest segment's place, so the current one is always selected. The preset list holds gamepad presets while the device is Gamepad and keyboard presets otherwise. Size and opacity are steps here and sliders in Settings; the corner here is one of four, and Settings places the display anywhere. It opens from an icon button in the footer, so the window stays 386 px. The button's tooltip reads the whole setting (quality or resolution, frame rate, countdown). For Instant, a pointer icon sits beside it while click highlight is on, because it changes what the video contains. A keyboard button follows it in both modes and switches the mode's input setting (Show input in Instant, Record input in Studio); it lights while on, its tooltip names the state, and the choice is saved for the next recording. All recording settings opens the Studio or Instant page of the settings window. The button replaces the item count, which the library shows anyway. Open it with Tab and Enter, close it with Esc. The recording mode is Studio or Instant only. A screenshot is its own button beside Start recording: it captures the chosen source at once and takes none of these options.",
+			"紧凑窗口已经有来源、摄像头、麦克风和系统声音，所以这个浮层只放设置“录制”页里的项目，名称完全一致，按使用顺序排：画质、帧率（两种模式各有一个）、倒计时，然后是这个模式自己的选项（工作室：单独捕获光标和记录操作输入；即时：点击高亮、显示操作及其设备、预设、大小、不透明度和角落），最后是自动停止。工作室画质用摘要里的短名，并多一个“自定义”，按设置里定的码率录制，滑块只在设置里。只有设置里才有的帧率（macOS 上的 144、165、240 帧/秒）会顶替最接近的那一段，所以当前帧率总有一段选中。设备选“手柄”时预设列表列手柄预设，否则列键盘预设。大小和不透明度在这里是几档，在设置里是滑块；这里的位置只有四个角，设置里可以放到任意位置。它从底栏的图标按钮打开，所以窗口保持 386 px。按钮的悬停提示写出完整设置（画质或分辨率、帧率、倒计时）。即时模式下，点击高亮开着时，按钮旁边有一个指针图标，因为它会改变视频的内容。后面两种模式都有一个键盘按钮，切换当前模式的操作设置（即时是显示操作，工作室是记录操作输入）；开着时亮起，悬停提示写明状态，选择保存给下次录制。“全部录制设置”打开设置窗口的工作室页或即时页。这个按钮替换的是条目数，资源库里本来就有。Tab 加 Enter 打开，Esc 关闭。录制模式只有工作室和即时。截图是“开始录制”旁边单独的按钮：点一下就截取当前选的来源，不受这些选项影响。",
 		],
 		"t-keys": ["Keyboard", "键盘"],
 		"l-keys": [
@@ -997,6 +1019,12 @@ const act = (a, value) => {
 		Object.assign(live, { ask: null, sec: 0, paused: false });
 	if (a === "draw") Object.assign(live, { draw: !live.draw, pop: null });
 	if (a === "mark") live.marks += 1;
+	if (a === "input") {
+		const key = live.mode === "instant" ? "input" : "keys";
+		opt[key] = !opt[key];
+		renderOptions();
+		renderStates();
+	}
 	if (a === "tool") live.tool = value;
 	if (a === "colour") live.colour = Number(value);
 	if (a === "undo-ink") {
@@ -1065,6 +1093,8 @@ document.addEventListener("click", (event) => {
 	if (sw2) {
 		opt[sw2.dataset.o] = !opt[sw2.dataset.o];
 		renderOptions();
+		renderDock();
+		renderStates();
 		return;
 	}
 	const action = event.target.closest("#screen [data-a]");

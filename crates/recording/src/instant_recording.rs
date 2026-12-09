@@ -81,10 +81,15 @@ pub struct ActorHandle {
         >,
     >,
     microphone_switch: Option<crate::sources::MicrophoneSwitch>,
+    input_display: Option<LiveInputDisplay>,
     _recording_lock: crate::recovery::RecordingLockHolder,
 }
 
 impl ActorHandle {
+    pub fn input_display(&self) -> Option<LiveInputDisplay> {
+        self.input_display.clone()
+    }
+
     pub fn microphone_switch(&self) -> Option<crate::sources::MicrophoneSwitch> {
         self.microphone_switch.clone()
     }
@@ -979,6 +984,7 @@ async fn build_instant_recording_actor(
     trace!("spawning recording actor");
 
     let segment_rx = pipeline.segment_rx.take();
+    let live_input_display = pipeline.input_display.clone();
     let output_dir = pipeline.segments_dir.clone();
     let done_fut = pipeline.video.done_fut();
     let health_rx = pipeline.video.take_health_rx();
@@ -1006,6 +1012,7 @@ async fn build_instant_recording_actor(
         health_rx,
         segment_rx: segment_rx.map(|rx| std::sync::Mutex::new(Some(rx))),
         microphone_switch,
+        input_display: live_input_display,
         _recording_lock: recording_lock.clone(),
     };
 
@@ -1756,6 +1763,7 @@ mod non_linux_stop_tests {
                 health_rx: None,
                 segment_rx: None,
                 microphone_switch: None,
+                input_display: None,
                 _recording_lock: Default::default(),
             }
         });

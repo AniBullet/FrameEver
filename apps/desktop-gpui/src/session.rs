@@ -316,6 +316,8 @@ pub struct RecordingSession {
     /// payloads; the flag itself lives on the live recording's mic lock and
     /// resets with every new session).
     pub mic_muted: bool,
+    input_display: Option<frameever_recording::live_input_display::LiveInputDisplay>,
+    input_shown: bool,
     pub mic_disconnected: bool,
     pub changing_input: bool,
     input_change: u64,
@@ -371,6 +373,20 @@ pub struct RecordingSession {
 pub(crate) struct SessionGlobal(pub(crate) Entity<RecordingSession>);
 impl Global for SessionGlobal {}
 
+pub fn input_switch_label(
+    mode: recording::RecordingMode,
+    shown: bool,
+    recording: bool,
+) -> gpui::SharedString {
+    let name = match (mode, recording) {
+        (recording::RecordingMode::Instant, _) => t!("Show input"),
+        (recording::RecordingMode::Studio, false) => t!("Record input"),
+        (recording::RecordingMode::Studio, true) => t!("Record input (next recording)"),
+    };
+    let state = if shown { t!("On") } else { t!("Off") };
+    format!("{name}: {state}").into()
+}
+
 impl RecordingSession {
     pub fn last_display(&self) -> Option<scap_targets::Display> {
         self.last_config.as_ref()?.target.display()
@@ -390,6 +406,8 @@ impl RecordingSession {
             last_config: None,
             controls_open: false,
             mic_muted: false,
+            input_display: None,
+            input_shown: false,
             mic_disconnected: false,
             changing_input: false,
             input_change: 0,
@@ -594,6 +612,24 @@ impl RecordingSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn record_instant_for_test(
+        &mut self,
+        display: Option<frameever_recording::live_input_display::LiveInputDisplay>,
+    ) {
+        self.record_target_for_test(
+            frameever_recording::sources::screen_capture::ScreenCaptureTarget::Display {
+                id: "1".parse().unwrap(),
+            },
+        );
+        if let Some(config) = self.last_config.as_mut() {
+            config.mode = recording::RecordingMode::Instant;
+        }
+        self.input_display = display;
+        self.sync_input_shown();
+        self.phase = Phase::Recording { paused: false };
+    }
+
+    #[cfg(test)]
     pub(crate) fn record_target_for_test(
         &mut self,
         target: frameever_recording::sources::screen_capture::ScreenCaptureTarget,
@@ -667,6 +703,46 @@ impl RecordingSession {
     /// Flip the recording-scoped mic mute. No-op without a live mic.
     pub fn toggle_mic_mute(&mut self, cx: &mut Context<Self>) {
         self.set_mic_muted(!self.mic_muted, cx);
+    }
+
+    pub(crate) fn sync_input_shown(&mut self) {
+        self.input_shown = match (&self.input_display, self.mode()) {
+            (Some(display), _) => display.is_visible(),
+            (None, Some(mode)) => crate::store::GeneralSettings::load().input_shown(mode),
+            (None, None) => false,
+        };
+    }
+
+    pub fn input_shown(&self) -> bool {
+        self.input_shown
+    }
+
+    pub fn input_switch_available(&self) -> bool {
+        use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
+        let screen_recorded = !matches!(
+            self.capture_target(),
+            None | Some(ScreenCaptureTarget::CameraOnly | ScreenCaptureTarget::AudioOnly)
+        );
+        match self.mode() {
+            Some(recording::RecordingMode::Instant) => self.input_display.is_some(),
+            Some(recording::RecordingMode::Studio) => screen_recorded,
+            None => false,
+        }
+    }
+
+    pub fn toggle_input_shown(&mut self, cx: &mut Context<Self>) {
+        let Some(mode) = self.mode().filter(|_| self.input_switch_available()) else {
+            return;
+        };
+        let shown = !self.input_shown;
+        if let Some(display) = &self.input_display {
+            display.set_visible(shown);
+        }
+        if !crate::store::set_input_shown(mode, shown) {
+            tracing::warn!("Could not save the input display setting");
+        }
+        self.input_shown = shown;
+        cx.notify();
     }
 
     pub fn set_mic_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
@@ -1081,6 +1157,8 @@ impl RecordingSession {
         let project_dir = active.project_dir.clone();
         let done = active.done_fut();
         self.mic_muted = self.mute_for_push_to_talk(&active) && active.mic_mute.is_some();
+        self.input_display = active.live_input_display();
+        self.sync_input_shown();
         self.active = Some(active);
         self.phase = Phase::Recording { paused: false };
         crate::automation::recording_started(&project_dir);
@@ -2148,6 +2226,8 @@ impl RecordingSession {
         self.countdown_overlay_unavailable = false;
         self.phase = Phase::Idle;
         self.mic_muted = false;
+        self.input_display = None;
+        self.input_shown = false;
         self.storage_warning = false;
         self.stopped_elapsed = None;
         self.clock = None;
