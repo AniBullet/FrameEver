@@ -291,7 +291,7 @@ jobs:
 
   publish:
     needs: [build, build-macos]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -306,7 +306,6 @@ jobs:
           path: dist
 
       - name: Download macOS package
-        if: needs.build-macos.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: macos-package
@@ -343,4 +342,4 @@ jobs:
             --notes-file dist/notes.md \
             "${prerelease[@]}" \
             dist/*-setup.exe dist/*-setup.exe.sig dist/FrameEver-Converter_*.exe \
-            $(ls dist/*.dmg dist/*.app.tar.gz dist/*.app.tar.gz.sig 2>/dev/null) dist/latest.json
+            dist/*.dmg dist/*.app.tar.gz dist/*.app.tar.gz.sig dist/latest.json

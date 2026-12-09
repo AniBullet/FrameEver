@@ -126,7 +126,7 @@ pnpm fe release 3.1.0
 
 想只验证打包而不发布，手动运行这个工作流并填一个 `CHANGELOG.md` 里有的版本号：`gh workflow run release.yml -f version=3.1.0`。它照常打两个平台的包，把 `latest.json` 留在构建产物里，不创建 Release。
 
-macOS 打包失败不会拦住 Windows 版：那次 Release 只有 Windows 安装包，`latest.json` 里也只有 `windows-x86_64`，工作流显示失败。
+两个平台都打包成功才发布。任何一个失败（包括 GitHub 一直分不到 macOS 机器），这次运行就不建 Release；等机器有了，用 `gh run rerun <运行编号> --failed` 重跑失败的任务，成功后再发布。
 
 更新签名密钥只需配置一次：`scripts/setup-updater-signing.sh`（用 Git Bash 运行）。
 
