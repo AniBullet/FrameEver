@@ -13,7 +13,6 @@ use tokio::sync::mpsc;
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    /// Path to the Cap project directory
     project_path: PathBuf,
 
     /// Output format for the rendered frame

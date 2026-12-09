@@ -32,7 +32,7 @@ struct Cli {
     #[arg(long)]
     keep_outputs: bool,
 
-    #[arg(long, default_value = "/tmp/cap-synthetic-tests")]
+    #[arg(long, default_value = "/tmp/frameever-synthetic-tests")]
     output_dir: PathBuf,
 }
 

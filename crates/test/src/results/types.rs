@@ -20,7 +20,8 @@ pub struct ResultsMeta {
     pub config_path: Option<String>,
     pub platform: String,
     pub system: SystemInfo,
-    pub cap_version: Option<String>,
+    #[serde(alias = "cap_version")]
+    pub app_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -752,5 +753,33 @@ pub fn compare(current: &TestResults, baseline: &TestResults) -> ComparisonResul
         baseline_summary: baseline.summary.clone(),
         regressions,
         improvements,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResultsMeta;
+
+    const OLDER_FIELD: &str = r#"{
+        "timestamp": "2026-01-01T00:00:00Z",
+        "config_name": "older",
+        "config_path": null,
+        "platform": "windows",
+        "system": {"platform": "windows", "os_version": "11", "cpu": "x", "memory_gb": 16, "gpu": null},
+        "cap_version": "0.6.1"
+    }"#;
+
+    #[test]
+    fn results_saved_with_the_older_version_field_still_load() {
+        let meta: ResultsMeta = serde_json::from_str(OLDER_FIELD).unwrap();
+        assert_eq!(meta.app_version.as_deref(), Some("0.6.1"));
+    }
+
+    #[test]
+    fn results_are_saved_under_the_new_version_field() {
+        let meta: ResultsMeta = serde_json::from_str(OLDER_FIELD).unwrap();
+        let saved = serde_json::to_string(&meta).unwrap();
+        assert!(saved.contains("\"app_version\""));
+        assert!(!saved.contains("cap_version"));
     }
 }

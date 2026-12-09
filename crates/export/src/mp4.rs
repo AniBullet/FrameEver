@@ -1259,7 +1259,7 @@ pub(crate) fn temporary_export_output(
         .map(|extension| format!(".{}", extension.to_string_lossy()))
         .unwrap_or_default();
     let temporary = tempfile::Builder::new()
-        .prefix(".cap-export-")
+        .prefix(".frameever-export-")
         .suffix(&suffix)
         .tempfile_in(parent)
         .map_err(|error| error.to_string())?;
@@ -1269,7 +1269,7 @@ pub(crate) fn temporary_export_output(
         // An empty sibling captures creation permissions without changing the
         // process-wide umask or exposing incomplete media to other users.
         let probe = tempfile::Builder::new()
-            .prefix(".cap-export-permissions-")
+            .prefix(".frameever-export-permissions-")
             .permissions(std::fs::Permissions::from_mode(0o666))
             .tempfile_in(parent)
             .map_err(|error| error.to_string())?;

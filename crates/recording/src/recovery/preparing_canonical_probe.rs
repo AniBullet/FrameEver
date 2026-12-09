@@ -1011,7 +1011,7 @@ async fn run_probe(config: &ProbeConfig, evidence: &mut Value) -> Result<()> {
         evidence["snapshotVariant"] = json!("current-writer-empty-cursor-snapshot");
     }
     let owned = tempfile::Builder::new()
-        .prefix("cap-preparing-canonical-")
+        .prefix("frameever-preparing-canonical-")
         .tempdir_in(&config.work_root)?
         .keep();
     evidence["ownedRunDirectory"] = json!(owned);

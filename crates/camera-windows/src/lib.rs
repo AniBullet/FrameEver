@@ -550,12 +550,6 @@ fn ds_formats(device: &frameever_camera_directshow::VideoInputDevice) -> Vec<Vid
 enum VideoDeviceInfoInner {
     MediaFoundation {
         device: frameever_camera_mediafoundation::Device,
-        // Some devices register with Media Foundation but only actually work
-        // through DirectShow (capture cards, some virtual cameras). The DS
-        // twin is kept so formats/capture can fall back to it when the MF
-        // device fails to activate or reports no formats — probing MF during
-        // enumeration would open every device on every poll
-        // (CapSoftware/Cap#2132).
         dshow_fallback: Option<frameever_camera_directshow::VideoInputDevice>,
     },
     DirectShow(frameever_camera_directshow::VideoInputDevice),

@@ -903,14 +903,6 @@ impl Feeds {
         epoch
     }
 
-    /// Drop the live camera and microphone inputs without forgetting what was
-    /// selected.
-    ///
-    /// `CapWindowId::Main`'s `CloseRequested` arm (`lib.rs:5666-5697`): when
-    /// nothing is recording, hiding the main window pauses the camera preview
-    /// and `ask`s both feeds for `RemoveInput`. It does *not* clear the
-    /// frontend's `rawOptions` -- the pickers still show the device that was
-    /// chosen -- so neither does this: only the hardware is released.
     pub fn release_inputs(&mut self, cx: &mut Context<Self>) {
         self.park_camera_preview(cx);
         self.mic_epoch += 1;

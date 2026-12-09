@@ -295,7 +295,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let phys = display.physical_size();
     let logical = display.logical_size();
 
-    println!("=== Cap Quality Comparison Test ===\n");
+    println!("=== FrameEver Quality Comparison Test ===\n");
     println!("Duration: {duration}s per recording");
     println!("Max FPS: {max_fps}");
     println!(

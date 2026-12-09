@@ -432,8 +432,10 @@ mod tests {
 
     #[test]
     fn copied_library_audio_includes_source_duration() {
-        let root =
-            std::env::temp_dir().join(format!("cap-gpui-audio-duration-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "frameever-gpui-audio-duration-{}",
+            std::process::id()
+        ));
         let (path, name, duration) =
             copy_library_track(&root, "lofi-beats-mirostar", "Lofi Beats").unwrap();
         assert_eq!(name, "Lofi Beats");
@@ -444,8 +446,10 @@ mod tests {
 
     #[test]
     fn built_in_music_resolves_from_an_installed_bundle() {
-        let root =
-            std::env::temp_dir().join(format!("cap-gpui-installed-music-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "frameever-gpui-installed-music-{}",
+            std::process::id()
+        ));
         let resources = root.join("FrameEver.app/Contents/Resources");
         let music = resources.join("assets/music");
         std::fs::create_dir_all(&music).unwrap();

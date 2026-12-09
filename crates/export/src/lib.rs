@@ -368,12 +368,6 @@ async fn finish_audio_preparation(
     Ok((segments, audio))
 }
 
-/// A freshly recorded .cap has no timeline — only the editor creates one. Without it the
-/// render loop's get_segment_time() returns None on frame 0 and produces zero frames (an empty
-/// export). Synthesize the same default timeline the editor would (one segment per recording,
-/// spanning its full duration) so raw recordings — e.g. from `cap export` — render correctly.
-/// Desktop exports already carry a timeline by export time, so this only fires for un-edited
-/// projects and changes nothing for them.
 pub fn synthesize_default_timeline(
     project_config: &mut ProjectConfiguration,
     recordings: &ProjectRecordingsMeta,

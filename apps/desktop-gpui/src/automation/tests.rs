@@ -141,7 +141,7 @@ fn rules_saved_by_the_previous_app_still_run() {
     assert!(!has_enabled_rule(&parsed, Trigger::ScreenshotTaken));
 
     let ctx = TriggerContext::new()
-        .with_project_path(PathBuf::from("/r/a.cap"))
+        .with_project_path(PathBuf::from("/r/a.ever"))
         .with_recording_mode(AutomationRecordingMode::Studio)
         .with_duration(5.0);
     let matched = frameever_automation::evaluate(&parsed, &Trigger::StudioRecordingFinished, &ctx);
@@ -230,7 +230,7 @@ fn no_rules_means_nothing_listens() {
 #[test]
 fn an_event_is_held_only_while_its_rules_run() {
     let events: &'static RunningEvents = Box::leak(Box::new(RunningEvents::new()));
-    let shot = event_key(Path::new("/shots/a.cap/original.png"));
+    let shot = event_key(Path::new("/shots/a.ever/original.png"));
 
     let first = events
         .claim(Trigger::ScreenshotTaken, shot.clone())
@@ -244,7 +244,10 @@ fn an_event_is_held_only_while_its_rules_run() {
         .claim(Trigger::StudioRecordingFinished, shot.clone())
         .unwrap();
     let other_path = events
-        .claim(Trigger::ScreenshotTaken, "/shots/b.cap/original.png".into())
+        .claim(
+            Trigger::ScreenshotTaken,
+            "/shots/b.ever/original.png".into(),
+        )
         .unwrap();
 
     drop(first);
@@ -257,7 +260,7 @@ fn an_event_is_held_only_while_its_rules_run() {
 #[test]
 fn skip_editor_and_open_editor_rules_override_the_setting() {
     use crate::store::PostStudioBehaviour;
-    let project = Path::new("/recordings/a.cap");
+    let project = Path::new("/recordings/a.ever");
     let skip = store(vec![rule(
         "skip",
         Trigger::StudioRecordingFinished,
@@ -327,7 +330,7 @@ fn skip_editor_and_open_editor_rules_override_the_setting() {
 #[test]
 fn an_instant_recording_a_rule_deletes_gets_no_card_and_no_copy() {
     use crate::store::PostInstantBehaviour;
-    let project = Path::new("/recordings/a.cap");
+    let project = Path::new("/recordings/a.ever");
     let deleting = store(vec![rule(
         "delete",
         Trigger::InstantRecordingFinished,
@@ -366,7 +369,7 @@ fn an_instant_recording_a_rule_deletes_gets_no_card_and_no_copy() {
 
 #[test]
 fn the_studio_run_sees_the_duration_the_editor_choice_saw() {
-    let project = Path::new("/recordings/a.cap");
+    let project = Path::new("/recordings/a.ever");
     let context = studio_context(project, Duration::from_secs(4));
     let short_only = store(vec![AutomationRule {
         conditions: vec![Condition::DurationAtMost { secs: 5.0 }],
@@ -513,12 +516,12 @@ async fn open_editor_leaves_an_editor_choice_already_made_alone() {
     for trigger in [Trigger::StudioRecordingFinished, Trigger::ScreenshotTaken] {
         let host = GpuiAutomationHost::for_trigger(trigger);
         assert_eq!(
-            host.open_editor(&TriggerContext::new().with_project_path("/r/a.cap".into()))
+            host.open_editor(&TriggerContext::new().with_project_path("/r/a.ever".into()))
                 .await,
             Ok(())
         );
     }
-    let gone = tempfile::tempdir().unwrap().path().join("deleted.cap");
+    let gone = tempfile::tempdir().unwrap().path().join("deleted.ever");
     let host = GpuiAutomationHost::for_trigger(Trigger::RecordingDeleted);
     assert_eq!(
         host.open_editor(&TriggerContext::new().with_project_path(gone))
@@ -530,7 +533,7 @@ async fn open_editor_leaves_an_editor_choice_already_made_alone() {
 #[test]
 fn delete_is_refused_without_a_successful_verified_action_before_it() {
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().join("rec.cap");
+    let project = root.path().join("rec.ever");
     std::fs::create_dir(&project).unwrap();
     let outside = root.path().join("rec.mp4");
     std::fs::write(&outside, PLAYABLE_MP4).unwrap();
@@ -576,7 +579,7 @@ fn delete_is_refused_without_a_successful_verified_action_before_it() {
 #[test]
 fn delete_is_refused_when_the_export_is_not_playable_or_the_copy_is_short() {
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().join("rec.cap");
+    let project = root.path().join("rec.ever");
     std::fs::create_dir(&project).unwrap();
     let export = export_action();
 
@@ -622,7 +625,7 @@ fn delete_is_refused_when_the_export_is_not_playable_or_the_copy_is_short() {
 #[test]
 fn delete_is_refused_when_the_output_is_missing_empty_or_inside_the_recording() {
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().join("rec.cap");
+    let project = root.path().join("rec.ever");
     std::fs::create_dir_all(project.join("output")).unwrap();
     let export = export_action();
 
@@ -711,7 +714,7 @@ async fn a_failed_export_keeps_the_recording_body() {
 #[tokio::test]
 async fn save_to_location_copies_the_capture_and_is_what_delete_checks() {
     let root = tempfile::tempdir().unwrap();
-    let bundle = root.path().join("shot.cap");
+    let bundle = root.path().join("shot.ever");
     std::fs::create_dir(&bundle).unwrap();
     let image = bundle.join("original.png");
     std::fs::write(&image, b"png bytes").unwrap();
@@ -776,7 +779,7 @@ async fn save_to_location_copies_the_capture_and_is_what_delete_checks() {
 #[tokio::test]
 async fn saving_onto_the_capture_itself_never_truncates_it() {
     let root = tempfile::tempdir().unwrap();
-    let bundle = root.path().join("shot.cap");
+    let bundle = root.path().join("shot.ever");
     std::fs::create_dir(&bundle).unwrap();
     let image = bundle.join("original.png");
     std::fs::write(&image, b"png bytes").unwrap();
@@ -831,7 +834,7 @@ async fn a_second_save_never_overwrites_the_first() {
         .into_iter()
         .enumerate()
     {
-        let bundle = root.path().join(format!("shot-{index}.cap"));
+        let bundle = root.path().join(format!("shot-{index}.ever"));
         std::fs::create_dir(&bundle).unwrap();
         let image = bundle.join("original.png");
         std::fs::write(&image, bytes).unwrap();
@@ -866,7 +869,7 @@ async fn a_second_save_never_overwrites_the_first() {
 #[tokio::test]
 async fn delete_is_refused_when_the_saved_copy_is_not_the_one_this_run_wrote() {
     let root = tempfile::tempdir().unwrap();
-    let bundle = root.path().join("shot.cap");
+    let bundle = root.path().join("shot.ever");
     std::fs::create_dir(&bundle).unwrap();
     let image = bundle.join("original.png");
     std::fs::write(&image, b"png bytes").unwrap();
@@ -1014,7 +1017,7 @@ async fn a_folder_left_blank_or_relative_is_refused() {
         assert_eq!(host.last_output(), None);
     }
 
-    let project = root.path().join("rec.cap");
+    let project = root.path().join("rec.ever");
     std::fs::create_dir(&project).unwrap();
     let error = host
         .export(
@@ -1037,7 +1040,7 @@ async fn a_folder_left_blank_or_relative_is_refused() {
 
 #[test]
 fn export_destination_and_compression_match_the_previous_app() {
-    let project = Path::new("/recordings/My Recording.cap");
+    let project = Path::new("/recordings/My Recording.ever");
     assert_eq!(
         export_output_path(
             project,
@@ -1087,16 +1090,16 @@ fn export_destination_and_compression_match_the_previous_app() {
 #[test]
 fn clipboard_copies_the_capture_and_refuses_an_unrendered_screenshot() {
     let screenshot = TriggerContext::new()
-        .with_project_path(PathBuf::from("shot.cap"))
-        .with_image_path(PathBuf::from("shot.cap/original.png"));
+        .with_project_path(PathBuf::from("shot.ever"))
+        .with_image_path(PathBuf::from("shot.ever/original.png"));
     assert_eq!(
         clipboard_image(&screenshot, ClipboardSource::Raw),
-        Ok(PathBuf::from("shot.cap/original.png"))
+        Ok(PathBuf::from("shot.ever/original.png"))
     );
     assert!(clipboard_image(&screenshot, ClipboardSource::Rendered).is_err());
 
     let rendered = TriggerContext::new()
-        .with_image_path(PathBuf::from("shot.cap/original.png"))
+        .with_image_path(PathBuf::from("shot.ever/original.png"))
         .with_output_path(PathBuf::from("rendered.png"));
     assert_eq!(
         clipboard_image(&rendered, ClipboardSource::Rendered),
@@ -1123,7 +1126,7 @@ async fn apply_preset_writes_the_named_preset_and_reports_a_missing_one() {
     )
     .unwrap();
     crate::store::set_test_tauri_store_path(Some(store_path));
-    let project = root.path().join("rec.cap");
+    let project = root.path().join("rec.ever");
     std::fs::create_dir(&project).unwrap();
     let ctx = TriggerContext::new().with_project_path(project.clone());
     let host = GpuiAutomationHost::default();
@@ -1132,7 +1135,7 @@ async fn apply_preset_writes_the_named_preset_and_reports_a_missing_one() {
     let applied = write_preset(&project, &preset_config("Square").unwrap());
     let gone = host
         .apply_preset(
-            &TriggerContext::new().with_project_path(root.path().join("deleted.cap")),
+            &TriggerContext::new().with_project_path(root.path().join("deleted.ever")),
             "Square",
         )
         .await;
@@ -1140,7 +1143,7 @@ async fn apply_preset_writes_the_named_preset_and_reports_a_missing_one() {
 
     assert_eq!(missing, Err("Preset 'Vertical' not found".to_string()));
     assert_eq!(gone, Err("The recording no longer exists".to_string()));
-    assert!(!root.path().join("deleted.cap").exists());
+    assert!(!root.path().join("deleted.ever").exists());
     applied.unwrap();
     let written = frameever_project::ProjectConfiguration::load(&project).unwrap();
     assert!(matches!(

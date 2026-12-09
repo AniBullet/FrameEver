@@ -1,19 +1,3 @@
-//! Real-capture recording oracle (macOS).
-//!
-//! A helper process shows the screen marker of a monotonically increasing
-//! frame index at a fixed rate and plays system-audio markers; synthetic
-//! camera and microphone feeds deliver their own markers with exact capture
-//! times. Cap's real Studio and Instant pipelines record it all through
-//! ScreenCaptureKit and VideoToolbox, stop and finalize exactly like the app
-//! and the CLI, and every output frame and audio marker is then checked
-//! against the host-clock truth logged by the sources.
-//!
-//! Capture mode (`FRAMEEVER_VERIFY_CAPTURE`): `display` records the primary display
-//! with a fullscreen stimulus (CI); `window` records only the stimulus window
-//! (default on a developer Mac, so other screen activity cannot leak in);
-//! `off` skips. Without Screen Recording permission the cases skip unless
-//! `FRAMEEVER_VERIFY_REQUIRE_CAPTURE=1`.
-
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -143,7 +127,7 @@ const MIC_CHUNK: usize = 480;
 const CAMERA_FPS: u32 = 30;
 const CAMERA_SIZE: (usize, usize) = (640, 360);
 const AUDIO_PERIOD: f64 = 0.5;
-const WINDOW_TITLE: &str = "Cap Verify Stimulus";
+const WINDOW_TITLE: &str = "FrameEver Verify Stimulus";
 const SYSTEM_AUDIO_STARTUP: f64 = 1.0;
 const START_CUE_MS: u64 = 400;
 /// Frames a track may lose while its encoder starts (the capture pool is full
@@ -730,7 +714,7 @@ fn start_feeds(
     let stop = Arc::new(AtomicBool::new(false));
     let started = Arc::new(AtomicU64::new(0));
     let mic = Arc::new(SyntheticMicrophone::spawn(
-        "Cap Verify Synthetic Microphone",
+        "FrameEver Verify Synthetic Microphone",
         MIC_RATE,
         1,
     ));
@@ -806,7 +790,10 @@ fn start_feeds(
             CAMERA_SIZE.1 as u32,
             CAMERA_FPS,
         );
-        let feed = Arc::new(SyntheticCamera::spawn("Cap Verify Synthetic Camera", info));
+        let feed = Arc::new(SyntheticCamera::spawn(
+            "FrameEver Verify Synthetic Camera",
+            info,
+        ));
         let task = {
             let feed = feed.clone();
             let stop = stop.clone();
@@ -912,28 +899,18 @@ struct SourceVerdict {
     rejected_outside: usize,
 }
 
-/// Judges one source over the recording window (seconds from `reference`,
-/// by due time). A hand-off is late by `built - due`, as before.
-///
-/// A rejected hand-off (feed mailbox full or closed) is a product failure:
-/// the real capture callbacks `try_send` the same way and lose the frame.
-/// A late hand-off is attributed by its debt chain: while a hand-off was
-/// due before the previous one returned, the time spent inside the feed's
-/// hand-offs is the feed's. When the lateness without that time stays within
-/// `SOURCE_STALL_SECS`, Cap delayed the source: a product failure, never
-/// inconclusive. Otherwise the source thread itself woke or ran late.
 fn judge_source(trace: &SourceTrace, reference: u64, window: (f64, f64)) -> SourceVerdict {
     let class = ingress_class(trace.name);
     let mut verdict = SourceVerdict::default();
     let mut rejected: Vec<(u32, f64, Admission)> = Vec::new();
-    let mut cap_debt = 0.0f64;
+    let mut hand_off_debt = 0.0f64;
     let mut held = 0usize;
     let mut held_worst: Option<(f64, String)> = None;
     let mut previous: Option<&Handoff> = None;
     for h in &trace.handoffs {
         let busy = previous.is_some_and(|p| p.pushed > h.due);
-        cap_debt = match previous {
-            Some(p) if busy => cap_debt + host_secs(p.pushed, p.built),
+        hand_off_debt = match previous {
+            Some(p) if busy => hand_off_debt + host_secs(p.pushed, p.built),
             _ => 0.0,
         };
         let due = host_secs(h.due, reference);
@@ -950,11 +927,11 @@ fn judge_source(trace: &SourceTrace, reference: u64, window: (f64, f64)) -> Sour
             let late = host_secs(h.built, h.due);
             verdict.worst = verdict.worst.max(late);
             if late > SOURCE_STALL_SECS {
-                let cap = cap_debt.min(late);
+                let cap = hand_off_debt.min(late);
                 let asleep_from = previous.map_or(h.due, |p| p.pushed.max(h.due));
                 let breakdown = format!(
                     "woke {:.1} ms past its deadline at scheduler priority {}, built in {:.1} ms, \
-                     {:.1} ms inside Cap's hand-offs of earlier frames",
+                     {:.1} ms inside FrameEver's hand-offs of earlier frames",
                     host_secs(h.wake, asleep_from).max(0.0) * 1000.0,
                     h.pri,
                     host_secs(h.built, h.wake) * 1000.0,
@@ -995,7 +972,7 @@ fn judge_source(trace: &SourceTrace, reference: u64, window: (f64, f64)) -> Sour
         verdict.product.push((
             class,
             format!(
-                "Cap's {} feed held the source: {held} hand-offs more than {:.0} ms late because of time spent inside the feed; worst {worst}",
+                "FrameEver's {} feed held the source: {held} hand-offs more than {:.0} ms late because of time spent inside the feed; worst {worst}",
                 trace.name,
                 SOURCE_STALL_SECS * 1000.0
             ),
@@ -1009,7 +986,7 @@ fn judge_source(trace: &SourceTrace, reference: u64, window: (f64, f64)) -> Sour
         verdict.product.push((
             class,
             format!(
-                "Cap's {} feed rejected {} of {} hand-offs inside the recording ({full} mailbox full, {} closed); first {index} at {at:.2}s ({admission:?})",
+                "FrameEver's {} feed rejected {} of {} hand-offs inside the recording ({full} mailbox full, {} closed); first {index} at {at:.2}s ({admission:?})",
                 trace.name,
                 rejected.len(),
                 verdict.inside,
@@ -1424,8 +1401,6 @@ async fn run_case(
         let Some(reason) = excuse else {
             break (recorded, reference);
         };
-        // Every unexpected failure lies inside a machine freeze: the
-        // recording cannot tell Cap from the host. Discard the analysis.
         case.rollback(before);
         let reason = format!("{reason}; evidence {}", sentinel_evidence.display());
         keep_stimulus_log(&attempt_scratch, &stem);
@@ -1454,17 +1429,6 @@ async fn run_case(
 /// sources on their own threads, steady hand-offs are within a few ms).
 const SOURCE_STALL_SECS: f64 = 0.1;
 
-/// A run whose input was faulty, proven by a log independent of the
-/// recorder, cannot tell a capture problem from a harness problem: it is
-/// retried once, and a case that stays inconclusive fails as `environment`.
-/// - the stimulus was starved (it skipped or stalled its own pictures);
-/// - the stimulus's own ScreenCaptureKit stream (another client, another
-///   process) received no new frame for more than four stimulus periods
-///   while pictures were being presented: the window server or capture
-///   service stalled, so the pictures never reached any recorder;
-/// - a synthetic source's own thread handed over input more than
-///   `SOURCE_STALL_SECS` late inside the recording (`judge_source`; time
-///   spent inside Cap's feed is a product failure instead).
 fn inconclusive(spec: &Spec, rec: &Recorded, verdicts: &[SourceVerdict]) -> Option<String> {
     if let Some(reason) = starved(spec, &rec.stimulus) {
         return Some(reason);
@@ -1898,8 +1862,6 @@ fn source_lateness_is_attributed_to_the_source_or_to_cap() {
             .stalled
             .is_none()
     );
-    // Cap's feed held the source for 200 ms inside hand-off 90: the later
-    // hand-offs are late because of Cap, never inconclusive.
     let blocked = test_trace(
         "camera",
         simulated_handoffs(
@@ -2006,7 +1968,6 @@ fn sentinel_freezes_excuse_only_failures_localized_inside_them() {
     // Expected classes (sync-screen-mic here) never need an excuse.
     let clock = ("sync-screen-mic", None);
     assert!(excuse(&[lost.clone(), clock.clone()], &freezes).is_some());
-    // Without a freeze, or outside it, a loss stays a Cap failure.
     assert!(excuse(&[lost.clone()], &[]).is_none());
     assert!(excuse(&[("missing", Some(vec![10.0, 10.6]))], &freezes).is_none());
     assert!(excuse(&[("missing", Some(vec![9.7]))], &freezes).is_none());
@@ -2103,7 +2064,7 @@ fn unscripted_stimulus_stalls_remain_failures() {
 fn scratch_root() -> PathBuf {
     std::env::var_os("FRAMEEVER_VERIFY_SCRATCH")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("cap-verify-recording"))
+        .unwrap_or_else(|| std::env::temp_dir().join("frameever-verify-recording"))
 }
 
 async fn record(
@@ -2167,7 +2128,7 @@ async fn record(
     // starts.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let project = scratch.join("recording.cap");
+    let project = scratch.join("recording.ever");
     let defaults = RecordingDefaults::default();
     let system_audio = spec.system_audio && platform::system_audio_output();
     if spec.system_audio && !system_audio {
@@ -2243,7 +2204,7 @@ async fn record(
     tokio::time::sleep(Duration::from_millis(400)).await;
     let stopped_host = host_now();
     let crashed = if spec.mode == Mode::StudioCrashed {
-        let snapshot = scratch.join("crash-snapshot.cap");
+        let snapshot = scratch.join("crash-snapshot.ever");
         let snapshot_started = host_now();
         copy_project(&project, &snapshot)
             .map_err(|e| anyhow::anyhow!("snapshot of the live recording failed: {e:#}"))?;
@@ -2311,7 +2272,7 @@ async fn record(
     waited?;
     let (project_path, loss_budget) = match crashed {
         Some(snapshot) => {
-            let recovery_copy = scratch.join("crashed.cap");
+            let recovery_copy = scratch.join("crashed.ever");
             copy_project(&snapshot, &recovery_copy).map_err(|e| {
                 anyhow::anyhow!("copy of the preserved crash snapshot failed: {e:#}")
             })?;
@@ -2439,7 +2400,7 @@ async fn finalize_instant(
     RecordingMeta {
         platform: Some(frameever_project::Platform::default()),
         project_path: project.clone(),
-        pretty_name: "Cap Verify".to_string(),
+        pretty_name: "FrameEver Verify".to_string(),
         inner: RecordingMetaInner::Instant(meta),
     }
     .save_for_project()
@@ -3582,8 +3543,6 @@ fn analyze(rec: &Recorded, reference: u64, case: &mut Case) -> anyhow::Result<()
             _ => {}
         }
     }
-    // ScreenCaptureKit starts delivering system audio some time after the
-    // stream starts (measured 0.2-0.6 s); Cap fills that span with silence.
     let system_window = (rec.started + SYSTEM_AUDIO_STARTUP, window.1);
     let mic_window = (window.0 + rec.mic_delay, window.1);
     let system_truth: Truth = rec

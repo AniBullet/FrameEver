@@ -55,7 +55,7 @@ impl SegmentationModel {
         let (result_tx, results) = mpsc::channel::<InferenceJob>();
 
         let worker = thread::Builder::new()
-            .name("cap-segmentation".into())
+            .name("frameever-segmentation".into())
             .stack_size(INFERENCE_THREAD_STACK_SIZE)
             .spawn(move || {
                 let mut session = match create_session() {
@@ -393,8 +393,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("cap-onnx-loader-{}-{unique}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!(
+            "frameever-onnx-loader-{}-{unique}",
+            std::process::id()
+        ));
         std::fs::create_dir(&directory).unwrap();
         let path = directory.join(super::ORT_LIBRARY_NAME);
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())

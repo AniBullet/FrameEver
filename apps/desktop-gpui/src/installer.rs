@@ -398,10 +398,10 @@ pub(crate) fn install_app_bundle(archive: &Path, destination: &Path) -> Result<(
         .parent()
         .ok_or_else(|| "The app has no parent folder".to_string())?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let staging = match unique_directory_in(parent, ".cap-update") {
+    let staging = match unique_directory_in(parent, ".frameever-update") {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            unique_directory_in(&std::env::temp_dir(), "cap-update")
+            unique_directory_in(&std::env::temp_dir(), "frameever-update")
                 .map_err(|error| error.to_string())?
         }
         Err(error) => return Err(error.to_string()),
@@ -542,7 +542,7 @@ fn replace_directory_with_privileges(new: &Path, destination: &Path) -> Result<(
             "-e",
             "on run argv",
             "-e",
-            "do shell script \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" cap-update \" & quoted form of (item 2 of argv) & \" \" & quoted form of (item 3 of argv) & \" \" & quoted form of (item 4 of argv) with administrator privileges",
+            "do shell script \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" frameever-update \" & quoted form of (item 2 of argv) & \" \" & quoted form of (item 3 of argv) & \" \" & quoted form of (item 4 of argv) with administrator privileges",
             "-e",
             "end run",
         ])
@@ -612,7 +612,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
-            "cap-gpui-installer-{name}-{}-{}",
+            "frameever-gpui-installer-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -887,7 +887,7 @@ mod tests {
             std::process::Command::new("/bin/sh")
                 .arg("-c")
                 .arg(PRIVILEGED_REPLACE_SCRIPT)
-                .arg("cap-update")
+                .arg("frameever-update")
                 .arg(&destination)
                 .arg(replacement)
                 .arg(&backup)

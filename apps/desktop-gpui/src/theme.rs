@@ -100,28 +100,11 @@ pub fn bind_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     .detach();
 }
 
-/// What the shell paints *over* a native window material, resolved for one
-/// appearance and one visual system.
-///
-/// The web app expresses this as `--macos-settings-*` custom properties
-/// (Tauri `src/styles/theme.css`) selected by two data attributes on
-/// `<html>`: `data-macos-native-material` ("panel" for the main window,
-/// "settings" for the settings window) and `data-macos-visual-system`
-/// ("liquid-glass" or "vibrancy").
-///
-/// The custom properties themselves are set by the *visual system* blocks, not
-/// per material, so one token set serves both windows; what differs is which
-/// element each variable lands on, plus the two material-specific shell rules
-/// (`[..native-material="panel"] .cap-window-shell`). `shell` and `header`
-/// below are the panel's; `sidebar` / `content` / `card` are the settings
-/// window's surfaces.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MaterialTokens {
     pub kind: MaterialKind,
 
-    /// `.cap-window-shell`'s background, material "panel".
     pub shell: Rgba,
-    /// `.cap-window-header`'s background.
     pub header: Rgba,
     /// `--macos-settings-border`.
     pub border: Rgba,
@@ -145,28 +128,12 @@ pub struct MaterialTokens {
     pub sidebar: Rgba,
     /// `--macos-settings-content`, the settings window's right pane.
     pub content: Rgba,
-    /// `--macos-settings-card`, a `.cap-settings-card` / `.bg-gray-2` surface
-    /// inside that pane.
     pub card: Rgba,
-    /// `--macos-settings-window-radius`. The settings shell takes it as-is;
-    /// the main window overrides it back to 16
-    /// (`[data-macos-native-material="panel"] .cap-window-shell
-    /// { border-radius: 16px }`), which is why `MAIN_WINDOW_MATERIAL_RADIUS`
-    /// is a constant and this is not.
     pub window_radius: f32,
-    /// `--macos-settings-sidebar-radius`. Transcribed for the record: the
-    /// liquid-glass settings rule zeroes it again
-    /// (`[..visual-system="liquid-glass"][..native-material="settings"]
-    /// .cap-settings-sidebar { border-radius: 0 }`), so the pane is square on
-    /// both paths and the window's own radius does the clipping.
     pub sidebar_radius: f32,
 }
 
 impl MaterialTokens {
-    /// Only Liquid Glass remaps the body's gray fills: every
-    /// `.cap-window-body .bg-gray-N` rule in `theme.css` is gated on
-    /// `[data-macos-visual-system="liquid-glass"]`. Under vibrancy the body
-    /// keeps its Radix grays and only the shell and header change.
     fn remaps_body(&self) -> bool {
         self.kind == MaterialKind::LiquidGlass
     }
@@ -176,15 +143,7 @@ impl MaterialTokens {
         match appearance {
             Appearance::Light => Self {
                 kind: MaterialKind::LiquidGlass,
-                // `[data-macos-visual-system="liquid-glass"][data-macos-native-material="panel"]
-                //  .cap-window-shell { background: rgba(255, 255, 255, 0.55) }`
-                // -- a wash *over* the live glass backdrop, not a replacement
-                // for it. The base glass rule strips the border and shadow:
-                // `.cap-window-shell { background: transparent; border: 0;
-                //  box-shadow: none }`.
                 shell: rgba(0xffffff8c),
-                // `[data-macos-visual-system="liquid-glass"] .cap-window-header
-                //  { background: transparent; border-bottom-color: transparent }`
                 header: rgba(0x00000000),
                 // `[data-macos-visual-system="liquid-glass"] {
                 //  --macos-settings-border: rgba(0, 0, 0, 0.14) }` -- the glass
@@ -222,8 +181,6 @@ impl MaterialTokens {
             },
             Appearance::Dark => Self {
                 kind: MaterialKind::LiquidGlass,
-                // `.dark[data-macos-visual-system="liquid-glass"][data-macos-native-material="panel"]
-                //  .cap-window-shell { background: rgba(17, 17, 17, 0.88) }`
                 shell: rgba(0x111111e0),
                 header: rgba(0x00000000),
                 // `:root.dark[data-macos-visual-system="liquid-glass"]`:
@@ -263,15 +220,7 @@ impl MaterialTokens {
         match appearance {
             Appearance::Light => Self {
                 kind: MaterialKind::Vibrancy,
-                // `[data-macos-native-material] .cap-window-shell { background:
-                //  var(--macos-settings-window); border: 1px solid
-                //  var(--macos-settings-border) }`, and `:root`'s
-                // `--macos-settings-window: rgba(244, 244, 243, 0.84)`.
                 shell: rgba(0xf4f4f3d6),
-                // `[data-macos-native-material] .cap-window-header { background:
-                //  rgba(250, 250, 249, 0.72) }`. Its `backdrop-filter:
-                //  blur(28px) saturate(1.45)` has no equivalent in this gpui
-                // rev (same gap as the recording overlay's `backdrop-blur-xs`).
                 header: rgba(0xfafaf9b8),
                 // `--macos-settings-border: rgba(0, 0, 0, 0.08)`
                 border: rgba(0x00000014),
@@ -299,8 +248,6 @@ impl MaterialTokens {
                 kind: MaterialKind::Vibrancy,
                 // `:root.dark { --macos-settings-window: rgba(17, 17, 17, 0.94) }`
                 shell: rgba(0x111111f0),
-                // `:root.dark[data-macos-native-material] .cap-window-header
-                //  { background: rgba(28, 28, 28, 0.88) }`
                 header: rgba(0x1c1c1ce0),
                 // `:root.dark { --macos-settings-border: rgba(255, 255, 255, 0.07) }`
                 border: rgba(0xffffff12),
@@ -544,8 +491,6 @@ impl Theme {
         .into()
     }
 
-    /// `.cap-window-shell`'s background: the material's tint when one is
-    /// installed, `bg-gray-1` otherwise.
     pub fn shell_bg(&self) -> Hsla {
         match self.material {
             Some(material) => material.shell.into(),
@@ -553,16 +498,12 @@ impl Theme {
         }
     }
 
-    /// The shell's `1px solid var(--macos-settings-border)`. Liquid Glass
-    /// draws none (`.cap-window-shell { border: 0 }`), and neither does the
-    /// bare window.
     pub fn shell_border(&self) -> Option<Hsla> {
         self.material
             .filter(|material| !material.remaps_body())
             .map(|material| material.border.into())
     }
 
-    /// `.cap-window-header`'s background.
     pub fn header_bg(&self) -> Hsla {
         match self.material {
             Some(material) => material.header.into(),
@@ -570,8 +511,6 @@ impl Theme {
         }
     }
 
-    /// The `divide-y divide-gray-5` hairline under the header. Liquid Glass
-    /// erases it: `.cap-window-shell > * + * { border-color: transparent }`.
     pub fn header_border(&self) -> Hsla {
         match self.material {
             Some(material) if material.remaps_body() => gpui::transparent_black(),
@@ -580,7 +519,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-window-body`'s inherited text colour.
     pub fn body_text(&self) -> Hsla {
         match self.material {
             Some(material) if material.remaps_body() => material.text.into(),
@@ -588,18 +526,6 @@ impl Theme {
         }
     }
 
-    /// A `.bg-gray-N` fill inside `.cap-window-body`.
-    ///
-    /// ```text
-    /// .bg-gray-2, .bg-gray-3 { background-color: var(--macos-settings-control-fill) }
-    /// .bg-gray-4            { background-color: var(--macos-settings-control-hover) }
-    /// .bg-gray-5            { background-color: var(--macos-settings-control-active) }
-    /// ```
-    ///
-    /// (The `.dark\:bg-gray-3` / `.dark\:bg-gray-4` rule lands on the same
-    /// `control-fill`, so a dark-mode `bg-gray-3 dark:bg-gray-4` pair --
-    /// already collapsed to one token by the time it reaches here -- resolves
-    /// identically either way.)
     pub fn body_fill(&self, step: u8) -> Hsla {
         let Some(material) = self.material.filter(MaterialTokens::remaps_body) else {
             return self.step_color(step);
@@ -612,14 +538,6 @@ impl Theme {
         }
     }
 
-    /// A `hover:bg-gray-N` fill inside `.cap-window-body`.
-    ///
-    /// ```text
-    /// [class*="hover:bg-gray-4"]:hover, [class*="hover:bg-gray-5"]:hover
-    ///   { background-color: var(--macos-settings-control-hover) }
-    /// [class*="hover:bg-gray-6"]:hover, [class*="hover:bg-gray-7"]:hover
-    ///   { background-color: var(--macos-settings-selection) }
-    /// ```
     pub fn body_hover_fill(&self, step: u8) -> Hsla {
         let Some(material) = self.material.filter(MaterialTokens::remaps_body) else {
             return self.step_color(step);
@@ -631,12 +549,6 @@ impl Theme {
         }
     }
 
-    /// A `border-gray-N` inside `.cap-window-body`.
-    ///
-    /// ```text
-    /// .border-gray-4, .dark\:border-gray-5 { border-color: var(--macos-settings-border) }
-    /// .border-gray-5, .border-gray-6       { border-color: var(--macos-settings-border) }
-    /// ```
     pub fn body_border(&self, step: u8) -> Hsla {
         let Some(material) = self.material.filter(MaterialTokens::remaps_body) else {
             return self.step_color(step);
@@ -654,17 +566,12 @@ impl Theme {
     // Tailwind classes the TSX carries when no material was installed, which
     // is what the window would paint on a non-mac.
 
-    /// `.cap-settings-shell`'s corner: `border-radius:
-    /// var(--macos-settings-window-radius)` with no per-material override
-    /// (unlike `.cap-window-shell`'s `16px` for "panel").
     pub fn settings_window_radius(&self) -> f32 {
         self.material
             .map(|material| material.window_radius)
             .unwrap_or(16.)
     }
 
-    /// `.cap-settings-sidebar { background: var(--macos-settings-sidebar) }`,
-    /// `bg-gray-2` without a material.
     pub fn settings_sidebar_bg(&self) -> Hsla {
         match self.material {
             Some(material) => material.sidebar.into(),
@@ -672,9 +579,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-content { background: var(--macos-settings-content) }`.
-    /// Bare, the pane has no background of its own and shows the shell's
-    /// `bg-gray-1`.
     pub fn settings_content_bg(&self) -> Hsla {
         match self.material {
             Some(material) => material.content.into(),
@@ -682,8 +586,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-card, .cap-settings-content .bg-gray-2
-    /// { background-color: var(--macos-settings-card) }`.
     pub fn settings_card_bg(&self) -> Hsla {
         match self.material {
             Some(material) => material.card.into(),
@@ -691,9 +593,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-content .bg-gray-3, .bg-gray-4, .bg-gray-5
-    /// { background-color: var(--macos-settings-fill) }` -- selects, inline
-    /// code chips, the summary boxes.
     pub fn settings_fill(&self) -> Hsla {
         match self.material {
             Some(material) => material.fill.into(),
@@ -701,8 +600,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-nav-item:hover`, `.cap-settings-profile:hover`
-    /// `{ background: var(--macos-settings-hover) }`; `hover:bg-gray-3` bare.
     pub fn settings_hover(&self) -> Hsla {
         match self.material {
             Some(material) => material.hover.into(),
@@ -719,11 +616,6 @@ impl Theme {
         }
     }
 
-    /// The divider between the sidebar and the content pane:
-    /// `[..liquid-glass][..settings] .cap-settings-shell > * + *
-    /// { border-color: var(--macos-settings-border) }`. Only the glass path
-    /// remaps it; on the others the shell's own `divide-x divide-gray-3`
-    /// stands.
     pub fn settings_divider(&self) -> Hsla {
         match self.material {
             Some(material) if material.kind == MaterialKind::LiquidGlass => material.border.into(),
@@ -731,8 +623,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-page { color: var(--macos-settings-text) }`; the page's
-    /// `text-gray-12` bare.
     pub fn settings_text(&self) -> Hsla {
         match self.material {
             Some(material) => material.text.into(),
@@ -740,8 +630,6 @@ impl Theme {
         }
     }
 
-    /// `.cap-settings-page .text-gray-10, .text-gray-11 { color:
-    /// var(--macos-settings-muted) }` -- every description line.
     pub fn settings_muted(&self) -> Hsla {
         match self.material {
             Some(material) => material.muted.into(),
@@ -811,9 +699,6 @@ mod tests {
         }
     }
 
-    /// The `.cap-window-body` remaps are gated on
-    /// `[data-macos-visual-system="liquid-glass"]`, so vibrancy must leave
-    /// them alone and change only the shell and header.
     #[test]
     fn vibrancy_changes_the_shell_but_not_the_body() {
         for appearance in [Appearance::Light, Appearance::Dark] {
@@ -837,12 +722,8 @@ mod tests {
             let theme = Theme::new(appearance).with_material(Some(MaterialKind::LiquidGlass));
             let material = theme.material.expect("material was just installed");
 
-            // `.cap-window-shell { border: 0; box-shadow: none }`, then the
-            // panel tint.
             assert_eq!(theme.shell_border(), None);
             assert_eq!(theme.shell_bg(), Hsla::from(material.shell));
-            // `.cap-window-header { background: transparent;
-            //  border-bottom-color: transparent }`
             assert_eq!(theme.header_bg().a, 0.);
             assert_eq!(theme.header_border(), gpui::transparent_black());
             assert_eq!(theme.body_text(), Hsla::from(material.text));

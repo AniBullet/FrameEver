@@ -17,7 +17,7 @@ use results::{ResultsSummary, TestResults};
 
 #[derive(Parser)]
 #[command(name = "frameever-test")]
-#[command(about = "Unified testing harness for Cap", long_about = None)]
+#[command(about = "Unified testing harness for FrameEver", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

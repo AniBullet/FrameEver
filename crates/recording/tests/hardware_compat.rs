@@ -147,7 +147,7 @@ fn test_windows_version_detection() {
         println!("Feature detection (is_supported) is the reliable method, and it returns true.");
     } else if !version.meets_minimum_requirements() {
         println!("Warning: Windows version appears to be below requirements.");
-        println!("If Cap works correctly, this may be a version detection issue.");
+        println!("If FrameEver works correctly, this may be a version detection issue.");
     }
 }
 
@@ -924,7 +924,7 @@ fn test_minimum_requirements_check() {
             println!("  - {warning}");
         }
     } else {
-        println!("✗ Missing required components - Cap may not function correctly");
+        println!("✗ Missing required components - FrameEver may not function correctly");
     }
 
     assert!(requirements_met, "Minimum requirements not met");

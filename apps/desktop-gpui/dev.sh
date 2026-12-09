@@ -39,7 +39,7 @@ gpui_owns_session() {
 
 instance_live() {
 	local pid
-	pid=$(cat "$SHARED_DIR/cap-gpui.pid" 2>/dev/null) || return 1
+	pid=$(cat "$SHARED_DIR/frameever-gpui.pid" 2>/dev/null) || return 1
 	[ -n "$pid" ] && ps -p "$pid" -o comm= 2>/dev/null | grep -q frameever-gpui
 }
 

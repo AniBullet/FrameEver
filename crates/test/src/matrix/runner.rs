@@ -102,7 +102,7 @@ impl MatrixRunner {
                 config_path: None,
                 platform: system_info.platform.clone(),
                 system: system_info,
-                cap_version: option_env!("CARGO_PKG_VERSION").map(String::from),
+                app_version: option_env!("CARGO_PKG_VERSION").map(String::from),
             },
             hardware: self.hardware.clone(),
             results,
@@ -409,7 +409,7 @@ impl CompatMatrixRunner {
             config_path: None,
             platform: self.hardware.system_info.platform.clone(),
             system: self.hardware.system_info.clone(),
-            cap_version: option_env!("CARGO_PKG_VERSION").map(String::from),
+            app_version: option_env!("CARGO_PKG_VERSION").map(String::from),
         };
 
         Ok(CompatibilityReport {

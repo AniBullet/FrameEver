@@ -858,7 +858,7 @@ mod mac {
         unsafe impl ClassType for TrayTarget {
             type Super = objc2::runtime::NSObject;
             type Mutability = objc2::mutability::InteriorMutable;
-            const NAME: &'static str = "CapGpuiTrayTarget";
+            const NAME: &'static str = "FrameEverGpuiTrayTarget";
         }
 
         impl DeclaredClass for TrayTarget {}
@@ -1351,7 +1351,8 @@ mod tests {
     }
 
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("cap-tray-{tag}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("frameever-tray-{tag}-{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
         root
     }
@@ -1389,7 +1390,7 @@ mod tests {
     #[test]
     fn previous_thumbnails_reuse_the_recents_cache() {
         let root = temp_root("cache");
-        let display = bundle_display_jpg(&root.join("bundle.cap"), 1512, 982);
+        let display = bundle_display_jpg(&root.join("bundle.ever"), 1512, 982);
 
         let cold = load_thumbnail_png(&display).expect("a thumbnail from the original");
         let cold = image::load_from_memory(&cold).unwrap();
@@ -1509,7 +1510,7 @@ mod tests {
 
         let root = temp_root("bench");
         let displays: Vec<_> = (0..MAX_PREVIOUS_ITEMS)
-            .map(|index| bundle_display_jpg(&root.join(format!("{index}.cap")), 3024, 1964))
+            .map(|index| bundle_display_jpg(&root.join(format!("{index}.ever")), 3024, 1964))
             .collect();
         let scan = || {
             let start = Instant::now();
@@ -1871,7 +1872,7 @@ mod tests {
             (MediaKind::Screenshot, "Shot", "\u{1f4f7} Shot"),
         ]
         .map(|(kind, name, _)| PreviousItem {
-            path: PathBuf::from(format!("/tmp/{name}.cap")),
+            path: PathBuf::from(format!("/tmp/{name}.ever")),
             kind,
             pretty_name: name.to_string(),
             thumbnail: None,

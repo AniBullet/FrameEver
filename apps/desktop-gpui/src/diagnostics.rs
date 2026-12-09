@@ -1,21 +1,3 @@
-//! The Feedback page's Diagnostic Report.
-//!
-//! Two halves, and they run very differently.
-//!
-//! The A/V sync self-test runs as a **subprocess** -- the `cap` CLI, shipped
-//! inside `Cap.app` as the `cap-cli` sidecar. It cannot run in-process:
-//! `cap selftest av-sync` builds its own winit `EventLoop` for the flashing
-//! test pattern and needs the process main thread, which gpui owns for the
-//! whole life of the app. So this module resolves the binary, drives its
-//! `--progress-json` NDJSON stream, and hands the final report back as raw
-//! JSON.
-//!
-//! Around it sits the environment snapshot from `frameever_recording::diagnostics`.
-//! [`collect_report`] probes displays and disk mounts and can block for the
-//! better part of a minute (display enumeration alone is ~37s without screen
-//! recording permission), so every entry point here is written to be called
-//! from a background thread and never from the UI one.
-
 use std::{
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
@@ -32,10 +14,6 @@ use serde_json::{Value, json};
 use crate::i18n::{n, t, tr};
 use crate::{permissions, recording::RecordingMode, store};
 
-/// The rolling log file's prefix. Deliberately *not* the Tauri app's
-/// `cap-desktop.log`: both apps write into the same directory on macOS, and a
-/// shared prefix would interleave two processes' lines into one file and make
-/// either app's "newest log" lookup pick up the other's.
 pub const LOG_FILE_PREFIX: &str = "frameever.log";
 
 /// `MAX_SIZE` in `src-tauri/src/logging.rs`.
@@ -66,12 +44,6 @@ const INSTALLED_APP: &str = "/Applications/FrameEver.app";
 // Log file
 // ---------------------------------------------------------------------------
 
-/// Where the rolling file log lives.
-///
-/// macOS uses `~/Library/Logs/so.cap.desktop` -- the same directory the Tauri
-/// app writes into, so a user handing over "the Cap logs folder" hands over
-/// both apps' logs -- and every other platform uses
-/// `<local data>/so.cap.desktop/logs`, matching `main.rs` over there.
 pub fn export_logs(destination: &Path) -> Result<(), String> {
     let bundle = frameever_utils::log_bundle::collect(&logs_dir(), LOG_FILE_PREFIX);
     if !bundle.directory_available {
@@ -194,18 +166,6 @@ fn current_target_triple() -> Option<&'static str> {
     }
 }
 
-/// Every place the `cap` CLI could be, newest-context first.
-///
-/// 1. Next to this executable, which is where the sidecar sits when the gpui
-///    app is staged inside `Cap.app` (`Contents/Resources/gpui/`) *and* where
-///    a dev `cargo build` leaves it.
-/// 2. `../MacOS` and `../Resources` relative to the executable -- the two
-///    places a Tauri bundle puts an `externalBin`.
-/// 3. The installed `/Applications/Cap.app`. The gpui dev binary is unbundled
-///    and has no sidecar of its own, so it borrows the installed app's, the
-///    same way the editor's wallpaper lookup borrows its assets.
-/// 4. `target/{debug,release}/cap`, walking up from the working directory --
-///    the dev checkout, where the CLI is just another workspace binary.
 fn selftest_binary_candidates(
     exe_dir: Option<&Path>,
     installed_app: Option<&Path>,
@@ -274,10 +234,6 @@ pub fn resolve_selftest_binary() -> Option<PathBuf> {
     resolve_selftest_binary_in(override_path, exe_dir.as_deref(), installed, cwd.as_deref())
 }
 
-/// [`resolve_selftest_binary`] with everything it reads off the machine lifted
-/// into parameters, so the probe order is testable without mutating
-/// process-global state -- and without the tests' answers depending on whether
-/// this machine happens to have Cap installed.
 fn resolve_selftest_binary_in(
     override_path: Option<PathBuf>,
     exe_dir: Option<&Path>,
@@ -767,9 +723,16 @@ static REPORT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// Those parse as a plain integer (`20260821`) that is three orders of
 /// magnitude below a real Unix timestamp, so treating them as a stamp would
 /// sort every one of them last and delete them first.
+const REPORT_PREFIXES: [&str; 2] = ["frameever-diagnostic-", "cap-diagnostic-"];
+
+fn report_name_stem(name: &str) -> Option<&str> {
+    REPORT_PREFIXES
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+}
+
 fn report_file_stamp(name: &str) -> Option<u64> {
-    let stamp = name
-        .strip_prefix("cap-diagnostic-")?
+    let stamp = report_name_stem(name)?
         .strip_suffix(".json")?
         // `<secs>-<pid>-<counter>`: only the seconds order the file.
         .split('-')
@@ -806,7 +769,7 @@ fn prune_reports(dir: &Path, keep: usize) {
         .filter_map(|entry| {
             let path = entry.ok()?.path();
             let name = path.file_name()?.to_str()?;
-            if !path.is_file() || !name.starts_with("cap-diagnostic-") || !name.ends_with(".json") {
+            if !path.is_file() || report_name_stem(name).is_none() || !name.ends_with(".json") {
                 return None;
             }
             Some((report_sort_key(name, &path), name.to_string(), path))
@@ -847,7 +810,7 @@ fn write_report_at(dir: &Path, report: &Value, stamp: u64) -> Result<PathBuf, St
     // first. The prefix and suffix stay exactly as the pruning filter expects.
     let sequence = REPORT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!(
-        "cap-diagnostic-{stamp}-{}-{sequence}.json",
+        "frameever-diagnostic-{stamp}-{}-{sequence}.json",
         std::process::id()
     ));
     let json = serde_json::to_string_pretty(report)
@@ -954,7 +917,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "cap-gpui-diagnostics-{tag}-{}-{:?}",
+            "frameever-gpui-diagnostics-{tag}-{}-{:?}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1134,9 +1097,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The order the run has to follow: the binary shipped next to this build,
-    /// then the installed app, then the dev checkout. `cap-cli` beats a
-    /// bare `cap` inside the same directory.
     #[test]
     fn the_sidecar_probe_walks_from_this_build_outwards() {
         let root = temp_dir("probe");
@@ -1204,7 +1164,11 @@ mod tests {
         // Real unix-second stamps: a shorter number is not one of ours, and
         // `report_file_stamp` deliberately declines to read it as seconds.
         for stamp in [1_755_780_000_u64, 1_755_780_001, 1_755_780_002] {
-            std::fs::write(dir.join(format!("cap-diagnostic-{stamp}.json")), b"{}").unwrap();
+            std::fs::write(
+                dir.join(format!("frameever-diagnostic-{stamp}.json")),
+                b"{}",
+            )
+            .unwrap();
         }
         for stamp in [
             1_755_780_003_u64,
@@ -1212,7 +1176,11 @@ mod tests {
             1_755_780_005,
             1_755_780_006,
         ] {
-            std::fs::write(dir.join(format!("cap-diagnostic-{stamp}.json")), b"{}").unwrap();
+            std::fs::write(
+                dir.join(format!("frameever-diagnostic-{stamp}.json")),
+                b"{}",
+            )
+            .unwrap();
         }
         // Files that are not reports are never touched.
         std::fs::write(dir.join("notes.txt"), b"keep me").unwrap();
@@ -1227,12 +1195,53 @@ mod tests {
         assert_eq!(
             left,
             [
-                "cap-diagnostic-1755780002.json",
-                "cap-diagnostic-1755780003.json",
-                "cap-diagnostic-1755780004.json",
-                "cap-diagnostic-1755780005.json",
-                "cap-diagnostic-1755780006.json",
+                "frameever-diagnostic-1755780002.json",
+                "frameever-diagnostic-1755780003.json",
+                "frameever-diagnostic-1755780004.json",
+                "frameever-diagnostic-1755780005.json",
+                "frameever-diagnostic-1755780006.json",
                 "notes.txt",
+            ]
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reports_written_under_the_older_name_are_pruned_with_the_new_ones() {
+        let dir = temp_dir("older-name");
+        for stamp in [1_755_780_000_u64, 1_755_780_001] {
+            std::fs::write(dir.join(format!("cap-diagnostic-{stamp}.json")), b"{}").unwrap();
+        }
+        for stamp in [
+            1_755_780_002_u64,
+            1_755_780_003,
+            1_755_780_004,
+            1_755_780_005,
+            1_755_780_006,
+        ] {
+            std::fs::write(
+                dir.join(format!("frameever-diagnostic-{stamp}.json")),
+                b"{}",
+            )
+            .unwrap();
+        }
+
+        prune_reports(&dir, KEEP_REPORTS);
+
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "frameever-diagnostic-1755780002.json",
+                "frameever-diagnostic-1755780003.json",
+                "frameever-diagnostic-1755780004.json",
+                "frameever-diagnostic-1755780005.json",
+                "frameever-diagnostic-1755780006.json",
             ]
         );
 
@@ -1252,7 +1261,7 @@ mod tests {
         assert!(first.exists() && second.exists());
         for path in [&first, &second] {
             let name = path.file_name().unwrap().to_str().unwrap();
-            assert!(name.starts_with("cap-diagnostic-") && name.ends_with(".json"));
+            assert!(name.starts_with("frameever-diagnostic-") && name.ends_with(".json"));
         }
         // Both parse back to the same second, so pruning still orders by time
         // first and falls back to the name.
@@ -1270,17 +1279,17 @@ mod tests {
     #[test]
     fn the_other_apps_reports_are_not_pruned_first() {
         let dir = temp_dir("foreign");
-        let foreign = dir.join("cap-diagnostic-20260821-143000.json");
+        let foreign = dir.join("frameever-diagnostic-20260821-143000.json");
         std::fs::write(&foreign, "{}").unwrap();
         let ours = write_report_into(&dir, &json!({ "ours": true })).unwrap();
 
         assert_eq!(
-            report_file_stamp("cap-diagnostic-20260821-143000.json"),
+            report_file_stamp("frameever-diagnostic-20260821-143000.json"),
             None,
             "a foreign stamp must not be read as unix seconds"
         );
 
-        let foreign_key = report_sort_key("cap-diagnostic-20260821-143000.json", &foreign);
+        let foreign_key = report_sort_key("frameever-diagnostic-20260821-143000.json", &foreign);
         let ours_key = report_sort_key(ours.file_name().unwrap().to_str().unwrap(), &ours);
         assert!(
             foreign_key.abs_diff(ours_key) < 60,

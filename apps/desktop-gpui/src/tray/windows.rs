@@ -28,7 +28,7 @@ use crate::{
     target_overlay::PickerPurpose,
 };
 
-const TRAY_ID: &str = "cap-gpui-tray";
+const TRAY_ID: &str = "frameever-gpui-tray";
 
 enum Event {
     Menu(MenuId),

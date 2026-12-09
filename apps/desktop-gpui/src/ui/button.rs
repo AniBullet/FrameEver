@@ -151,9 +151,6 @@ impl Button {
         }
     }
 
-    /// The main window: `Theme::body_*` already folds the panel material's
-    /// `.cap-window-body` remaps into the Radix steps, so this is `plain` with
-    /// the fills read back through those helpers.
     pub fn body(
         theme: &Theme,
         id: impl Into<ElementId>,

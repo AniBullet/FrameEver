@@ -477,7 +477,7 @@ fn relaunch_command(exe: &std::path::Path, pid: u32) -> std::process::Command {
     };
     let mut command = std::process::Command::new("/bin/sh");
     command
-        .args(["-c", script, "cap-relaunch"])
+        .args(["-c", script, "frameever-relaunch"])
         .arg(pid.to_string())
         .arg(target);
     command
@@ -832,8 +832,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("cap-gpui-relaunch-{}-{nonce}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "frameever-gpui-relaunch-{}-{nonce}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("replacement ' \" $ program");
         let output = root.join("relaunched");

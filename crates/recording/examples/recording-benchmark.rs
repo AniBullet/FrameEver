@@ -222,7 +222,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     unsafe { std::env::set_var("RUST_LOG", "info") };
     tracing_subscriber::fmt::init();
 
-    println!("=== Cap Recording Benchmark ===\n");
+    println!("=== FrameEver Recording Benchmark ===\n");
 
     let args: Vec<String> = std::env::args().collect();
 

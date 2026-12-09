@@ -13,7 +13,7 @@ failed, and the failure is one that wall-clock timing can cause:
   the TIMEOUT_WINDOW_SECS before it was killed, or
 - it panicked in wgpu-core's queue drop ("We timed out while waiting on the
   last successful submission", a 6.3 s limit) or on a lost GPU device
-  ("Device with 'cap-rendering-device' label is invalid") and its sentinel
+  ("Device with 'frameever-rendering-device' label is invalid") and its sentinel
   log shows such stalls in the PANIC_WINDOW_SECS before the panic.
 
 A gap anywhere else in a test's life is not evidence (an intermittent hang
@@ -46,7 +46,7 @@ MAX_RETRIES = 3
 QUEUE_DRAIN_PANIC = "We timed out while waiting on the last successful submission"
 # The GPU device was lost (WARP gives up on work that takes too long) and the
 # next wgpu call on it panics instead of reporting an error.
-DEVICE_LOST_PANIC = "Device with 'cap-rendering-device' label is invalid"
+DEVICE_LOST_PANIC = "Device with 'frameever-rendering-device' label is invalid"
 
 
 def records(report_dir):

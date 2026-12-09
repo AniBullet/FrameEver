@@ -21,12 +21,12 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 #[cfg(windows)]
 fn default_output_dir() -> PathBuf {
-    std::env::temp_dir().join("cap-real-device-tests")
+    std::env::temp_dir().join("frameever-real-device-tests")
 }
 
 #[cfg(not(windows))]
 fn default_output_dir() -> PathBuf {
-    PathBuf::from("/tmp/cap-real-device-tests")
+    PathBuf::from("/tmp/frameever-real-device-tests")
 }
 
 #[derive(Parser)]
@@ -1447,7 +1447,9 @@ async fn execute_recording(
 
     let completed = handle.stop().await?;
 
-    let pretty_name = Local::now().format("Cap %Y-%m-%d at %H.%M.%S").to_string();
+    let pretty_name = Local::now()
+        .format("FrameEver %Y-%m-%d at %H.%M.%S")
+        .to_string();
     let meta = RecordingMeta {
         platform: Some(Platform::default()),
         project_path: recording_dir.clone(),

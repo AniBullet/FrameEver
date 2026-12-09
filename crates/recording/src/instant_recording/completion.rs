@@ -306,8 +306,8 @@ mod tests {
     #[test]
     fn completion_for_another_project_does_not_touch_either_project() {
         let directory = tempfile::tempdir().unwrap();
-        let recorded = directory.path().join("recorded.cap");
-        let other = directory.path().join("other.cap");
+        let recorded = directory.path().join("recorded.ever");
+        let other = directory.path().join("other.ever");
         for project in [&recorded, &other] {
             fs::create_dir_all(project.join("content")).unwrap();
             fs::write(project.join("content/original.m4s"), b"original bytes").unwrap();

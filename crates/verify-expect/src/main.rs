@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(proposals.len(), 2);
         assert!(proposals.contains(&entries[0]));
         let path = std::env::temp_dir().join(format!(
-            "cap-verify-explanation-{}-{}.toml",
+            "frameever-verify-explanation-{}-{}.toml",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -474,7 +474,7 @@ impl AudioOutput {
         let (control_tx, control_rx) = std_mpsc::channel();
 
         if let Err(e) = std::thread::Builder::new()
-            .name("cap-audio-output".into())
+            .name("frameever-audio-output".into())
             .spawn(move || control_thread(control_rx))
         {
             // Sends will fail and playback degrades to video-only, matching
@@ -502,7 +502,7 @@ impl AudioOutput {
         let (control_tx, control_rx) = std_mpsc::channel();
 
         if let Err(e) = std::thread::Builder::new()
-            .name("cap-audio-headless".into())
+            .name("frameever-audio-headless".into())
             .spawn(move || control_thread_headless(control_rx, tap, channels))
         {
             error!("Failed to spawn headless audio output thread: {e}");
@@ -1289,7 +1289,7 @@ fn control_thread_headless(
         let stop = stop.clone();
         let channels = usize::from(channels);
         std::thread::Builder::new()
-            .name("cap-audio-headless-pump".into())
+            .name("frameever-audio-headless-pump".into())
             .spawn(move || {
                 let mut buffer = vec![0.0f32; HEADLESS_BLOCK_FRAMES * channels];
                 let mut active: Option<ActiveSource<f32>> = None;
@@ -1453,7 +1453,7 @@ impl AudioOutput {
         let (control_tx, control_rx) = std_mpsc::channel();
         let (source_tx, source_rx) = std_mpsc::channel();
         if let Err(e) = std::thread::Builder::new()
-            .name("cap-audio-offline".into())
+            .name("frameever-audio-offline".into())
             .spawn(move || control_thread_offline(control_rx, source_tx))
         {
             error!("Failed to spawn offline audio output thread: {e}");

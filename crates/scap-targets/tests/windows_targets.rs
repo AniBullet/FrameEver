@@ -30,7 +30,7 @@ impl TestWindow {
             CreateWindowExW(
                 extended,
                 w!("STATIC"),
-                w!("Cap window discovery regression"),
+                w!("FrameEver window discovery regression"),
                 style,
                 100,
                 100,

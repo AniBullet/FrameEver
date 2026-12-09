@@ -1622,8 +1622,8 @@ const renderDocs = () => {
 		],
 		[
 			[
-				"Upstream share link, sign in to share, upgrade, upload",
-				"上游的分享链接、登录分享、升级、上传",
+				"Upstream cloud sharing and upgrade",
+				"上游的云端分享和升级",
 			],
 			["Removed: FrameEver stays local", "去掉：FrameEver 只在本地使用"],
 		],

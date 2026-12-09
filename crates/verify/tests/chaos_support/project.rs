@@ -136,7 +136,7 @@ pub fn rich_config(base: &Value) -> Value {
 
 /// A copy of the base fixture with a cursor track and a rich configuration.
 pub fn prepare(ctx: &Ctx) -> anyhow::Result<PathBuf> {
-    let dir = ctx.path("project.cap");
+    let dir = ctx.path("project.ever");
     copy_dir(&base()?, &dir)?;
     let _ = std::fs::remove_file(dir.join("verify-truth.json"));
     std::fs::write(

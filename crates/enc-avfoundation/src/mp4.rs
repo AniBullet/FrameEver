@@ -1289,7 +1289,7 @@ mod tests {
     #[test]
     fn creates_parent_directory() {
         let dir = std::env::temp_dir()
-            .join("cap_test_encoder_parent")
+            .join("frameever_test_encoder_parent")
             .join("nested")
             .join("dir");
 
@@ -1303,12 +1303,12 @@ mod tests {
 
         assert!(dir.exists(), "Parent directory should have been created");
 
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("cap_test_encoder_parent"));
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("frameever_test_encoder_parent"));
     }
 
     #[test]
     fn removes_existing_output_file() {
-        let output = std::env::temp_dir().join("cap_test_existing_output.mp4");
+        let output = std::env::temp_dir().join("frameever_test_existing_output.mp4");
         std::fs::write(&output, b"stale data").unwrap();
         assert!(output.exists());
 
@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn succeeds_with_valid_config() {
-        let output = std::env::temp_dir().join("cap_test_valid_encoder.mp4");
+        let output = std::env::temp_dir().join("frameever_test_valid_encoder.mp4");
         let _ = std::fs::remove_file(&output);
 
         let config = valid_video_config();
@@ -1342,7 +1342,7 @@ mod tests {
 
     #[test]
     fn instant_mode_succeeds_with_valid_config() {
-        let output = std::env::temp_dir().join("cap_test_instant_encoder.mp4");
+        let output = std::env::temp_dir().join("frameever_test_instant_encoder.mp4");
         let _ = std::fs::remove_file(&output);
 
         let config = valid_video_config();
@@ -1409,7 +1409,7 @@ mod tests {
     fn test_output_path(name: &str) -> PathBuf {
         // Namespaced per process: two concurrent runs of this binary sharing
         // a fixed path fail AVAssetWriter init with "Cannot Save" mid-suite.
-        let path = std::env::temp_dir().join(format!("cap_test_{name}_{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("frameever_test_{name}_{}.mp4", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }

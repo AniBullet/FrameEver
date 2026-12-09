@@ -47,7 +47,7 @@ test("installers are signed for the app's own GitHub Releases updater", () => {
 	assert.doesNotMatch(installer, /crabnebula/);
 });
 
-test("the GPUI app ships as FrameEver, apart from official Cap", () => {
+test("the GPUI app ships as FrameEver, apart from official FrameEver", () => {
 	const brand = readFileSync(
 		new URL("../crates/utils/src/brand.rs", import.meta.url),
 		"utf8",

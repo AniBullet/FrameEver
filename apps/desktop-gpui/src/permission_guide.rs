@@ -1,16 +1,3 @@
-//! The drag-to-grant helper: while System Settings is open on the Screen
-//! Recording or Accessibility pane, a small panel floats under its window
-//! with Cap's icon to drag into the list.
-//!
-//! Those two panes (macOS 13+, System Settings) add a `.app` dropped onto
-//! their list, which rescues the case where Cap is missing from the list or
-//! listed under a stale signature. Camera and Microphone lists accept no
-//! drops; they only fill in through the request API, so they get no guide.
-//!
-//! The panel is a non-activating gpui popup; the drag itself is AppKit
-//! ([`platform::begin_file_drag`]) and the Settings window is found by pid
-//! through `CGWindowListCopyWindowInfo`, which needs no Screen Recording grant.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

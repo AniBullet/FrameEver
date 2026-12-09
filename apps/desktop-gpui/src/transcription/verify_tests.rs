@@ -467,7 +467,7 @@ fn fake_transcriber_single_segment_studio() {
     let spec = catalog::basic(report::tier());
     let source = fixture::ensure_fixture(&spec, fixture::write_fixture).expect("fixture");
     let dir = tempfile::tempdir().expect("temp dir");
-    let project = dir.path().join("single.cap");
+    let project = dir.path().join("single.ever");
     let segment_dir = project.join("content");
     std::fs::create_dir_all(&segment_dir).expect("mkdir");
     let meta = RecordingMeta::load_for_project(&source).expect("meta");
@@ -530,7 +530,7 @@ fn instant_project_is_refused() {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
-    let project = dir.path().join("instant.cap");
+    let project = dir.path().join("instant.ever");
     std::fs::create_dir_all(project.join("content")).expect("mkdir");
     let meta = serde_json::json!({
         "pretty_name": "instant",

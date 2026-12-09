@@ -157,9 +157,6 @@ pub enum ActionParseFromUrlError {
 impl TryFrom<&Url> for DeepLinkAction {
     type Error = ActionParseFromUrlError;
 
-    /// `deeplink_actions.rs:158-182`, verbatim. The `file://` branch is the
-    /// macOS "open with Cap" path; this binary registers no document types so
-    /// only tests reach it today, but the grammar stays whole.
     fn try_from(url: &Url) -> Result<Self, Self::Error> {
         #[cfg(target_os = "macos")]
         if url.scheme() == "file" {
@@ -514,12 +511,6 @@ impl DeepLinkAction {
                 }
                 Ok(())
             }
-            // `open_project_from_path` (`src-tauri/src/lib.rs:6877-6907`):
-            // studio bundles go to the editor after the status gate, instant
-            // bundles open their mp4 in the system player and hide the main
-            // window. The meta load is also the validation seam for this
-            // OS-supplied path -- anything that is not a readable `.cap`
-            // bundle fails here and opens nothing.
             DeepLinkAction::OpenEditor { project_path } => {
                 use frameever_project::{RecordingMeta, RecordingMetaInner, StudioRecordingStatus};
 
@@ -615,7 +606,7 @@ mod tests {
         let expected = [
             DeepLinkAction::OpenSettings { page: None },
             DeepLinkAction::OpenEditor {
-                project_path: "/tmp/forwarded-recording.cap".into(),
+                project_path: "/tmp/forwarded-recording.ever".into(),
             },
         ];
         for action in &expected {
@@ -872,14 +863,14 @@ mod tests {
     #[test]
     fn parses_open_editor_and_open_settings_urls() {
         let editor = serde_json::json!({
-            "open_editor": { "project_path": "/tmp/My Recording.cap" }
+            "open_editor": { "project_path": "/tmp/My Recording.ever" }
         })
         .to_string();
         let url = Url::parse_with_params("frameever://action", &[("value", editor)]).unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Ok(DeepLinkAction::OpenEditor {
-                project_path: PathBuf::from("/tmp/My Recording.cap"),
+                project_path: PathBuf::from("/tmp/My Recording.ever"),
             })
         );
 
@@ -1024,15 +1015,15 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn file_urls_open_the_editor() {
-        let url = Url::parse("file:///tmp/My%20Recording.cap").unwrap();
+        let url = Url::parse("file:///tmp/My%20Recording.ever").unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Ok(DeepLinkAction::OpenEditor {
-                project_path: PathBuf::from("/tmp/My Recording.cap"),
+                project_path: PathBuf::from("/tmp/My Recording.ever"),
             })
         );
 
-        let url = Url::parse("file://evil.example/tmp/foo.cap").unwrap();
+        let url = Url::parse("file://evil.example/tmp/foo.ever").unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Err(ActionParseFromUrlError::Invalid)

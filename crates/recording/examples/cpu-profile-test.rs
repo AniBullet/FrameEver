@@ -268,7 +268,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|i| args.get(i + 1).map(|s| s.as_str()))
         .unwrap_or("all");
 
-    println!("=== Cap CPU Profiler ===\n");
+    println!("=== FrameEver CPU Profiler ===\n");
     println!("Mode: {mode}");
     println!("Duration: {duration}s per test");
     println!(

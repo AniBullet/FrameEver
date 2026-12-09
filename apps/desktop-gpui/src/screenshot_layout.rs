@@ -165,10 +165,7 @@ pub(crate) const INVENTORY: &[(&str, &[Place])] = &[
         ],
     ),
     ("Ctrl+K command palette", &[Place::Ticket(98)]),
-    (
-        "Upstream share link, sign in to share, upgrade, upload",
-        &[Place::Removed],
-    ),
+    ("Upstream cloud sharing and upgrade", &[Place::Removed]),
     ("Upstream export fixes and speed-ups", &[Place::Ticket(65)]),
 ];
 

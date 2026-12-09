@@ -165,7 +165,7 @@ pub(crate) mod tests {
     pub(crate) fn metadata() -> RecordingMeta {
         RecordingMeta {
             platform: None,
-            project_path: "fixture.cap".into(),
+            project_path: "fixture.ever".into(),
             pretty_name: "Audio handoff fixture".into(),
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
@@ -306,16 +306,16 @@ pub(crate) mod tests {
     fn completed_cache_rejects_different_or_unresolvable_project_paths() {
         let directory = tempfile::tempdir().unwrap();
         let mut original = metadata();
-        original.project_path = directory.path().join("original.cap");
+        original.project_path = directory.path().join("original.ever");
         std::fs::create_dir(&original.project_path).unwrap();
         let mut other = original.clone();
-        other.project_path = directory.path().join("other.cap");
+        other.project_path = directory.path().join("other.ever");
         std::fs::create_dir(&other.project_path).unwrap();
         let audio = audio();
         for missing in [false, true] {
             if missing {
-                original.project_path = directory.path().join("missing-original.cap");
-                other.project_path = directory.path().join("missing-other.cap");
+                original.project_path = directory.path().join("missing-original.ever");
+                other.project_path = directory.path().join("missing-other.ever");
             }
             assert!(
                 CompletedAudioHandoff::from_completed_tracks(&original, &other, completed(&audio))
@@ -344,7 +344,7 @@ pub(crate) mod tests {
         ] {
             let mut actual = original.clone();
             match field {
-                "project" => actual.project_path = "other.cap".into(),
+                "project" => actual.project_path = "other.ever".into(),
                 "index" => segments_mut(&mut actual).swap(0, 1),
                 "count" => {
                     assert!(segments_mut(&mut actual).pop().is_some());

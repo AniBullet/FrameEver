@@ -1,24 +1,3 @@
-//! 3D camera transform for the composed content plane.
-//!
-//! Geometry: the content plane's longest side spans 2 world units, centered
-//! at the origin facing +Z. The camera orbits via Euler YXZ (`tilt_y`,
-//! `tilt_x`, `roll`), the plane itself rotates via `rotate_y`·`rotate_x`,
-//! `zoom` is the camera distance, `pan_x`/`pan_y` truck the camera in its own
-//! plane, and `fov` is the vertical field of view with no size compensation:
-//! apparent size ∝ 1 / (zoom · tan(fov/2)).
-//!
-//!   view(p) = T(pan_x, pan_y, -zoom) · R_cam · R_obj · p
-//!   R_cam = Ry(tilt_y)·Rx(tilt_x)·Rz(roll)   R_obj = Ry(rotate_y)·Rx(rotate_x)
-//!
-//! Keyframes are per-property tracks with a split-handle bezier easing: the
-//! segment between two keyframes lerps the value linearly with time remapped
-//! by cubic-bezier(P1 = left.out_easing ?? [0.65, 0],
-//! P2 = right.in_easing ?? [0.35, 1]).
-//!
-//! Cap addition: `transition_in`/`transition_out` ease the whole effect from
-//! the flat frame (zoom at the exact fill distance, all angles zero) into the
-//! pose, so a segment always enters and leaves gracefully.
-
 use frameever_project::{Camera3DBlurMode, Camera3DKeyframe, Camera3DProperties, Camera3DSegment};
 
 /// Default split handles: cubic ease-in-out.

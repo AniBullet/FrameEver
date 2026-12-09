@@ -112,7 +112,7 @@ pub async fn warm() -> Result<serde_json::Value> {
     }))
 }
 
-fn cap_rendering_gpu_frames_expected() -> bool {
+fn gpu_frames_expected() -> bool {
     false
 }
 
@@ -345,7 +345,7 @@ pub async fn render(request: VideoRequest) -> Result<VideoResult> {
         path.insert("cuda_frames".into(), serde_json::json!(encoded.cuda_input));
     }
     if std::env::var("RF_REQUIRE_GPU").as_deref() == Ok("1")
-        && cap_rendering_gpu_frames_expected()
+        && gpu_frames_expected()
         && !encoded.cuda_input
     {
         bail!("gpu path degraded: frames reached the encoder through system memory");
@@ -443,7 +443,7 @@ fn encode(
     encoder.set_max_bit_rate(target * 3 / 2);
     encoder.set_flags(Flags::GLOBAL_HEADER);
 
-    let keyint = (fps * cap_enc_ffmpeg_keyframe_secs()).to_string();
+    let keyint = (fps * keyframe_secs()).to_string();
     let mut options = Dictionary::new();
     if nvenc {
         // The native export's NVENC set (crates/enc-ffmpeg h264.rs), minus
@@ -610,7 +610,7 @@ fn use_bt709(converter: &mut ffmpeg::software::scaling::Context) -> Result<(), f
     }
     Ok(())
 }
-fn cap_enc_ffmpeg_keyframe_secs() -> u32 {
+fn keyframe_secs() -> u32 {
     2
 }
 

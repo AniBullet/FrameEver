@@ -537,7 +537,7 @@ pub fn read_expecting(
                 && let Ok(cells) = video_code::read_cells(img, kind)
             {
                 eprintln!(
-                    "[cap-verify-blend] {}",
+                    "[frameever-verify-blend] {}",
                     serde_json::json!({
                         "stream": kind,
                         "expected": expected,

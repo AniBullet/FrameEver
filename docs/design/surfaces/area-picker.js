@@ -1415,7 +1415,7 @@ const copy = () => {
 				["Dropped: no glass", "去掉：不用玻璃"],
 			],
 			[
-				["Sign-in check before Instant", "即时录制前的登录检查"],
+				["Account check before Instant", "即时录制前的账号检查"],
 				["Upstream", "上游"],
 				["Dropped: no accounts", "去掉：没有账号"],
 			],

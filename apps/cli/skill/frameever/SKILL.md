@@ -50,4 +50,4 @@ frameever screenshot --screen <id> --path shot.png --json
 ## Limits
 
 - Results hold paths, ids, status and device names. Never open, play or send a recording, screenshot or transcript unless the user asks.
-- Nothing is uploaded; there are no sharing commands.
+- Everything stays on this machine.

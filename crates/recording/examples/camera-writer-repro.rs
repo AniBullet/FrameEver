@@ -215,7 +215,7 @@ fn main() -> anyhow::Result<()> {
     ) -> anyhow::Result<ProbeSummary> {
         let fps = target.format.frame_rate().round().max(1.0) as u32;
         let output_path = PathBuf::from(format!(
-            "/tmp/cap-camera-writer-repro-{}-{}x{}-{}.mp4",
+            "/tmp/frameever-camera-writer-repro-{}-{}x{}-{}.mp4",
             target.camera.display_name().replace(' ', "-"),
             target.format.width(),
             target.format.height(),

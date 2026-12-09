@@ -80,7 +80,7 @@ pub async fn run_suite(hardware: &DiscoveredHardware, duration: u64) -> Result<T
             config_path: None,
             platform: hardware.system_info.platform.clone(),
             system: hardware.system_info.clone(),
-            cap_version: None,
+            app_version: None,
         },
         hardware: Some(hardware.clone()),
         results,

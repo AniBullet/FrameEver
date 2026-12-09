@@ -251,7 +251,7 @@ fn run() -> Result<(), MuxerError> {
     let reader_handle = {
         let queue = Arc::clone(&queue);
         std::thread::Builder::new()
-            .name("cap-muxer-stdin-reader".to_string())
+            .name("frameever-muxer-stdin-reader".to_string())
             .spawn(move || {
                 let stdin = io::stdin();
                 let mut reader = BufReader::with_capacity(1024 * 1024, stdin.lock());
@@ -914,7 +914,7 @@ mod tests {
     fn empty_finish_closes_initialized_files_before_state_is_dropped() {
         ffmpeg::init().unwrap();
         let directory = std::env::temp_dir().join(format!(
-            "cap-muxer-empty-{}-{}",
+            "frameever-muxer-empty-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

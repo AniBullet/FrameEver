@@ -255,7 +255,7 @@ fn methodology() -> serde_json::Value {
         "runtimeSetupIncluded": false,
         "hashingIncluded": false,
         "mixingIncluded": false,
-        "renderer": "current-cap-audio",
+        "renderer": "current-frameever-audio",
         "mixTiming": "after-full-pcm-hash-before-stream-or-range-diagnostics",
     })
 }

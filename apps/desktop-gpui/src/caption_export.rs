@@ -265,7 +265,7 @@ mod tests {
     fn srt_and_vtt_are_written_to_spec() {
         let cues = [
             cue(111, 445, "hello"),
-            cue(3_723_004, 3_725_000, "Cap <b> & fast --> captions"),
+            cue(3_723_004, 3_725_000, "FrameEver <b> & fast --> captions"),
         ];
         assert_eq!(
             format(&cues, CaptionFormat::Srt),

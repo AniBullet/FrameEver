@@ -222,7 +222,7 @@ fn spawn_producer(
     run: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) -> Result<ProducerJoin, String> {
     let worker = thread::Builder::new()
-        .name("cap-preparing-audio".into())
+        .name("frameever-preparing-audio".into())
         .spawn(move || {
             let _ = control.worker.set(thread::current());
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {

@@ -263,15 +263,9 @@ pub struct AppWindows {
     /// One target-select overlay per display, keyed by display so a mode
     /// switch can keep the ones it still wants.
     pub overlays: Vec<(DisplayId, WindowHandle<OverlayWindow>)>,
-    /// One editor per `.cap` path, reused on re-open -- the gpui spelling of
-    /// `EditorWindowIds { ids: Arc<Mutex<Vec<(PathBuf, u32)>>> }`
-    /// (`windows.rs:3656-3659`). The Tauri app keys its label off an
-    /// incrementing id; the path is the identity in both.
     pub editors: Vec<(PathBuf, WindowHandle<EditorWindow>)>,
     deleting_editors: DeletingProjects,
     preparing_cleanup: crate::editor_preparing::PreparingCleanupRegistry,
-    /// One screenshot editor per `.cap` bundle -- the gpui spelling of
-    /// `ScreenshotEditorWindowIds`, keyed by the bundle directory.
     pub screenshot_editors: Vec<(PathBuf, WindowHandle<ScreenshotEditorWindow>)>,
     /// `hasHiddenMainWindowForPicker` (`new-main/index.tsx:2016-2059`): the
     /// main window hides while the target picker is up, and comes back only on
@@ -597,10 +591,6 @@ pub fn init(main: WindowHandle<MainWindow>, session: Entity<RecordingSession>, c
     })
     .detach();
 
-    // The `cap-desktop://action` executor (see `crate::deeplink`): started
-    // here because the actions dispatch into this registry, which now exists.
-    // The Tauri app orders it the same way -- `DeepLinkActionExecutor::new` in
-    // `setup`, before `on_open_url` is wired (`lib.rs:5449`).
     crate::deeplink::init(cx);
     #[cfg(any(windows, target_os = "macos"))]
     crate::installer_control::init(cx);
@@ -1400,11 +1390,6 @@ pub fn open_settings(page: Page, cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             display_id,
-            // A real titlebar this time, transparent with the buttons moved
-            // to (22, 22): `CapWindowId::Settings::traffic_lights_position` is
-            // `Some(Some(...))`, which is what keeps the native lights and
-            // repositions them. (The main window returns `None` there and
-            // hand-draws its own.)
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("FrameEver Settings".into()),
                 appears_transparent: true,
@@ -1515,10 +1500,6 @@ pub fn close_settings(cx: &mut App) {
     restore_after_settings(cx);
 }
 
-/// The settings window is going away on its own. `CapWindowId::Settings`'s
-/// `Destroyed` arm calls `restore_main_and_target_select_windows`, so the main
-/// window comes back -- otherwise closing settings from the gear flow would
-/// leave the app with no visible window at all.
 pub fn settings_closed(cx: &mut App) {
     tracing::info!("settings window closed");
     cx.global_mut::<AppWindows>().settings.take();
@@ -2946,27 +2927,6 @@ fn close_overlay_windows(cx: &mut App) {
     }
 }
 
-// -- Our own windows, for capture exclusion and content protection ----------
-//
-// Window recording on macOS is *display* capture cropped to the target
-// window's bounds, with `excluded_windows` removed from the `SCContentFilter`:
-// anything overlapping the recorded window is in the frame unless it is
-// excluded by id or content-protected. The Tauri app keeps Cap's own windows
-// out with two mechanisms, ported below -- ids into the filter
-// (`window_exclusion::append_matching_webview_window_ids`) and
-// `NSWindowSharingType.None` on the windows themselves
-// (`windows::apply_content_protection`).
-
-/// `CapWindowId::title()` (`src-tauri/src/windows.rs:1030-1046`) for the
-/// windows this app owns.
-///
-/// The exclusion rules the user edits in Settings match on *window titles*, and
-/// gpui windows are created with `titlebar: None` and never get an `NSWindow`
-/// title at all -- so a `CGWindowList` walk (`resolve_excluded_window_ids`)
-/// cannot see one of our windows by name, and the rules could never match them.
-/// The Tauri app has the same gap and closes it the same way: it never asks the
-/// window list about its own windows, it asks `CapWindowId::title()` and takes
-/// the `NSWindow.windowNumber()` directly (`window_exclusion.rs:120-193`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnWindow {
     Main,
@@ -2982,10 +2942,6 @@ pub enum OwnWindow {
 }
 
 impl OwnWindow {
-    /// Every kind [`own_windows`] can produce. `CapWindowId`'s other variants
-    /// (`WindowCaptureOccluder`, `CaptureArea`, `RecordingsOverlay`, `Upgrade`,
-    /// `Debug`) have no counterpart in this app; their default rules are still
-    /// honoured for *other* processes by `resolve_excluded_window_ids`.
     pub const ALL: [Self; 10] = [
         Self::Main,
         Self::Settings,
@@ -4167,25 +4123,10 @@ fn evict_overlay_camera_image(image: Arc<gpui::RenderImage>, cx: &mut App) {
 
 // -- Editor -----------------------------------------------------------------
 
-/// The canonical form of a `.cap` path, so the same bundle reached by two
-/// spellings is one window. `EditorWindowIds` compares `PathBuf`s directly;
-/// canonicalising is strictly the safer version of the same rule.
 fn editor_key(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Open (or focus) the editor for a `.cap` bundle.
-///
-/// `ShowCapWindow::Editor` looks the path up in `EditorWindowIds` and reuses
-/// the window it finds (`windows.rs:1164-1181`), so opening the same project
-/// twice focuses the first one. It also calls `hide_recording_windows(app,
-/// false)` first (`windows.rs:1930`), which hides Main among others, and
-/// `openRecording` in the frontend hides the main window again explicitly
-/// (`new-main/index.tsx:2925`) -- so the main window going away is both halves
-/// of the shipping behaviour, not an invention here.
-///
-/// Must be reached through `cx.defer` from anything inside an entity update:
-/// opening a window paints it synchronously and would double-lease the caller.
 pub fn open_editor(project_path: PathBuf, cx: &mut App) {
     if refuse_older_project(&project_path, cx) {
         return;
@@ -4297,10 +4238,6 @@ fn open_editor_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             display_id,
-            // Native traffic lights, inset to (20, 32):
-            // `CapWindowId::Editor::traffic_lights_position` is
-            // `Some(Some(LogicalPosition::new(20.0, 32.0)))`, and the header's
-            // left group reserves an `h-full w-16` spacer for them.
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("FrameEver Editor".into()),
                 appears_transparent: true,
@@ -4753,9 +4690,6 @@ fn load_editor_project_candidate(
         // behind and the newest frame is the one that matters.
         let (frame_tx, frame_rx) = flume::bounded(4);
         let stats = Arc::new(editor_window::PumpStats::default());
-        // The playhead seam. `on_state_change` is called from the
-        // `cap-playback` OS thread and from tokio workers, so it may only
-        // store and poke; the drain below is what touches the entity.
         let (playhead, playhead_rx) = editor_window::PlayheadSignal::new();
         let instance_path = path.clone();
         let task = cx.update(|cx| {
@@ -5526,17 +5460,6 @@ async fn drive_auto_playback(
     }
 }
 
-/// Whether closing an editor window should bring the main window back.
-///
-/// `restore_main_windows_if_no_editors` (`lib.rs:6242-6262`), transcribed:
-/// the main window is reshown only once the last editor of either kind is
-/// gone **and no Settings window exists** -- the Tauri arm is
-/// `if CapWindowId::Settings.get(app).is_none() { main.show() }`. Closing an
-/// editor opened from the Settings recordings page therefore leaves Settings
-/// as the frontmost surface (AppKit hands it key status as the editor goes
-/// away) rather than revealing main over it. The idle gate is this port's
-/// own: during a recording the main window is deliberately hidden and the
-/// session observer restores it when the recording ends.
 fn reveal_main_after_editor_close(
     editors_left: usize,
     settings_open: bool,
@@ -5602,11 +5525,6 @@ fn finish_editor_close(editors_left: usize, settings_open: bool, idle: bool, cx:
     crate::menus::schedule_dock_sync(cx);
 }
 
-/// An editor window is going away. `CapWindowId::Editor`'s `Destroyed` arm
-/// drops it from `EditorWindowIds`, disposes the instance, and calls
-/// `restore_main_windows_if_no_editors` (`lib.rs:5777-5792`) -- so the main
-/// window comes back only once the last editor has closed, and never over an
-/// open Settings window ([`reveal_main_after_editor_close`]).
 pub fn editor_closed(project_path: &Path, window_id: gpui::WindowId, cx: &mut App) {
     let key = editor_key(project_path);
     let Some(handle) =
@@ -5643,9 +5561,6 @@ pub fn editor_closed(project_path: &Path, window_id: gpui::WindowId, cx: &mut Ap
     })
     .detach();
 
-    // `onCleanup(() => { clearTimeout(saveTimer); flushProjectConfig() })`
-    // (`ED/context.ts:1246-1252`): a `.cap` closed inside the 250ms save
-    // debounce still gets its last edit written.
     if let Ok(pending) = handle.update(cx, |view, _window, _cx| view.pending_save()) {
         pending.borrow_mut().flush();
     }
@@ -6239,9 +6154,6 @@ pub fn reload_editor(project_path: &Path, cx: &mut App) {
     }
 }
 
-/// `editor_window_for_path` (`src-tauri/src/windows.rs:3699-3706`): the live
-/// editor window for a `.cap` bundle, by the same path identity the registry
-/// keys on.
 fn editor_window_handle(project_path: &Path, cx: &App) -> Option<WindowHandle<EditorWindow>> {
     let key = editor_key(project_path);
     cx.global::<AppWindows>()
@@ -6915,12 +6827,6 @@ pub fn apply_preset_for_automation(
         .map_err(|_| "The editor window closed before the preset was applied".to_string())?
 }
 
-/// Open (or focus) the screenshot editor for a bundle -- the
-/// `ShowCapWindow::ScreenshotEditor` arm: 1240x800, min 800x600, centered,
-/// reused per path. Accepts the PNG or the `.cap` directory.
-///
-/// Must be reached through `cx.defer` from anything inside an entity update:
-/// opening a window paints it synchronously and would double-lease the caller.
 pub fn open_screenshot_editor(path: PathBuf, cx: &mut App) {
     if refuse_older_project(&path, cx) {
         return;
@@ -7017,9 +6923,6 @@ pub fn open_screenshot_editor(path: PathBuf, cx: &mut App) {
         .ok();
 
     hide_main_window(cx);
-    // A global shortcut fires while another app is frontmost, and a window
-    // opened by an inactive app lands behind that app's windows: the editor
-    // only showed up once Cap was clicked.
     cx.defer(move |cx| bring_screenshot_editor_forward(handle, cx));
     prewarm_shared_wgpu_device(cx);
     screenshot_editor::load_screenshot_project(key, handle, cx);
@@ -7616,11 +7519,14 @@ mod tests {
 
     #[test]
     fn old_editor_close_preserves_a_reopened_window_for_the_same_project() {
-        let path = PathBuf::from("recording.cap");
+        let path = PathBuf::from("recording.ever");
         let old = WindowHandle::<EditorWindow>::new(1_u64.into());
         let current = WindowHandle::<EditorWindow>::new(2_u64.into());
         let other = WindowHandle::<EditorWindow>::new(3_u64.into());
-        let mut editors = vec![(path.clone(), current), (PathBuf::from("other.cap"), other)];
+        let mut editors = vec![
+            (path.clone(), current),
+            (PathBuf::from("other.ever"), other),
+        ];
         assert_eq!(
             take_editor_window(&mut editors, &path, old.window_id()),
             None
@@ -7630,15 +7536,17 @@ mod tests {
             take_editor_window(&mut editors, &path, current.window_id()),
             Some(current)
         );
-        assert_eq!(editors, vec![(PathBuf::from("other.cap"), other)]);
+        assert_eq!(editors, vec![(PathBuf::from("other.ever"), other)]);
     }
 
     struct DeleteFixture(PathBuf);
 
     impl DeleteFixture {
         fn new() -> Self {
-            let directory = std::env::temp_dir()
-                .join(format!("cap-editor-delete-{}", crate::store::new_uuid_v4()));
+            let directory = std::env::temp_dir().join(format!(
+                "frameever-editor-delete-{}",
+                crate::store::new_uuid_v4()
+            ));
             std::fs::create_dir(&directory).unwrap();
             std::fs::write(directory.join("source.mp4"), b"retained recording bytes").unwrap();
             Self(directory)
@@ -7976,14 +7884,6 @@ mod tests {
         }
     }
 
-    /// The canonical titles are `CapWindowId::title()`
-    /// (`src-tauri/src/windows.rs:1030-1046`), verbatim. Getting one wrong is
-    /// silent: the rule simply never matches and the window lands in the
-    /// recording.
-    ///
-    /// The table's *coverage* of every `AppWindows` handle is enforced by the
-    /// compiler instead -- [`own_windows`] destructures the struct, so a new
-    /// window field does not compile until it is walked or explicitly skipped.
     #[test]
     fn own_window_titles_match_cap_window_id() {
         let expected = [
@@ -8005,12 +7905,6 @@ mod tests {
         }
     }
 
-    /// How the table lines up with `DEFAULT_EXCLUDED_WINDOW_TITLES`
-    /// (`general_settings.rs:104-114`): the defaults name three windows this
-    /// app does not have, and four of ours are deliberately not in the defaults
-    /// -- "Cap Target Select" carries a comment over there explaining why it
-    /// must not be added (a Windows ghost-overlay bug), and the editors and
-    /// onboarding are simply not excluded by default.
     #[test]
     fn default_exclusion_titles_line_up_with_the_table() {
         let ours: Vec<&str> = OwnWindow::ALL.iter().map(|kind| kind.title()).collect();

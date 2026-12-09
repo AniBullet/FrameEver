@@ -39,7 +39,7 @@ export function shouldBundleGpui(
 function main() {
 	const profile = process.argv[2];
 	if (profile !== "debug" && profile !== "release") {
-		console.error("The Cap GPUI build profile must be debug or release.");
+		console.error("The FrameEver GPUI build profile must be debug or release.");
 		process.exitCode = 1;
 		return;
 	}
@@ -62,7 +62,7 @@ function main() {
 		)
 	) {
 		console.log(
-			`Skipping Cap GPUI ${profile} build on ${process.platform}${
+			`Skipping FrameEver GPUI ${profile} build on ${process.platform}${
 				process.env.FRAMEEVER_GPUI_DEV === "0"
 					? " because FRAMEEVER_GPUI_DEV=0"
 					: ""
@@ -78,7 +78,7 @@ function main() {
 	);
 
 	if (result.error) {
-		console.error(`Failed to build Cap GPUI: ${result.error.message}`);
+		console.error(`Failed to build FrameEver GPUI: ${result.error.message}`);
 		process.exitCode = 1;
 	} else if (result.status !== 0) {
 		process.exitCode = result.status ?? 1;

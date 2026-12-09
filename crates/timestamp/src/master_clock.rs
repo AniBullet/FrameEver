@@ -717,10 +717,6 @@ mod tests {
 
     #[test]
     fn remap_tracks_source_across_fps_matrix() {
-        // Whatever rate a camera or display actually delivers — including
-        // rates far above anything Cap configures, like a 1000fps camera —
-        // the remapped timeline must track the source clock so audio and
-        // video stay in sync.
         for nominal_fps in [24.0, 30.0, 60.0] {
             for actual_fps in [
                 10.0, 15.0, 24.0, 25.0, 29.97, 30.0, 48.0, 60.0, 90.0, 120.0, 240.0, 500.0, 1000.0,

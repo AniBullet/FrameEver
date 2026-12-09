@@ -638,7 +638,7 @@ const copy = () => {
 				["In the menu", "放进菜单"],
 			],
 			[
-				["Upload logs", "上传日志"],
+				["Send logs", "发送日志"],
 				["Upstream, disabled", "上游，已禁用"],
 				["Dropped: cloud", "去掉：云功能"],
 			],

@@ -236,7 +236,8 @@ mod tests {
         CLASSES.get_or_init(|| {
             let native_window = {
                 let mut builder =
-                    ClassBuilder::new("CapOcclusionTestNativeWindow", NSObject::class()).unwrap();
+                    ClassBuilder::new("FrameEverOcclusionTestNativeWindow", NSObject::class())
+                        .unwrap();
                 unsafe {
                     builder.add_method(
                         sel!(occlusionState),
@@ -250,12 +251,12 @@ mod tests {
                 builder.register()
             };
             let native_panel = with_method(
-                "CapOcclusionTestNativePanel",
+                "FrameEverOcclusionTestNativePanel",
                 native_window,
                 native_panel_state,
             );
-            let window = inherit("CapOcclusionTestWindow", native_window);
-            let panel = inherit("CapOcclusionTestPanel", native_panel);
+            let window = inherit("FrameEverOcclusionTestWindow", native_window);
+            let panel = inherit("FrameEverOcclusionTestPanel", native_panel);
             assert!(TEST_WINDOW_SHIM.install(window, test_window_state).unwrap());
             assert!(TEST_PANEL_SHIM.install(panel, test_panel_state).unwrap());
 
@@ -263,21 +264,21 @@ mod tests {
             let mut inherited_panel = panel;
             for depth in 0..4 {
                 inherited_window = inherit(
-                    &format!("CapOcclusionTestWindowSubclass{depth}"),
+                    &format!("FrameEverOcclusionTestWindowSubclass{depth}"),
                     inherited_window,
                 );
                 inherited_panel = inherit(
-                    &format!("CapOcclusionTestPanelSubclass{depth}"),
+                    &format!("FrameEverOcclusionTestPanelSubclass{depth}"),
                     inherited_panel,
                 );
             }
             let window_override = with_method(
-                "CapOcclusionTestWindowOverride",
+                "FrameEverOcclusionTestWindowOverride",
                 window,
                 overriding_window_state,
             );
             let panel_override = with_method(
-                "CapOcclusionTestPanelOverride",
+                "FrameEverOcclusionTestPanelOverride",
                 panel,
                 overriding_panel_state,
             );
@@ -287,10 +288,13 @@ mod tests {
                 inherited_window,
                 inherited_panel,
                 overridden_window: inherit(
-                    "CapOcclusionTestInheritedWindowOverride",
+                    "FrameEverOcclusionTestInheritedWindowOverride",
                     window_override,
                 ),
-                overridden_panel: inherit("CapOcclusionTestInheritedPanelOverride", panel_override),
+                overridden_panel: inherit(
+                    "FrameEverOcclusionTestInheritedPanelOverride",
+                    panel_override,
+                ),
             }
         })
     }
@@ -409,7 +413,7 @@ mod tests {
 
         let state = OcclusionShim::new();
         let mut builder =
-            ClassBuilder::new("CapOcclusionTestWrongSignature", NSObject::class()).unwrap();
+            ClassBuilder::new("FrameEverOcclusionTestWrongSignature", NSObject::class()).unwrap();
         unsafe {
             builder.add_method(
                 sel!(occlusionState),
@@ -425,7 +429,7 @@ mod tests {
     fn existing_class_override_is_not_replaced() {
         let state = OcclusionShim::new();
         let class = with_method(
-            "CapOcclusionTestExistingOverride",
+            "FrameEverOcclusionTestExistingOverride",
             NSObject::class(),
             native_window_state,
         );
@@ -439,7 +443,7 @@ mod tests {
     #[test]
     fn missing_native_method_does_not_install_a_shim() {
         let state = OcclusionShim::new();
-        let class = inherit("CapOcclusionTestMissingMethod", NSObject::class());
+        let class = inherit("FrameEverOcclusionTestMissingMethod", NSObject::class());
         assert!(state.install(class, test_window_state).is_err());
         assert!(state.original.get().is_none());
         assert!(class.instance_method(sel!(occlusionState)).is_none());

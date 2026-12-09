@@ -41,7 +41,7 @@ async fn studio_failed_second_resume_can_save_or_retry_with_real_screen() {
         [(false, false), (true, false), (false, true), (true, true)]
     {
         let temp = TempDir::new().unwrap();
-        let recording_dir = temp.path().join("failed-resume.cap");
+        let recording_dir = temp.path().join("failed-resume.ever");
         let handle = studio_recording::Actor::builder(
             recording_dir.clone(),
             ScreenCaptureTarget::Display {
@@ -151,7 +151,7 @@ async fn studio_nonfragmented_record_pause_resume_with_real_screen() {
         .into();
 
     let temp = TempDir::new().unwrap();
-    let recording_dir = temp.path().join("test_studio_recording.cap");
+    let recording_dir = temp.path().join("test_studio_recording.ever");
 
     let record_before_pause = Duration::from_secs(6);
     let pause_duration = Duration::from_secs(3);

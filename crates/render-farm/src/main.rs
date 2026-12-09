@@ -1,15 +1,3 @@
-//! Chunk engine for distributed Studio exports.
-//!
-//! One long-lived process per render slot. It reads one JSON request per line
-//! on stdin and answers with one JSON line on stdout; logs go to stderr. The
-//! orchestration (planning, source byte ranges, uploads, MP4 assembly) lives
-//! in `apps/render-farm`; this binary only does what needs Cap's renderer:
-//!
-//! - `probe`: frame count, output size and the source-time span each chunk
-//!   reads, for the coordinator's plan.
-//! - `video`: render + encode one output frame range to raw H.264 samples.
-//! - `audio`: render + encode one output sample range to raw AAC packets on
-//!   the global packet grid, with pre-roll so sections join seamlessly.
 
 mod audio;
 mod project;

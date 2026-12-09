@@ -2660,8 +2660,10 @@ mod tests {
 
     impl TempStore {
         fn new(name: &str, contents: Option<&str>) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("cap-gpui-store-test-{}-{name}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "frameever-gpui-store-test-{}-{name}",
+                std::process::id()
+            ));
             match contents {
                 Some(contents) => std::fs::write(&path, contents).unwrap(),
                 None => {
@@ -4026,7 +4028,7 @@ mod tests {
     fn bundled_resource_paths_follow_the_installed_executable() {
         let executable =
             std::path::Path::new("/Applications/FrameEver.app/Contents/MacOS/frameever-gpui");
-        let override_dir = std::path::Path::new("/tmp/cap-resources");
+        let override_dir = std::path::Path::new("/tmp/frameever-resources");
 
         assert_eq!(
             super::bundled_resource_dirs_for(Some(executable), Some(override_dir)),

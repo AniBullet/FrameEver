@@ -1,45 +1,3 @@
-//! Live thumbnails for the display and window pickers.
-//!
-//! A port of the Tauri app's `thumbnails` module
-//! (Tauri `src-tauri/src/thumbnails/{mod,mac}.rs`) plus the refresh
-//! policy the frontend wraps around it (`utils/queries.ts:29-77` and
-//! `routes/(window-chrome)/new-main/index.tsx`).
-//!
-//! What is ported literally:
-//!
-//! * `THUMBNAIL_WIDTH`/`THUMBNAIL_HEIGHT` = 320x180 (`mod.rs:21-22`) and
-//!   `normalize_thumbnail_dimensions` (`mod.rs:44-87`) — a uniform Lanczos3
-//!   downscale to *fit* 320x180, centre-composited onto a fully transparent
-//!   320x180 canvas. Never upscales past the box, but *does* upscale a smaller
-//!   source: the scale is `min(320/w, 180/h)` with no `.min(1.0)` clamp, so a
-//!   160x90 capture comes back as a full-bleed 320x180.
-//! * The capture itself (`mac.rs:7-42`): a display filter with **no** window
-//!   exclusions — Cap's own windows deliberately appear in display thumbnails —
-//!   a `with_desktop_independent_window` filter for windows, and an
-//!   `sc::StreamCfg` sized 320x180 with the cursor hidden, handed to
-//!   `sc::ScreenshotManager::capture_sample_buf`. The pixel buffer is asked for
-//!   at thumbnail size, so nothing full-resolution is ever read back.
-//! * The pixel conversions (`mac.rs:111-275`): the four 32-bit channel orders
-//!   and video-range NV12, through the same RAII `CVPixelBufferLock`.
-//! * Sequencing: one shareable-content fetch per batch and one capture at a
-//!   time (`mod.rs:88-137` is a plain `for` loop; there is no concurrency to
-//!   port, and SCK screenshots do not like being fanned out).
-//! * The refresh policy: 5s cheap-list staleness, 10s thumbnail staleness, an
-//!   idle prewarm shortly after launch, and signature-driven refetch while a
-//!   picker is open (see the constants and `*_signature` below).
-//!
-//! Deliberate deviations:
-//!
-//! * No base64 and no PNG round-trip. The Tauri command has to hand bytes to a
-//!   webview; here the RGBA buffer goes straight to `RenderImage`, which skips
-//!   a PNG encode and a base64 encode per target per refresh.
-//! * Results stream out of the batch one target at a time instead of landing as
-//!   one `Vec` at the end. The order and the concurrency are unchanged — this
-//!   only means a 40-window picker fills in progressively instead of staying
-//!   blank for the whole sweep, which a single IPC reply could not do.
-//! * App icons cross the channel as PNG bytes rather than as `gpui::Image`; the
-//!   wrap is free and it keeps the capture future's captured state boring.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -665,11 +623,6 @@ mod platform {
         }
     }
 
-    /// `capture_display_thumbnail` (`mac.rs:7-12`).
-    ///
-    /// `as_content_filter` excludes nothing, which is not an oversight: Cap's
-    /// own windows show up in display thumbnails in the Tauri app and the
-    /// picker is expected to look the same here.
     pub async fn capture_display_thumbnail(
         display: &scap_targets::Display,
         content: arc::R<sc::ShareableContent>,
@@ -1310,7 +1263,7 @@ mod tests {
     }
 
     fn entry(at: Instant) -> CapturedWindow {
-        CapturedWindow::new(&window("7", "Cap", "Main"), at)
+        CapturedWindow::new(&window("7", "FrameEver", "Main"), at)
     }
 
     fn insert_captured(cache: &mut ThumbnailCache, window: &WindowOption, at: Instant) {

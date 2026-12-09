@@ -5504,7 +5504,6 @@ mod tests {
             ActionType::SkipEditor,
             Trigger::RecordingStarted
         ));
-        // notify/runCommand/webhook always apply.
         assert!(action_applies_to_trigger(
             ActionType::Notify,
             Trigger::RecordingStarted

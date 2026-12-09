@@ -200,7 +200,7 @@ fn needs_remux_recordings_of_every_size_validate_and_remux_in_order() {
         let temporary = tempfile::tempdir().unwrap();
         let project = needs_remux_project(
             temporary.path(),
-            &format!("Cap {fragments} Café 録画 - Copy (2)"),
+            &format!("FrameEver {fragments} Café 録画 - Copy (2)"),
             fragments,
         );
         validate_recovery_manifests(&project.join("content"), true).unwrap();
@@ -432,7 +432,7 @@ fn projects_an_older_build_stranded_are_restored_and_open_again() {
         Variant::ReadOnlyMedia,
     ] {
         let temporary = tempfile::tempdir().unwrap();
-        let project = needs_remux_project(temporary.path(), "Cap Ünïcode - Copy (2)", 30);
+        let project = needs_remux_project(temporary.path(), "FrameEver Ünïcode - Copy (2)", 30);
         let recorded = recorded_frames(&project, None);
         let original_meta = fs::read(project.join("recording-meta.json")).unwrap();
         let before = layout(&project);

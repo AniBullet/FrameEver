@@ -1,10 +1,3 @@
-//! The permissions step: one permission at a time on the right, the checklist
-//! on the left, in the paper-and-ink look of Cap's Chrome extension pages.
-//!
-//! Only presentation and focus live here. Requests, polling and the
-//! grant/denied classification are still `OnboardingWindow::act`, the poll
-//! task and [`PermissionsState`](crate::permissions_ui::PermissionsState).
-
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -95,8 +88,6 @@ pub(super) struct StageState {
     marks: [(Mark, Instant); PERMISSION_COUNT],
     granted: [bool; PERMISSION_COUNT],
     page_at: Instant,
-    /// Screen Recording was already granted when Cap launched. A grant that
-    /// lands mid-session only reaches capture after a restart.
     screen_at_launch: bool,
     keys_at_launch: bool,
     advance: Option<gpui::Task<()>>,

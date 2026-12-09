@@ -610,7 +610,7 @@ fn spawn_stderr_reader(
     lines: Arc<parking_lot::Mutex<VecDeque<String>>>,
 ) -> Result<JoinHandle<Vec<String>>, MuxerSubprocessError> {
     std::thread::Builder::new()
-        .name("cap-muxer-stderr".into())
+        .name("frameever-muxer-stderr".into())
         .spawn(move || {
             use std::io::{BufRead, BufReader};
             let reader = BufReader::new(stderr);
@@ -618,7 +618,7 @@ fn spawn_stderr_reader(
             for line_res in reader.lines() {
                 match line_res {
                     Ok(line) => {
-                        debug!(target: "cap_muxer_stderr", "{line}");
+                        debug!(target: "frameever_muxer_stderr", "{line}");
                         let mut guard = lines.lock();
                         guard.push_back(line.clone());
                         if guard.len() > STDERR_RING_LIMIT {
@@ -631,7 +631,7 @@ fn spawn_stderr_reader(
                         }
                     }
                     Err(e) => {
-                        debug!(target: "cap_muxer_stderr", "read err: {e}");
+                        debug!(target: "frameever_muxer_stderr", "read err: {e}");
                         break;
                     }
                 }
@@ -639,7 +639,9 @@ fn spawn_stderr_reader(
             final_lines
         })
         .map_err(|e| {
-            MuxerSubprocessError::Spawn(anyhow!("failed to spawn cap-muxer-stderr thread: {e}"))
+            MuxerSubprocessError::Spawn(anyhow!(
+                "failed to spawn frameever-muxer-stderr thread: {e}"
+            ))
         })
 }
 

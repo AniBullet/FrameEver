@@ -38,7 +38,6 @@ use crate::{
 use gpui::{Entity, FocusHandle, Task};
 use shell::{RecorderEscLayers, RecorderEscStep, ShellWindow};
 
-/// `h-9` on `.cap-window-header`.
 pub(crate) const HEADER_HEIGHT: f32 = 36.;
 
 const DEVICE_ROW_HEIGHT: f32 = 34.;
@@ -3070,9 +3069,6 @@ impl MainWindow {
             )
     }
 
-    /// The dialog frame the sign-in prompt and the error card share: a dimmed
-    /// backdrop over the home view (clicking it dismisses), and a raised card
-    /// with an icon badge, a title and a close button.
     fn render_modal(
         &self,
         id: &'static str,
@@ -3473,13 +3469,6 @@ impl MainWindow {
                     10.,
                     "traffic-close",
                 )
-                // `getCurrentWindow().close()` in `CaptionControlsMacOS`, which
-                // reaches `CapWindowId::Main`'s `CloseRequested` arm -- and
-                // that arm *prevents* the close and hides the window
-                // (`lib.rs:5644-5697`). With the tray present, closing the main
-                // window must not quit Cap. Deferred out of the listener: the
-                // hide path touches the window registry and orders the NSWindow
-                // out, neither of which may happen inside this update.
                 .on_click(cx.listener(|_, _, _window, cx| {
                     cx.defer(crate::app_windows::request_close_main);
                 })),
@@ -5556,8 +5545,6 @@ enum PillState {
     On,
     Off,
     Disconnected,
-    /// The device is picked but macOS has not given Cap access: the pill is
-    /// the button that asks (or opens System Settings).
     Access(&'static str),
 }
 

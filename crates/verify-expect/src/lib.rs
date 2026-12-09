@@ -1,41 +1,3 @@
-//! Strict expected failures and case records shared by every engine
-//! verification suite (the `frameever-verify` oracle tests, the decoder model
-//! fuzzer, the upload fault suite).
-//!
-//! Each suite keeps one TOML file of `[[xfail]]` entries:
-//!
-//! ```toml
-//! [[xfail]]
-//! case = "export/early-camera/full/*"  # case id, `*` globs allowed
-//! class = "future"                      # failure class that must still occur
-//! platforms = ["macos"]                 # optional, absent = every platform
-//! seeds = "0 3-7"                       # optional, seeded suites only
-//! flaky = true                          # optional, may pass (state the rate)
-//! starved = true                        # optional, flaky only: applies only
-//!                                       # when the case's starvation sentinel
-//!                                       # saw the machine stall
-//! bound = { frames = 12, delta = 49 }   # the mechanism's signature: each
-//!                                       # metric's measured range must lie in
-//!                                       # [min, max] (a number is a max)
-//! reason = "what is wrong"
-//! link = "https://github.com/CapSoftware/Cap/pull/2595"  # empty = no fix yet
-//! ```
-//!
-//! The verdict is strict both ways. A failure class (or seed) that is not
-//! listed fails the run, and a listed, non-flaky class (or seed) that no
-//! longer fails also fails the run ("remove this xfail"), so fixes stay
-//! locked in.
-//!
-//! An entry excuses a failure only inside its `bound`: the suite measures
-//! each failing class (frames affected, source-frame error, milliseconds of
-//! offset, ...), and a failure whose measurement falls outside the bound, or
-//! that lacks a bounded metric, is a new failure. A file that starts with
-//! `require_bound = true` rejects unseeded entries without a bound.
-//!
-//! Every suite writes one JSON line per case ([`Record`]) to
-//! `FRAMEEVER_VERIFY_REPORT_DIR` when it is set. The `frameever-verify-expect` binary
-//! rewrites the expectations files from those records (`bless`), and
-//! `scripts/verify/summary.py` turns them into the CI job summary.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1145,7 +1107,7 @@ mod tests {
     #[test]
     fn concurrent_reports_remain_complete_json_lines() {
         let dir = std::env::temp_dir().join(format!(
-            "cap-verify-reports-{}-{}",
+            "frameever-verify-reports-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

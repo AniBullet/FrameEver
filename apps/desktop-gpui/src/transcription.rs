@@ -2157,7 +2157,7 @@ fn transcribe_project_with(
     engine: impl FnOnce(&Path) -> Result<Vec<CaptionSegment>, String>,
 ) -> Result<Vec<CaptionSegment>, TranscriptionError> {
     let temp_dir = std::env::temp_dir().join(format!(
-        "cap-gpui-transcription-{}-{}",
+        "frameever-gpui-transcription-{}-{}",
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
@@ -2176,9 +2176,6 @@ fn transcribe_project_with(
     heard_segments(result)
 }
 
-/// `resolve_audio_extraction_source` (`captions.rs:221-243`), directory arm
-/// only -- the gpui editor always opens `.cap` bundles, so a plain media file
-/// is refused rather than decoded.
 fn extract_audio_from_video(video_path: &Path, output_path: &Path) -> Result<(), String> {
     let metadata = std::fs::metadata(video_path)
         .map_err(|e| format!("Failed to read video path metadata: {e}"))?;
@@ -3700,7 +3697,9 @@ mod tests {
         state.download.as_mut().unwrap().state = DownloadState::Completed;
         assert!(!state.work_in_flight());
 
-        state.generating.insert(PathBuf::from("/tmp/recording.cap"));
+        state
+            .generating
+            .insert(PathBuf::from("/tmp/recording.ever"));
         assert!(state.work_in_flight());
         state.generating.clear();
 
@@ -5010,8 +5009,8 @@ mod tests {
                 .ok()
                 .map(|value| u64::from_str_radix(value.trim_start_matches("0x"), 16).unwrap())
         };
-        let cases = hex("CAP_TIED_DRAG_CASES").map_or(20_000, |cases| cases as usize);
-        let mut rng = Rng(hex("CAP_TIED_DRAG_BASE").unwrap_or(0x4308));
+        let cases = hex("FRAMEEVER_TIED_DRAG_CASES").map_or(20_000, |cases| cases as usize);
+        let mut rng = Rng(hex("FRAMEEVER_TIED_DRAG_BASE").unwrap_or(0x4308));
         let (mut checked, mut failures) = (0, Vec::new());
         while checked < cases {
             let seed = rng.next_u64();
@@ -5032,7 +5031,7 @@ mod tests {
             "tied drag property: {checked} cases, {} failures {kinds:?}",
             failures.len()
         );
-        if let Some(seed) = hex("CAP_TIED_DRAG_SEED") {
+        if let Some(seed) = hex("FRAMEEVER_TIED_DRAG_SEED") {
             let case = random_drag_case(&mut Rng(seed)).unwrap();
             let timeline = case.project.timeline.as_ref().unwrap();
             println!(

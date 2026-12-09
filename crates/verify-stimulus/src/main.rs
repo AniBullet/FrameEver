@@ -624,7 +624,7 @@ mod app {
                 return;
             }
             let mut attrs = Window::default_attributes()
-                .with_title("Cap Verify Stimulus")
+                .with_title("FrameEver Verify Stimulus")
                 .with_window_level(WindowLevel::AlwaysOnTop);
             attrs = match self.spec.window {
                 None => attrs

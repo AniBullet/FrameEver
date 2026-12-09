@@ -128,7 +128,7 @@ pub fn collect_displays() -> Vec<DisplayDiagnostics> {
     displays
         .into_iter()
         .enumerate()
-        .map(|(idx, (cap_display, display))| {
+        .map(|(idx, (capture_display, display))| {
             let physical_size = display.physical_size();
             let logical_size = display.logical_size();
 
@@ -142,11 +142,11 @@ pub fn collect_displays() -> Vec<DisplayDiagnostics> {
             };
 
             DisplayDiagnostics {
-                id: cap_display.id.to_string(),
-                name: cap_display.name,
+                id: capture_display.id.to_string(),
+                name: capture_display.name,
                 width,
                 height,
-                refresh_rate: cap_display.refresh_rate,
+                refresh_rate: capture_display.refresh_rate,
                 scale_factor,
                 is_primary: idx == 0,
                 position: display
@@ -336,9 +336,6 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|path| !path.as_os_str().is_empty())
 }
 
-/// Replaces the user's home directory with `~` anywhere it appears. Reports
-/// are shared with the Cap team, and paths are the main place a real name
-/// leaks out of an otherwise anonymous machine description.
 pub fn redact_home_paths(value: &str) -> String {
     let Some(home) = home_dir() else {
         return value.to_string();
@@ -688,7 +685,7 @@ pub struct DiagnosticReportArgs<'a> {
     pub sync_test_error: Option<String>,
 }
 
-/// The full environment snapshot uploaded from the Feedback page. Additive
+/// The full environment snapshot saved from the Feedback page. Additive
 /// only: consumers validate leniently and must tolerate unknown keys.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -1237,7 +1234,7 @@ mod tests {
         let home = home_dir().expect("a home directory");
         let home = home.to_string_lossy().to_string();
         let value = serde_json::json!({
-            "summary": format!("kept at {home}/Movies/a.cap"),
+            "summary": format!("kept at {home}/Movies/a.ever"),
             "nested": { "paths": [format!("{home}/one"), "/opt/two".to_string()] },
             "count": 7,
             "flag": true,
@@ -1246,7 +1243,7 @@ mod tests {
 
         let redacted = redact_json_strings(value);
 
-        assert_eq!(redacted["summary"], "kept at ~/Movies/a.cap");
+        assert_eq!(redacted["summary"], "kept at ~/Movies/a.ever");
         assert_eq!(redacted["nested"]["paths"][0], "~/one");
         // Non-home paths and non-string leaves are left exactly as they were.
         assert_eq!(redacted["nested"]["paths"][1], "/opt/two");
@@ -1260,8 +1257,8 @@ mod tests {
         // Windows paths are case-insensitive, so a lowercased spelling of the
         // home directory still has to redact.
         assert_eq!(
-            replace_ignore_ascii_case(r"c:\users\bob\Movies\a.cap", r"C:\Users\Bob"),
-            r"~\Movies\a.cap"
+            replace_ignore_ascii_case(r"c:\users\bob\Movies\a.ever", r"C:\Users\Bob"),
+            r"~\Movies\a.ever"
         );
         assert_eq!(
             replace_ignore_ascii_case("nothing to do here", r"C:\Users\Bob"),
@@ -1279,8 +1276,8 @@ mod tests {
         // The env var is read, never written: another test thread reading
         // HOME concurrently must not see it change.
         assert_eq!(
-            redact_prefix("/Users/someone/Movies/Cap/a.cap", "/Users/someone"),
-            "~/Movies/Cap/a.cap"
+            redact_prefix("/Users/someone/Movies/FrameEver/a.ever", "/Users/someone"),
+            "~/Movies/FrameEver/a.ever"
         );
         assert_eq!(
             redact_prefix(

@@ -117,7 +117,7 @@ pub async fn run_suite(hardware: &DiscoveredHardware, duration: u64) -> Result<T
             config_path: None,
             platform: hardware.system_info.platform.clone(),
             system: hardware.system_info.clone(),
-            cap_version: None,
+            app_version: None,
         },
         hardware: Some(hardware.clone()),
         summary: ResultsSummary::from_results(&results, start.elapsed()),
@@ -142,9 +142,9 @@ async fn run_single_kill9(
     std::fs::create_dir_all(&project_path)?;
 
     let ready_file = temp_dir.path().join("harness-ready.flag");
-    let cap_test_bin = std::env::current_exe().context("failed to resolve current exe path")?;
+    let test_bin = std::env::current_exe().context("failed to resolve current exe path")?;
 
-    let mut child = Command::new(&cap_test_bin)
+    let mut child = Command::new(&test_bin)
         .arg("record-harness")
         .arg("--output")
         .arg(&project_path)
@@ -273,7 +273,7 @@ fn empty_results(hardware: &DiscoveredHardware, elapsed: Duration) -> TestResult
             config_path: None,
             platform: hardware.system_info.platform.clone(),
             system: hardware.system_info.clone(),
-            cap_version: None,
+            app_version: None,
         },
         hardware: Some(hardware.clone()),
         results: Vec::new(),

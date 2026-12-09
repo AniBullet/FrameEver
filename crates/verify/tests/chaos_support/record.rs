@@ -1097,7 +1097,8 @@ fn mic_bytes(c: &MicCallback, index: usize) -> Vec<u8> {
 
 async fn run_mic(ctx: &Ctx, script: &MicScript, fragmented: bool) -> anyhow::Result<Verdict> {
     use frameever_recording::feeds::microphone::synthetic::SyntheticMicrophone;
-    let mic = SyntheticMicrophone::spawn("Cap Chaos Microphone", script.rate, script.channels);
+    let mic =
+        SyntheticMicrophone::spawn("FrameEver Chaos Microphone", script.rate, script.channels);
     let lock = match mic.lock().await {
         Ok(lock) => Arc::new(lock),
         Err(e) => return Ok(Verdict::rejected(format!("lock: {e:#}"))),

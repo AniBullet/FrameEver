@@ -875,9 +875,6 @@ const WIRELESS_GAP_THRESHOLD: Duration = Duration::from_millis(160);
 const AUDIO_WALL_CLOCK_TOLERANCE: Duration = Duration::from_millis(100);
 const AUDIO_OVERLAP_TOLERANCE: Duration = Duration::from_millis(5);
 const LONG_SILENCE_LOG_THRESHOLD: Duration = Duration::from_secs(1);
-/// Cap on individual synthesized-silence frames; long fills are emitted as a
-/// sequence of frames so a multi-second dead zone doesn't allocate one giant
-/// buffer.
 const SILENCE_FRAME_MAX: Duration = Duration::from_secs(1);
 
 /// How much trailing silence the track needs to reach the stop point.
@@ -11264,10 +11261,14 @@ mod build_scope_tests {
                 .await
                 .unwrap()
                 .unwrap_err();
-            let result = tokio::time::timeout(Duration::from_secs(10), pipeline.stop_with_outcome())
-                .await
-                .unwrap();
-            assert!(result.is_err(), "scoped {scoped}: Stop claimed capture stopped");
+            let result =
+                tokio::time::timeout(Duration::from_secs(10), pipeline.stop_with_outcome())
+                    .await
+                    .unwrap();
+            assert!(
+                result.is_err(),
+                "scoped {scoped}: Stop claimed capture stopped"
+            );
             assert!(probe.stopped.load(Ordering::Acquire) >= 1);
         }
     }

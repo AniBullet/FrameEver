@@ -420,11 +420,6 @@ mod mac {
         })
     }
 
-    /// `NS_GLASS_EFFECT_VIEW_STYLE_REGULAR` in
-    /// Tauri `src-tauri/src/platform/macos/mod.rs`. The main window
-    /// takes the `SystemManaged` path, which is `setStyle:` and nothing else:
-    /// the always-active pin (`setState:` / `setActive:` probing) is for the
-    /// *other* Cap windows and is deliberately not reproduced here.
     const NS_GLASS_EFFECT_VIEW_STYLE_REGULAR: isize = 0;
 
     const LIQUID_GLASS_IDENTIFIER: &str = "io.github.anibullet.frameever.liquid-glass-background";
@@ -1008,9 +1003,6 @@ mod mac {
     }
 
     pub fn apply_panel_behavior(window: &Window, behavior: PanelBehavior) {
-        // Every Cap window comes through here right after opening, which makes
-        // it the one reliable place to repair the display link (see
-        // `install_occlusion_shim`).
         kick_display_link(window);
         let Some(ns_window) = ns_window(window) else {
             tracing::error!("no NSWindow behind gpui window; panel behavior not applied");
@@ -1080,14 +1072,6 @@ mod mac {
     const NS_WINDOW_SHARING_NONE: usize = 0;
     const NS_WINDOW_SHARING_READ_ONLY: usize = 1;
 
-    /// `window.set_content_protected(..)` -- what `apply_content_protection`
-    /// does to every Cap window whose title `window_capture_excluded` matches,
-    /// which for the teleprompter is unconditionally true
-    /// (`if window_title == CapWindowId::Teleprompter.title() { return true }`).
-    /// Tauri's implementation of `set_content_protected` on macOS is
-    /// `setSharingType: None`/`ReadOnly`, so that is what this is.
-    ///
-    /// Returns the value AppKit reports back, for the probe log.
     pub fn set_window_capture_hidden(native: &NativeWindow, hidden: bool) -> usize {
         use objc2::msg_send;
         let sharing = if hidden {
@@ -1218,7 +1202,7 @@ mod mac {
 
         static SOURCE: OnceLock<usize> = OnceLock::new();
         *SOURCE.get_or_init(|| {
-            let Some(mut builder) = ClassBuilder::new("CapFileDragSource", NSObject::class())
+            let Some(mut builder) = ClassBuilder::new("FrameEverFileDragSource", NSObject::class())
             else {
                 return 0;
             };
@@ -1384,29 +1368,6 @@ mod mac {
         }
     }
 
-    /// Close the window the way the red traffic light does: ask the
-    /// delegate's `windowShouldClose:` (gpui's `on_window_should_close`,
-    /// where every window's close bookkeeping lives), then `close`.
-    ///
-    /// NOT `performClose:`. That is the obvious spelling and it silently
-    /// refuses here -- observed on macOS 26 with the close button present,
-    /// enabled, and the delegate wired (the ⌘W action logged, `performClose:`
-    /// returned, the window stayed). Its close-button simulation is the only
-    /// part the contract loses, so the two real steps are spelled out
-    /// directly. Same retained-handle discipline as [`hide_native`].
-    /// The dock icon. An unbundled dev binary carries no Info.plist icon, so
-    /// one is set at runtime with `setApplicationIconImage:`.
-    ///
-    /// The shape matters more than the bytes on macOS 26: the system
-    /// re-renders every *bundle* icon onto its standard squircle plate (the
-    /// legacy-icon treatment), which is what the shipping Cap.app's dock tile
-    /// shows -- but a raw `setApplicationIconImage:` bypasses that pipeline,
-    /// so the classic `icon.png` renders with its own pre-26 rounded-rect
-    /// shape and looks visibly different next to the original. NSWorkspace's
-    /// `iconForFile:` hands back the icon *as the system presents it*,
-    /// treatment included, so the installed Cap.app's is used when it exists
-    /// and the raw asset only as a fallback. A future .app bundle with its
-    /// own (Icon Composer) icon supersedes all of this.
     pub fn load_dock_icon(fallback_png: &[u8]) -> Option<DockIcon> {
         use objc2::rc::autoreleasepool;
         use objc2::{class, msg_send};
@@ -1414,15 +1375,15 @@ mod mac {
         autoreleasepool(|_| unsafe {
             let mut image: Option<Id<AnyObject>> = None;
 
-            let cap_app = NSString::from_str("/Applications/FrameEver.app");
+            let app_bundle = NSString::from_str("/Applications/FrameEver.app");
             let exists: bool = {
                 let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
-                !manager.is_null() && msg_send![manager, fileExistsAtPath: &*cap_app]
+                !manager.is_null() && msg_send![manager, fileExistsAtPath: &*app_bundle]
             };
             if exists {
                 let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
                 if !workspace.is_null() {
-                    let raw: *mut AnyObject = msg_send![workspace, iconForFile: &*cap_app];
+                    let raw: *mut AnyObject = msg_send![workspace, iconForFile: &*app_bundle];
                     // `iconForFile:` is autoreleased; retain for the setter.
                     image = Id::retain(raw);
                     if let Some(image) = &image {
@@ -2159,9 +2120,6 @@ mod mac {
             if status == 0 && actual_size > 0 {
                 let len = (actual_size as usize).min(buffer.len());
                 if let Ok(url) = std::str::from_utf8(&buffer[..len]) {
-                    // Auth callbacks and `action` URLs both come through this
-                    // one AppleEvent; `deeplink` forwards to the sign-in flow
-                    // and parses actions itself.
                     crate::deeplink::submit_deep_link(url.trim_end_matches('\0'));
                 }
             }

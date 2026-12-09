@@ -67,7 +67,7 @@ async fn export(
 #[ignore = "requires ffmpeg and a wgpu adapter"]
 async fn cancelled_gif_leaves_no_partial_destination() {
     let directory = tempfile::tempdir().unwrap();
-    let project = directory.path().join("project.cap");
+    let project = directory.path().join("project.ever");
     create_project(&project);
     let output = directory.path().join("export.gif");
 
@@ -81,7 +81,7 @@ async fn cancelled_gif_leaves_no_partial_destination() {
 #[ignore = "requires ffmpeg and a wgpu adapter"]
 async fn finished_gif_lands_at_the_destination() {
     let directory = tempfile::tempdir().unwrap();
-    let project = directory.path().join("project.cap");
+    let project = directory.path().join("project.ever");
     create_project(&project);
     let output = directory.path().join("export.gif");
     let destination = output.clone();

@@ -101,8 +101,6 @@ impl MediaAccess {
         }));
     }
 
-    /// While the Privacy pane is open nothing in Cap necessarily activates
-    /// again (the camera window is a panel), so poll until the grant lands.
     fn watch_for_grant(&mut self, permission: OSPermission, cx: &mut Context<Self>) {
         const INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
         const LIMIT: u32 = 180;

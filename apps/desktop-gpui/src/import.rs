@@ -1,16 +1,3 @@
-//! Media import -- the gpui port of the Tauri binary's `import.rs`: a picked
-//! video is transcoded into a fresh `.cap` studio bundle, a picked image
-//! becomes a screenshot bundle, and progress is reported through a global the
-//! main window's library panel draws.
-//!
-//! The Tauri version encodes through `frameever-enc-ffmpeg`
-//! (`H264EncoderBuilder` / `OpusEncoder`), which is not a dependency of this
-//! standalone workspace -- the narrow slices of it the import path actually
-//! exercises are transcribed here onto the same `ffmpeg-next` this app already
-//! builds (each function cites its source). Progress travels the tray-channel
-//! shape: the worker thread owns a `flume::Sender` and a foreground task
-//! drains it into [`ActiveImports`] with a clean gpui borrow.
-
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -423,7 +410,7 @@ fn spawn_import(
     let (tx, rx) = flume::unbounded::<ImportProgress>();
     let in_flight = InFlightImport::begin();
     let worker = std::thread::Builder::new()
-        .name("cap-media-import".to_string())
+        .name("frameever-media-import".to_string())
         .stack_size(crate::MEDIA_THREAD_STACK_SIZE)
         .spawn(move || {
             let _in_flight = in_flight;
@@ -907,8 +894,6 @@ fn run_image_import(source_path: &Path, tx: &flume::Sender<ImportProgress>) {
         return;
     }
 
-    // The bundle shape `list_screenshots` scans for: a `.cap` directory whose
-    // meta parses, holding a PNG (`import.rs:1981-2009`).
     let meta = RecordingMeta {
         platform: Some(Platform::default()),
         project_path: project_path.clone(),
@@ -3129,7 +3114,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "cap-gpui-import-{tag}-{}-{:?}",
+            "frameever-gpui-import-{tag}-{}-{:?}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -5015,7 +5000,7 @@ mod style_image_tests {
     #[test]
     fn style_image_import_rotates_exif_copies_source_and_keeps_relative_unique_assets() {
         let dir = std::env::temp_dir().join(format!(
-            "cap-overlay-{}-{}",
+            "frameever-overlay-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

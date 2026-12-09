@@ -1,8 +1,3 @@
-//! `frameever selftest` — diagnostics that verify Cap works correctly on this
-//! machine, starting with an end-to-end A/V sync test: record a known
-//! flash+beep pattern through the real capture pipeline, then measure the
-//! flash-to-beep offset in both the raw recording and an export of it.
-
 pub mod instant;
 pub mod measure;
 pub mod pattern;
@@ -1385,12 +1380,13 @@ mod tests {
     #[test]
     fn the_temp_project_guard_cleans_up_unless_kept() {
         let dropped =
-            std::env::temp_dir().join(format!("cap-selftest-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("frameever-selftest-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dropped).unwrap();
         drop(TempProject::new(dropped.clone()));
         assert!(!dropped.exists());
 
-        let kept = std::env::temp_dir().join(format!("cap-selftest-test-{}", uuid::Uuid::new_v4()));
+        let kept =
+            std::env::temp_dir().join(format!("frameever-selftest-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&kept).unwrap();
         TempProject::new(kept.clone()).keep();
         assert!(kept.exists());
@@ -1399,9 +1395,9 @@ mod tests {
         // A directory the recording actor reported after `stop()` is covered
         // too, and tracking the one already held does not double up.
         let created =
-            std::env::temp_dir().join(format!("cap-selftest-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("frameever-selftest-test-{}", uuid::Uuid::new_v4()));
         let reported =
-            std::env::temp_dir().join(format!("cap-selftest-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("frameever-selftest-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&created).unwrap();
         std::fs::create_dir_all(&reported).unwrap();
         let mut guard = TempProject::new(created.clone());

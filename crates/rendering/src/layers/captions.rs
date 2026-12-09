@@ -1497,7 +1497,7 @@ mod tests {
         for text in [
             "سلام دنیا این یک متن آزمایشی است",
             "مرحبا بالعالم",
-            "سلام Cap 123 دنیا",
+            "سلام FrameEver 123 دنیا",
             "Hello world",
         ] {
             for wrap_width in [80.0_f32, 1800.0] {

@@ -634,9 +634,6 @@ impl OnboardingWindow {
                 this.media_request_pending = permissions::media_request_pending();
                 if permission.required() && !this.state.status(permission).permitted() {
                     this.state.note_request_failed(permission);
-                    // The request has added Cap to the pane's list (the way
-                    // the Tauri app always asked first); if the alert did not
-                    // end in a grant, the pane opens with the drag guide.
                     if guided_permission(permission) {
                         this.state.note_settings_opened(permission);
                         permissions::open_permission_settings(permission);

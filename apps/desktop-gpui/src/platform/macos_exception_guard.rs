@@ -1,17 +1,3 @@
-//! AppKit methods whose Objective-C exceptions would otherwise end the app.
-//!
-//! On Macs with a Touch Bar, AppKit's Touch Bar finder watches the key
-//! window's responder chain with key-value observing. When it rebuilds that
-//! observation during a display-cycle flush, `-[_NSTouchBarFinderObservation
-//! invalidate]` can throw "Cannot remove an observer ... because it is not
-//! registered as an observer", and AppKit crashes the app from the commit
-//! handler (a MacBookPro16,3 report, every time a recording started). Cap
-//! never shows anything on the Touch Bar, so a failed teardown of that
-//! observation is dropped instead.
-//!
-//! The catch lives in `native/exception_guard.m`: an exception must not
-//! unwind through a Rust frame, so the original method is called from there.
-
 use std::sync::OnceLock;
 
 use objc2::{
@@ -24,7 +10,7 @@ use objc2::{
 type VoidMethod = unsafe extern "C" fn(*mut AnyObject, Sel);
 
 unsafe extern "C" {
-    fn cap_call_void_imp_catching(
+    fn frameever_call_void_imp_catching(
         imp: VoidMethod,
         receiver: *mut AnyObject,
         selector: Sel,
@@ -71,7 +57,7 @@ impl GuardedMethod {
         let Some(original) = self.original.get().copied() else {
             return false;
         };
-        let exception = unsafe { cap_call_void_imp_catching(original, receiver, selector) };
+        let exception = unsafe { frameever_call_void_imp_catching(original, receiver, selector) };
         let Some(exception) = (unsafe { Id::from_raw(exception) }) else {
             return false;
         };
@@ -131,8 +117,8 @@ mod tests {
     use super::*;
 
     unsafe extern "C" {
-        static cap_test_unbalanced_removal_calls: AtomicUsize;
-        fn cap_test_unbalanced_kvo_removal(receiver: *mut AnyObject, selector: Sel);
+        static frameever_test_unbalanced_removal_calls: AtomicUsize;
+        fn frameever_test_unbalanced_kvo_removal(receiver: *mut AnyObject, selector: Sel);
     }
 
     static TEST_GUARD: GuardedMethod = GuardedMethod::new();
@@ -145,11 +131,13 @@ mod tests {
         static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
         CLASS.get_or_init(|| {
             let mut builder =
-                ClassBuilder::new("CapExceptionGuardTestObservation", NSObject::class()).unwrap();
+                ClassBuilder::new("FrameEverExceptionGuardTestObservation", NSObject::class())
+                    .unwrap();
             unsafe {
                 builder.add_method(
                     sel!(invalidate),
-                    cap_test_unbalanced_kvo_removal as unsafe extern "C" fn(*mut AnyObject, Sel),
+                    frameever_test_unbalanced_kvo_removal
+                        as unsafe extern "C" fn(*mut AnyObject, Sel),
                 );
             }
             builder.register()
@@ -157,15 +145,15 @@ mod tests {
     }
 
     fn removal_calls() -> usize {
-        unsafe { cap_test_unbalanced_removal_calls.load(Ordering::SeqCst) }
+        unsafe { frameever_test_unbalanced_removal_calls.load(Ordering::SeqCst) }
     }
 
     #[test]
     fn an_unbalanced_kvo_removal_throws_the_reported_exception() {
         let before = removal_calls();
         let exception = unsafe {
-            cap_call_void_imp_catching(
-                cap_test_unbalanced_kvo_removal,
+            frameever_call_void_imp_catching(
+                frameever_test_unbalanced_kvo_removal,
                 std::ptr::null_mut(),
                 sel!(invalidate),
             )

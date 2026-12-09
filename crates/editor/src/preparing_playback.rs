@@ -1266,7 +1266,7 @@ mod tests {
             assert!(validate_expected_metadata(&source, &changed).is_err());
         }
         let mut changed = expected;
-        changed.project_path = "another.cap".into();
+        changed.project_path = "another.ever".into();
         assert!(validate_expected_metadata(&source, &changed).is_err());
         let mut changed = serde_json::to_value(&source).unwrap();
         changed["segments"][0]["mic"]["gap_summary"]["total_overlap_trimmed_ms"] =

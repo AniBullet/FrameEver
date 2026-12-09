@@ -58,7 +58,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Path to an existing Cap recording to use instead of generating synthetic video"
+        help = "Path to an existing FrameEver recording to use instead of generating synthetic video"
     )]
     recording_path: Option<PathBuf>,
 }
@@ -976,7 +976,7 @@ async fn main() {
             || !recording_path.join("project-config.json").exists()
         {
             eprintln!(
-                "ERROR: {recording_path:?} is not a valid Cap recording (missing meta files)"
+                "ERROR: {recording_path:?} is not a valid FrameEver recording (missing meta files)"
             );
             std::process::exit(1);
         }

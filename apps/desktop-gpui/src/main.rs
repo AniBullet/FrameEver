@@ -1,6 +1,3 @@
-//! Cap desktop, rewritten in gpui.
-//!
-
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
@@ -199,13 +196,10 @@ fn end_windows_session() {
     crash_capture::mark_clean_exit();
 }
 
-/// stdout, plus a rolling daily file the Feedback page can upload.
+/// stdout, plus a rolling daily file.
 ///
-/// Mirrors `src-tauri/src/main.rs`: `tracing_appender::rolling::daily` into
-/// `~/Library/Logs/so.cap.desktop` on macOS (the directory the Tauri app
-/// already writes into) under a **different** filename prefix, so the two apps
-/// never interleave lines into one file. Returns the non-blocking writer's
-/// guard, which has to outlive `main` or the last lines never reach the disk.
+/// Returns the non-blocking writer's guard, which has to outlive `main` or the
+/// last lines never reach the disk.
 fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
 
@@ -375,14 +369,6 @@ fn main() {
             tracing::error!("failed to load embedded fonts: {error:#}");
         }
 
-        // 330x395 is what `CapWindowId::Main::min_size` uses in the Tauri app,
-        // and the window is fixed at that size there too.
-        // The text-input key map. Every editing chord in the app -- Backspace,
-        // the arrows, Cmd-A/C/X/V/Z -- is an action scoped to the `TextInput`
-        // key context, which is what stops a focused field's Backspace from
-        // reaching the editor's delete-the-selection handler: a matched
-        // binding consumes the keystroke before any `on_key_down` listener on
-        // the path runs (`gpui/src/window.rs:5280-5296`).
         ui::bind_text_input_keys(cx);
         main_window::bind_keys(cx);
         command_palette::view::bind_keys(cx);
@@ -892,8 +878,10 @@ mod logging_tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let directory = std::env::temp_dir()
-                .join(format!("cap-gpui-logging-{}-{nonce}", std::process::id()));
+            let directory = std::env::temp_dir().join(format!(
+                "frameever-gpui-logging-{}-{nonce}",
+                std::process::id()
+            ));
             std::fs::create_dir_all(&directory).unwrap();
             Self(directory)
         }

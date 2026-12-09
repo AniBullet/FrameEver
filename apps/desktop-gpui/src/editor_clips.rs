@@ -1606,8 +1606,6 @@ impl EditorWindow {
 
     // -- Import (`ClipsSidebar.tsx:503-539`) -----------------------------------
 
-    /// `pickCapRecording` (`:533-539`): the `.cap` picker, rooted at the
-    /// recordings directory where the platform dialog supports a root.
     pub(crate) fn pick_existing_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_existing_recording_to(ImportDestination::Main, window, cx);
     }
@@ -1780,7 +1778,7 @@ impl EditorWindow {
         let config = self.project.clone();
         let (send, receive) = flume::bounded(1);
         let worker = std::thread::Builder::new()
-            .name("cap-editor-import".to_string())
+            .name("frameever-editor-import".to_string())
             .stack_size(crate::MEDIA_THREAD_STACK_SIZE)
             .spawn(move || {
                 let result = PreparedMp4Import::prepare(
@@ -2485,15 +2483,6 @@ fn thumbnail_frame_reaches_target(frame: &ffmpeg::frame::Video, target_timestamp
         .or_else(|| frame.pts())
         .is_none_or(|timestamp| timestamp >= target_timestamp)
 }
-
-// ---------------------------------------------------------------------------
-// "Existing recording" -- `add_existing_recording_to_editor` and its helpers
-// (Tauri `src-tauri/src/import.rs`), the `.cap` branch. The MP4 branch
-// (`append_mp4_to_editor_project`) is the transcode pipeline `crate::import`
-// owns and is not duplicated here. Relative paths travel as `String`s: the
-// `relative-path` crate is `frameever-project`'s dependency, not this workspace's,
-// so the type can be assigned (`.into()`) but not named.
-// ---------------------------------------------------------------------------
 
 /// `import.rs:38-43` in the Tauri binary.
 const VIDEO_IMPORT_EXTENSIONS: &[&str] = &["mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "flv"];
@@ -3494,15 +3483,6 @@ fn copy_source_segment(
     })
 }
 
-/// `add_existing_recording_to_editor` +
-/// `append_cap_project_to_editor_project` (`import.rs:1746-1895`), the
-/// studio-`.cap` branch. Blocking; the caller runs it on the background
-/// executor. Returns how many recording segments were imported.
-///
-/// Deviations, both erroring where the Tauri binary has machinery this app
-/// does not: an instant-mode source is routed to the MP4 transcode there, and
-/// an in-progress source is awaited (`wait_for_recording_ready`) rather than
-/// refused.
 pub(crate) fn append_cap_project_to_editor(
     target_project_path: &Path,
     source_path: &Path,
@@ -3800,7 +3780,7 @@ mod tests {
             let imports = crate::import::IMPORT_TEST_LOCK.lock().unwrap();
             ffmpeg::init().unwrap();
             let root = std::env::temp_dir().join(format!(
-                "cap-editor-import-{}-{}",
+                "frameever-editor-import-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -3808,7 +3788,7 @@ mod tests {
                     .as_nanos()
             ));
             std::fs::create_dir(&root).unwrap();
-            let project = root.join("target.cap");
+            let project = root.join("target.ever");
             let segment_dir = project.join("content/segments/segment-0");
             std::fs::create_dir_all(&segment_dir).unwrap();
             std::fs::write(segment_dir.join("display.mp4"), MP4_WITHOUT_AUDIO).unwrap();

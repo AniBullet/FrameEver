@@ -40,7 +40,7 @@ async fn main() {
         .into();
 
     let temp = tempfile::TempDir::new().unwrap();
-    let recording_dir = temp.path().join("hw_check.cap");
+    let recording_dir = temp.path().join("hw_check.ever");
 
     let actor_handle = instant_recording::Actor::builder(
         recording_dir.clone(),

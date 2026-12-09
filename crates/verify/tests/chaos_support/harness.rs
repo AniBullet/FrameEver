@@ -332,7 +332,7 @@ pub fn scratch_root() -> PathBuf {
     std::env::var_os("FRAMEEVER_VERIFY_SCRATCH")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("cap-verify-chaos")
+        .join("frameever-verify-chaos")
 }
 
 fn case_dir(id: &str) -> PathBuf {

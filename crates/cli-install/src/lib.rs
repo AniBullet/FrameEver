@@ -1,10 +1,3 @@
-//! Shared logic for installing the `cap` CLI shim onto the user's `PATH`.
-//!
-//! Used by both the desktop app (via Tauri commands) and the CLI itself
-//! (`cap desktop status|install-cli|uninstall-cli`) so the two surfaces never
-//! diverge. The shim points at the `cap-cli` binary that sits next to the
-//! current executable, which is the bundled CLI for both callers.
-
 pub mod agent_skill;
 
 use serde::Serialize;
@@ -55,15 +48,10 @@ fn install_dir() -> Result<PathBuf, String> {
     let frameever_bin = home.join(FRAMEEVER_DIR_NAME).join(BIN_DIR_NAME);
     let local_bin = home.join(".local/bin");
 
-    // Prefer whichever candidate already holds a Cap-managed shim, so `status` and `install` agree
-    // regardless of whether they run from the GUI or a terminal (whose PATHs differ). Without this,
-    // a shim the web installer placed in ~/.local/bin reads as "not installed" from a GUI launch.
-    // Also match a shim pointing at a different/older Cap install so `install` repoints it in place
-    // rather than leaving it stranded and creating a second shim elsewhere.
     if let Ok(target) = target_path() {
         for candidate in [&frameever_bin, &local_bin] {
             let shim = candidate.join(SHIM_NAME);
-            if shim_points_to(&shim, &target).unwrap_or(false) || shim_is_cap_managed(&shim) {
+            if shim_points_to(&shim, &target).unwrap_or(false) || shim_is_managed(&shim) {
                 return Ok(candidate.clone());
             }
         }
@@ -85,15 +73,12 @@ fn shim_path() -> Result<PathBuf, String> {
 }
 
 fn target_path() -> Result<PathBuf, String> {
-    let exe = env::current_exe().map_err(|e| format!("Could not locate Cap executable: {e}"))?;
-    // When `cap` runs through the installed shim (a symlink), macOS `current_exe()` returns the
-    // symlink path; resolve it to the real binary so the sibling `cap-cli` resolves to the bundled
-    // one rather than a non-existent path next to the shim (which made status() report installed:false
-    // for every `cap desktop` subcommand). Mirrors doctor.rs's VersionInfo::collect().
+    let exe =
+        env::current_exe().map_err(|e| format!("Could not locate FrameEver executable: {e}"))?;
     let exe = resolve_path_for_target_lookup(exe);
     let dir = exe
         .parent()
-        .ok_or_else(|| "Could not locate Cap executable directory".to_string())?;
+        .ok_or_else(|| "Could not locate FrameEver executable directory".to_string())?;
 
     for candidate in cli_binary_candidates(dir) {
         if candidate.exists() {
@@ -176,7 +161,7 @@ fn current_target_triple() -> Option<&'static str> {
 }
 
 #[cfg(unix)]
-fn cli_binary_file_name_is_cap_managed(name: &OsStr) -> bool {
+fn cli_binary_file_name_is_managed(name: &OsStr) -> bool {
     if name == CLI_BINARY_NAME {
         return true;
     }
@@ -209,9 +194,6 @@ fn path_contains_install_dir(install_dir: &Path) -> bool {
 #[cfg(unix)]
 fn shim_points_to(shim_path: &Path, target_path: &Path) -> Result<bool, String> {
     match fs::read_link(shim_path) {
-        // The web installer may symlink to a literal app path that the desktop's canonicalized
-        // current_exe spells differently; compare the resolved paths too so a Cap-managed shim is still
-        // recognized by status/install/uninstall.
         Ok(link) => Ok(link == target_path || same_file(&link, target_path)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => Ok(false),
@@ -242,18 +224,18 @@ fn shim_points_to(shim_path: &Path, target_path: &Path) -> Result<bool, String> 
 }
 
 #[cfg(unix)]
-fn shim_is_cap_managed(shim_path: &Path) -> bool {
+fn shim_is_managed(shim_path: &Path) -> bool {
     match fs::read_link(shim_path) {
         Ok(link) => link
             .file_name()
-            .is_some_and(cli_binary_file_name_is_cap_managed),
+            .is_some_and(cli_binary_file_name_is_managed),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => false,
         Err(_) => false,
     }
 }
 
 #[cfg(windows)]
-fn shim_is_cap_managed(shim_path: &Path) -> bool {
+fn shim_is_managed(shim_path: &Path) -> bool {
     fs::read(shim_path).is_ok_and(|contents| windows_shim_target(&contents).is_some())
 }
 
@@ -271,7 +253,7 @@ fn windows_shim_target(contents: &[u8]) -> Option<&[u8]> {
     }
 
     let target = command.strip_prefix(b"\"")?.strip_suffix(b"\" %*")?;
-    if windows_cli_binary_file_name_is_cap_managed(windows_path_file_name(target)) {
+    if windows_cli_binary_file_name_is_managed(windows_path_file_name(target)) {
         Some(target)
     } else {
         None
@@ -286,7 +268,7 @@ fn windows_path_file_name(path: &[u8]) -> &[u8] {
 }
 
 #[cfg(any(windows, test))]
-fn windows_cli_binary_file_name_is_cap_managed(name: &[u8]) -> bool {
+fn windows_cli_binary_file_name_is_managed(name: &[u8]) -> bool {
     name.eq_ignore_ascii_case(b"frameever-cli.exe")
         || name.eq_ignore_ascii_case(b"frameever-cli-x86_64-pc-windows-msvc.exe")
         || name.eq_ignore_ascii_case(b"cap-cli.exe")
@@ -400,9 +382,9 @@ pub fn status() -> Result<CliInstallStatus, String> {
     let target_exists = target_path.exists();
     let shim_exists = path_is_present(&shim_path);
     let installed = target_exists && shim_points_to(&shim_path, &target_path)?;
-    let conflict = if shim_exists && !installed && !shim_is_cap_managed(&shim_path) {
+    let conflict = if shim_exists && !installed && !shim_is_managed(&shim_path) {
         Some(format!(
-            "{} already exists and is not managed by Cap",
+            "{} already exists and is not managed by FrameEver",
             display_path(&shim_path)
         ))
     } else if !target_exists {
@@ -462,11 +444,9 @@ pub fn install() -> Result<CliInstallStatus, String> {
     fs::create_dir_all(&install_dir).map_err(|e| format!("Could not create CLI directory: {e}"))?;
 
     if path_is_present(&shim_path) {
-        // Repoint our own shim and any other Cap-managed shim (e.g. one left by a previous or moved
-        // install, or by the web installer); only refuse to clobber a genuinely foreign file.
-        if !shim_points_to(&shim_path, &target_path)? && !shim_is_cap_managed(&shim_path) {
+        if !shim_points_to(&shim_path, &target_path)? && !shim_is_managed(&shim_path) {
             return Err(format!(
-                "{} already exists and is not managed by Cap",
+                "{} already exists and is not managed by FrameEver",
                 display_path(&shim_path)
             ));
         }
@@ -617,7 +597,7 @@ fn append_path_export(profile: &Path, install_dir: &str) -> bool {
         .create(true)
         .append(true)
         .open(profile)
-        .and_then(|mut file| writeln!(file, "\n# Added by Cap\n{line}"))
+        .and_then(|mut file| writeln!(file, "\n# Added by FrameEver\n{line}"))
         .is_ok()
 }
 
@@ -667,14 +647,12 @@ mod tests {
     }
 
     #[test]
-    fn cap_managed_shim_detection() {
+    fn managed_shim_detection() {
         let dir = tempfile::tempdir().unwrap();
         let shim = dir.path().join(SHIM_NAME);
 
-        // A symlink to a cap-cli binary is Cap-managed even when it points at a different/moved install
-        // (the target need not exist — a dangling link from a moved app still counts).
         std::os::unix::fs::symlink("/elsewhere/Cap.app/Contents/MacOS/cap-cli", &shim).unwrap();
-        assert!(shim_is_cap_managed(&shim));
+        assert!(shim_is_managed(&shim));
 
         if let Some(target_triple) = current_target_triple() {
             fs::remove_file(&shim).unwrap();
@@ -686,26 +664,23 @@ mod tests {
                 &shim,
             )
             .unwrap();
-            assert!(shim_is_cap_managed(&shim));
+            assert!(shim_is_managed(&shim));
         }
 
-        // A symlink to anything else is not Cap-managed.
         fs::remove_file(&shim).unwrap();
         std::os::unix::fs::symlink("/bin/ls", &shim).unwrap();
-        assert!(!shim_is_cap_managed(&shim));
+        assert!(!shim_is_managed(&shim));
 
-        // A regular (non-symlink) file is not Cap-managed, so install refuses to clobber it.
         fs::remove_file(&shim).unwrap();
         fs::write(&shim, b"#!/bin/sh\n").unwrap();
-        assert!(!shim_is_cap_managed(&shim));
+        assert!(!shim_is_managed(&shim));
 
-        // A missing path is not Cap-managed.
         fs::remove_file(&shim).unwrap();
-        assert!(!shim_is_cap_managed(&shim));
+        assert!(!shim_is_managed(&shim));
 
         fs::create_dir(&shim).unwrap();
         let target = Path::new("/home/u/Cap.AppImage");
-        assert!(!shim_is_cap_managed(&shim));
+        assert!(!shim_is_managed(&shim));
         assert!(!shim_points_to(&shim, target).unwrap());
         uninstall_shim(&shim, target).unwrap();
         assert!(shim.is_dir());
@@ -721,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_cap_cmd_detection_requires_generated_shape() {
+    fn windows_cmd_detection_requires_generated_shape() {
         assert_eq!(
             windows_shim_target(b"@echo off\n\"C:\\Program Files\\Cap\\cap-cli.exe\" %*\n"),
             Some(&b"C:\\Program Files\\Cap\\cap-cli.exe"[..])
@@ -744,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_cap_cmd_detection_handles_tauri_sidecar_targets() {
+    fn windows_cmd_detection_handles_tauri_sidecar_targets() {
         let target = b"C:\\Program Files\\Cap\\cap-cli-x86_64-pc-windows-msvc.exe";
 
         assert_eq!(
@@ -753,12 +728,10 @@ mod tests {
             ),
             Some(&target[..])
         );
-        assert!(windows_cli_binary_file_name_is_cap_managed(
+        assert!(windows_cli_binary_file_name_is_managed(
             b"CAP-CLI-X86_64-PC-WINDOWS-MSVC.EXE"
         ));
-        assert!(!windows_cli_binary_file_name_is_cap_managed(
-            b"cap-cli-.exe"
-        ));
+        assert!(!windows_cli_binary_file_name_is_managed(b"cap-cli-.exe"));
     }
 
     #[test]
@@ -776,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_cap_cmd_detection_handles_web_installer_targets() {
+    fn windows_cmd_detection_handles_web_installer_targets() {
         let target = b"%LOCALAPPDATA%\\Programs\\Cap\\cap-cli.exe";
         assert_eq!(
             windows_shim_target(

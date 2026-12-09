@@ -239,12 +239,6 @@ pub(super) fn start_capturing_impl(
 
                 _lock.set_active_format(format.native());
 
-                // Setting the active format resets the frame durations to the
-                // format's defaults, which can be a faster rate than the
-                // selected one (the device would then deliver e.g. 60fps
-                // while the pipeline records it as 30fps, stretching the
-                // recording). Cap delivery at the selected rate; leave the
-                // max duration alone so low-light rate reduction still works.
                 if let Some(duration) =
                     min_frame_duration_for_rate(format.native(), format.frame_rate())
                 {

@@ -2967,7 +2967,7 @@ pub async fn create_shared_device() -> Result<SharedWgpuDevice, RenderingError> 
     }
 
     let device_descriptor = wgpu::DeviceDescriptor {
-        label: Some("cap-rendering-device"),
+        label: Some("frameever-rendering-device"),
         required_features,
         ..Default::default()
     };
@@ -7281,7 +7281,7 @@ mod style_image_tests {
         }))
         .expect("metadata");
         let directory = std::env::temp_dir().join(format!(
-            "cap-style-image-{}-{}",
+            "frameever-style-image-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

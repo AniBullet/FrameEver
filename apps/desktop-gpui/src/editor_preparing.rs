@@ -880,7 +880,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_before_admission_joins_even_when_first_waiter_is_dropped() {
-        let (_publisher, finalization) = StudioFinalization::channel("test.cap".into(), 7);
+        let (_publisher, finalization) = StudioFinalization::channel("test.ever".into(), 7);
         let (consumer, joined, _frames) = spawn(
             finalization,
             XY::new(320, 240),
@@ -917,15 +917,15 @@ mod tests {
         );
         let new = PreparingJoin::from_task(&runtime, runtime.spawn(async { Ok(joined()) }));
         let mut registry = PreparingCleanupRegistry::default();
-        registry.register("recording.cap".into(), old.clone());
-        registry.register("recording.cap".into(), new.clone());
+        registry.register("recording.ever".into(), old.clone());
+        registry.register("recording.ever".into(), new.clone());
         new.wait().await.unwrap();
-        let pending = registry.pending(Path::new("recording.cap"));
+        let pending = registry.pending(Path::new("recording.ever"));
         assert_eq!(pending.len(), 1);
         assert!(pending[0].wait().now_or_never().is_none());
         release.send(()).unwrap();
         pending[0].wait().await.unwrap();
-        assert!(registry.pending(Path::new("recording.cap")).is_empty());
+        assert!(registry.pending(Path::new("recording.ever")).is_empty());
     }
 
     #[tokio::test]
@@ -937,9 +937,9 @@ mod tests {
         );
         assert!(failed.wait().await.is_err());
         let mut registry = PreparingCleanupRegistry::default();
-        registry.register("failed.cap".into(), failed);
-        assert!(registry.pending(Path::new("other.cap")).is_empty());
-        let pending = registry.pending(Path::new("failed.cap"));
+        registry.register("failed.ever".into(), failed);
+        assert!(registry.pending(Path::new("other.ever")).is_empty());
+        let pending = registry.pending(Path::new("failed.ever"));
         assert_eq!(pending.len(), 1);
         assert!(pending[0].wait().await.is_err());
     }
@@ -960,7 +960,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_commands_are_bounded_and_close_joins_without_admission() {
-        let (_publisher, finalization) = StudioFinalization::channel("test.cap".into(), 9);
+        let (_publisher, finalization) = StudioFinalization::channel("test.ever".into(), 9);
         let (consumer, joined, _frames) = spawn(
             finalization,
             XY::new(320, 240),

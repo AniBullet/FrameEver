@@ -133,7 +133,7 @@ codegen-units = 1 # Compile crates one after another so the compiler can optimiz
 # desktop-release.yml to survive 16GB runners.
 lto = "thin"
 opt-level = "s"   # Optimize for binary size
-# Line tables are all Sentry needs to symbolicate the uploaded dSYM / PDB
+# Line tables are all that is needed to symbolicate a crash from the dSYM / PDB
 # (function names + file:line). Full debuginfo multiplied rlib size and link
 # memory for variable/type info nothing consumes.
 debug = "line-tables-only"

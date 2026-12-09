@@ -324,7 +324,7 @@ async fn main() {
     ffmpeg::init().expect("Failed to init ffmpeg");
     tracing_subscriber::fmt::init();
 
-    println!("=== Cap Camera Encoding Benchmark ===\n");
+    println!("=== FrameEver Camera Encoding Benchmark ===\n");
 
     let encoder_info = EncoderInfo::detect();
     encoder_info.print_info();

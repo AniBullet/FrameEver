@@ -56,12 +56,8 @@ def baseline(row, root):
 		return json.loads(out.read_text())
 	media = root / "sources" / f"{vid}.m4a"
 	vtt = root / "sources" / f"{vid}.vtt"
-	if not vtt.exists():
-		execute(["cap", "caps", "transcript", vid, "--format", "vtt", "--output", str(vtt), "--json"])
-	if not media.exists():
-		part = media.with_suffix(".partial.m4a")
-		execute(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", f"https://cap.so/api/playlist?videoId={vid}&videoType=mp4", "-map", "0:a:0", "-vn", "-c:a", "copy", str(part)])
-		part.rename(media)
+	if not vtt.exists() or not media.exists():
+		raise FileNotFoundError(f"put {vid}.m4a and {vid}.vtt in {root / 'sources'} first")
 	metrics = measure(media)
 	metrics.update(speech_metrics(media, vtt.read_text()))
 	metrics.update({"id": vid, "split": row["split"], "stratum": row["stratum"], "createdAt": row["createdAt"], "databaseDuration": row["duration"], "sourceSha256": hashlib.sha256(media.read_bytes()).hexdigest(), "transcriptSha256": hashlib.sha256(vtt.read_bytes()).hexdigest()})

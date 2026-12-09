@@ -929,9 +929,6 @@ mod tests {
         );
     }
 
-    /// Manual harness for healing a real .cap bundle:
-    /// `FRAMEEVER_HEAL_PROJECT_PATH=/path/to/recording.cap cargo test -p frameever-recording \
-    ///   --lib track_heal::tests::heal_project_from_env -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn heal_project_from_env() {

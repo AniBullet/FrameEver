@@ -1656,7 +1656,7 @@ mod tests {
                 );
             }
         }
-        let plain = std::path::Path::new("/recordings/Cap Café/display.concat.txt");
+        let plain = std::path::Path::new("/recordings/FrameEver Café/display.concat.txt");
         #[cfg(not(windows))]
         assert_eq!(super::concat_list_url_path(plain), plain);
         let _ = plain;

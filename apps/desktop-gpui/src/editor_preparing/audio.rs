@@ -181,7 +181,7 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "cap-gpui-preparing-audio-{}-{nonce}-{}",
+                "frameever-gpui-preparing-audio-{}-{nonce}-{}",
                 std::process::id(),
                 NEXT_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             ));

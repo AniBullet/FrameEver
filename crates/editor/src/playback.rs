@@ -2177,7 +2177,7 @@ impl Playback {
         };
 
         std::thread::Builder::new()
-            .name("cap-playback".into())
+            .name("frameever-playback".into())
             .spawn(playback_body)
             .expect("failed to spawn playback thread");
 

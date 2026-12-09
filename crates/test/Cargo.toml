@@ -2,7 +2,7 @@
 name = "frameever-test"
 version = "0.1.0"
 edition = "2024"
-description = "Unified testing harness for Cap"
+description = "Unified testing harness for FrameEver"
 
 [lints]
 workspace = true

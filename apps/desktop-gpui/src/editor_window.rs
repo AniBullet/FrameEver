@@ -1,40 +1,3 @@
-//! The editor window -- `routes/editor/` shell, project load, real rendered
-//! frames, and playback.
-//!
-//! E1 built the 1275x800 window, the three regions at their exact dimensions
-//! and frame 0 of a real project on screen; E2 made the transport real:
-//! play/pause on the button and on Space, a live playhead and clock driven by
-//! `on_state_change`, click and drag-scrub seeking on the timeline, and the
-//! source's end-of-media stop. E3 drew the whole timeline strip and E4 made it
-//! **write**: selection, trim, move, split, create, delete, undo/redo and the
-//! debounced save, all of whose maths lives in [`crate::editor_edits`]. The
-//! config sidebar's controls still come later, so every affordance that unit
-//! owns renders **in place and disabled** rather than being left out -- the
-//! layout is the deliverable, and a sidebar missing its rail would not be one.
-//!
-//! Three seams matter here, all proved by `tests/editor_frame0.rs` first:
-//!
-//! * **`preview_tx` is the only thing that produces a picture.** `seek_to` and
-//!   `set_playhead_position` have identical bodies and move nothing but
-//!   `state.playhead_position`. The initial frame comes from
-//!   `preview_tx.send_modify(|v| *v = Some((0, fps, resolution_base)))`, which
-//!   is exactly what `lib.rs:6617-6618` does after creating an instance.
-//! * **`RenderedFrame` is row-padded** to wgpu's 256-byte copy alignment, and
-//!   its bytes are RGBA while gpui's sprite atlas wants BGRA. Both conversions
-//!   happen in [`frame_image`].
-//! * **`ProjectRecordingsMeta::new` panics** (`.expect("Failed to read display
-//!   video")`, `crates/rendering/src/project_recordings.rs:127`) on a bundle
-//!   whose display track will not open. [`preflight`] runs that exact call
-//!   under `catch_unwind` on a background thread before `EditorInstance::new`
-//!   ever sees the path, so a corrupt `.cap` becomes an in-window error state
-//!   instead of taking the process down.
-//!
-//! E2 adds a fourth: **`on_state_change` and `frame_cb` are both called from
-//! foreign threads** -- the `cap-playback` OS thread and tokio workers -- so
-//! neither may touch a gpui `Context`. Both go through channels drained on the
-//! main thread ([`PlayheadSignal`], the frame pump), and every transport call
-//! that locks `instance.state` runs on the tokio runtime ([`run_transport`]).
-
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -92,21 +55,9 @@ pub(crate) use blank_start::blank_canvas_untouched;
 // Window geometry
 // ---------------------------------------------------------------------------
 
-/// `.inner_size(1275.0, 800.0)` / `.min_inner_size(1275.0, 800.0)` on the
-/// `ShowCapWindow::Editor` arm (`windows.rs:1934-1935`), and the same pair
-/// again from `CapWindowId::Editor::min_size` (`windows.rs:1112`).
 pub const EDITOR_WIDTH: f32 = 1275.;
 pub const EDITOR_HEIGHT: f32 = 800.;
 
-/// `CapWindowId::Editor::traffic_lights_position` is
-/// `Some(Some(LogicalPosition::new(20.0, 32.0)))` (`windows.rs:1092-1094`) --
-/// but the Tauri inset is NOT the button's top-left corner.
-/// `position_window_controls` (`platform/macos/delegates.rs`) builds a
-/// titlebar of height `button_height + inset.y`, centers the buttons in it and
-/// nudges them 4px down, which lands the close button's top-left at
-/// `(inset.x, inset.y / 2 + 4)` -- button height cancels out. gpui's
-/// `traffic_light_position` IS the literal top-left, so the value here is the
-/// resolved position, not the raw Tauri inset: (20, 32) -> (20, 20).
 pub const TRAFFIC_LIGHTS: Option<Point<Pixels>> = Some(point(px(20.), px(20.)));
 
 // ---------------------------------------------------------------------------
@@ -567,22 +518,6 @@ pub struct ProjectSummary {
     pub recorded_fps: Vec<(u32, Option<u32>)>,
 }
 
-/// Validate a `.cap` before handing it to `EditorInstance::new`.
-///
-/// Two classes of failure are separated here on purpose:
-///
-/// * the ones `EditorInstance::new` already returns as `Err` (missing path,
-///   unparseable meta, a non-studio recording, zero segments) -- reproduced so
-///   the window can say *which*, and so the panicking call below is never
-///   reached with input it cannot survive;
-/// * the one it does **not**: `ProjectRecordingsMeta::new` `.expect()`s on a
-///   display or camera track it cannot open, which aborts the whole app if it
-///   unwinds out of the renderer's task. It is a plain synchronous function,
-///   so running it here under `catch_unwind` -- on a background thread, in
-///   Rust-only frames, never across an objc boundary -- converts the panic
-///   into a message. The validated metadata is reused by `EditorInstance`.
-///
-/// Blocking; callers run it on the background executor.
 pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
     if !path.exists() {
         return Err(t!("Video path {path} not found!", path = path.display()));
@@ -1381,15 +1316,6 @@ impl StatsSnapshot {
 // The playhead signal
 // ---------------------------------------------------------------------------
 
-/// `on_state_change` is a `Fn + Send + Sync` the instance calls from whichever
-/// thread moved the playhead -- the `cap-playback` OS thread during playback,
-/// a tokio worker on a seek. It may never touch a gpui `Context`, so it does
-/// the only two things that are safe from a foreign thread: store the position
-/// and poke a bounded channel.
-///
-/// The channel holds one token, not one message per event: playhead updates
-/// are latest-wins, and at 60 Hz a queue would only ever describe the past.
-/// The drain reads the atomic, so no update is ever *lost* -- only coalesced.
 pub struct PlayheadSignal {
     position: AtomicU32,
     wake: flume::Sender<()>,
@@ -2435,10 +2361,6 @@ impl EditorWindow {
             }
         })
         .detach();
-        // `CapWindowId::Editor`'s `Destroyed` arm drops the window from
-        // `EditorWindowIds`, disposes the instance and calls
-        // `restore_main_windows_if_no_editors` (`lib.rs:5777-5792`). Deferred
-        // out of the callback -- it fires with the App borrowed.
         let path = project_path.clone();
         let window_id = window.window_handle().window_id();
         window.on_window_should_close(cx, move |window, cx| {
@@ -2760,9 +2682,6 @@ impl EditorWindow {
         self.stop_playback(cx);
     }
 
-    /// Hand the close path the pending write, so a `.cap` closed inside the
-    /// 250ms debounce still lands on disk -- `onCleanup(() => { ...
-    /// flushProjectConfig() })` (`ED/context.ts:1246-1252`).
     pub(crate) fn pending_save(&self) -> Rc<RefCell<PendingProjectSave>> {
         self.pending_save.clone()
     }
@@ -6632,7 +6551,7 @@ fn split_caption_segment(
     let tail_prefix = if crate::transcription::is_manual_caption(&source) {
         crate::transcription::MANUAL_CAPTION_PREFIX.trim_end_matches('-')
     } else {
-        "cap-split"
+        "frameever-split"
     };
     let tail_id = fresh_caption_source_id(project, tail_prefix);
     let Some(timeline) = project.timeline.as_mut() else {
@@ -9286,8 +9205,6 @@ impl EditorWindow {
         self.apply_project_preset(next, window, cx);
     }
 
-    /// The built-in Default row: Cap's own look, with this project's timeline
-    /// and clips kept.
     fn apply_default_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_look_preview(cx);
         let next = crate::presets::default_project_config(&self.project);
@@ -15128,7 +15045,7 @@ mod tests {
     #[test]
     fn auto_zoom_loads_clicks_without_losing_take_indices() {
         let root =
-            std::env::temp_dir().join(format!("cap-auto-zoom-clicks-{}", std::process::id()));
+            std::env::temp_dir().join(format!("frameever-auto-zoom-clicks-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let click = frameever_project::CursorClickEvent {
             active_modifiers: vec!["Shift".into()],
@@ -15272,7 +15189,7 @@ mod tests {
     #[test]
     fn importing_short_audio_keeps_source_and_probes_copied_duration() {
         let root = std::env::temp_dir().join(format!(
-            "cap-gpui-short-audio-import-{}",
+            "frameever-gpui-short-audio-import-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -15292,7 +15209,7 @@ mod tests {
         wav.extend_from_slice(&32_000_u32.to_le_bytes());
         wav.resize(32_044, 0);
         std::fs::write(&source, &wav).unwrap();
-        let project = root.join("project.cap");
+        let project = root.join("project.ever");
         let imported = import_audio_file(&project, &source).unwrap();
         assert!((imported.duration - 2.0).abs() < 0.001);
         assert_eq!(imported.name, "short");
@@ -16227,14 +16144,16 @@ mod tests {
     /// panic on, has to come back as a message.
     #[test]
     fn preflight_rejects_a_missing_bundle() {
-        let error = preflight(std::path::Path::new("/nonexistent/nope.cap")).unwrap_err();
+        let error = preflight(std::path::Path::new("/nonexistent/nope.ever")).unwrap_err();
         assert!(error.contains("not found"), "{error}");
     }
 
     #[test]
     fn preflight_rejects_a_bundle_with_no_meta() {
-        let dir =
-            std::env::temp_dir().join(format!("cap-gpui-preflight-{}.cap", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "frameever-gpui-preflight-{}.ever",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let error = preflight(&dir).unwrap_err();

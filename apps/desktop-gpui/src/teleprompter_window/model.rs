@@ -194,8 +194,8 @@ pub fn readback_hides(affinity: usize) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn readback_hides(sharing: usize) -> bool {
-    sharing == 0
+pub fn readback_hides(sharers: usize) -> bool {
+    sharers == 0
 }
 
 pub fn phrase_ends(text: &str) -> Vec<usize> {

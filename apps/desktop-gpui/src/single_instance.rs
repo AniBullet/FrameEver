@@ -90,11 +90,11 @@ fn is_cap_gpui(pid: i32) -> bool {
             && buffer
                 .split(|byte| *byte == 0)
                 .next()
-                .is_some_and(|path| is_cap_gpui_image(Path::new(std::ffi::OsStr::from_bytes(path))))
+                .is_some_and(|path| is_gpui_image(Path::new(std::ffi::OsStr::from_bytes(path))))
     }
 }
 
-fn is_cap_gpui_image(path: &Path) -> bool {
+fn is_gpui_image(path: &Path) -> bool {
     #[cfg(windows)]
     const IMAGE_NAMES: [&str; 2] = [
         concat!(crate::brand::app_name!(), ".exe"),
@@ -287,7 +287,9 @@ fn forward_macos_deep_links(
         .take(33)
         .collect::<Vec<_>>();
     if urls.len() > 32 {
-        return Err(std::io::Error::other("Too many forwarded Cap deep links"));
+        return Err(std::io::Error::other(
+            "Too many forwarded FrameEver deep links",
+        ));
     }
     let started = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(2);
@@ -715,7 +717,7 @@ fn start_deep_link_forwarding(path: &Path) -> std::io::Result<()> {
     }
 
     std::thread::Builder::new()
-        .name("cap-gpui-deep-link".into())
+        .name("frameever-gpui-deep-link".into())
         .spawn(move || {
             for connection in listener.incoming() {
                 match connection {
@@ -740,12 +742,12 @@ fn start_deep_link_forwarding(path: &Path) -> std::io::Result<()> {
                                 }
                             }
                             Err(error) => {
-                                tracing::warn!(%error, "rejected a forwarded Cap deep link");
+                                tracing::warn!(%error, "rejected a forwarded FrameEver deep link");
                             }
                         }
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "could not accept a forwarded Cap deep link");
+                        tracing::warn!(%error, "could not accept a forwarded FrameEver deep link");
                     }
                 }
             }
@@ -815,7 +817,7 @@ fn forward_windows_deep_links(path: &Path, pid: u32) -> bool {
                 stream.write_all(url.as_bytes())
             });
         if let Err(error) = result {
-            tracing::warn!(%error, "could not forward a Cap deep link to the running instance");
+            tracing::warn!(%error, "could not forward a FrameEver deep link to the running instance");
         }
     }
     true
@@ -979,7 +981,7 @@ fn windows_process_is_frameever(pid: u32) -> bool {
         unsafe { QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut len) } != 0;
     let _ = unsafe { CloseHandle(process) };
     found
-        && is_cap_gpui_image(&PathBuf::from(std::ffi::OsString::from_wide(
+        && is_gpui_image(&PathBuf::from(std::ffi::OsString::from_wide(
             &image[..len as usize],
         )))
 }
@@ -1050,8 +1052,8 @@ fn windows_instance_window(pid: u32) -> Option<windows_sys::Win32::Foundation::H
 #[cfg(test)]
 mod tests {
     use super::{
-        ForwardedRequest, ForwardingEndpoint, MAX_FORWARDED_DEEP_LINK_BYTES, is_cap_gpui_image,
-        is_forwardable_deep_link, parse_forwarding_endpoint, read_forwarded_request,
+        ForwardedRequest, ForwardingEndpoint, MAX_FORWARDED_DEEP_LINK_BYTES,
+        is_forwardable_deep_link, is_gpui_image, parse_forwarding_endpoint, read_forwarded_request,
     };
     use std::path::Path;
 
@@ -1063,14 +1065,14 @@ mod tests {
         let names = ["frameever-gpui", "FrameEver"];
 
         for name in names {
-            assert!(is_cap_gpui_image(Path::new(name)));
-            assert!(is_cap_gpui_image(Path::new(&name.to_ascii_uppercase())));
+            assert!(is_gpui_image(Path::new(name)));
+            assert!(is_gpui_image(Path::new(&name.to_ascii_uppercase())));
         }
-        assert!(!is_cap_gpui_image(Path::new("not-cap-gpui")));
-        assert!(!is_cap_gpui_image(Path::new("cap-gpui-helper")));
-        assert!(!is_cap_gpui_image(Path::new("FrameEver Helper")));
-        assert!(!is_cap_gpui_image(Path::new("Cap.exe")));
-        assert!(!is_cap_gpui_image(Path::new("cap-cli")));
+        assert!(!is_gpui_image(Path::new("not-frameever-gpui")));
+        assert!(!is_gpui_image(Path::new("frameever-gpui-helper")));
+        assert!(!is_gpui_image(Path::new("FrameEver Helper")));
+        assert!(!is_gpui_image(Path::new("Cap.exe")));
+        assert!(!is_gpui_image(Path::new("cap-cli")));
     }
 
     #[test]
@@ -1106,7 +1108,7 @@ mod tests {
     fn forwarded_project_actions_use_the_existing_deep_link_protocol() {
         let action = serde_json::json!({
             "open_editor": {
-                "project_path": "/tmp/Recording With Spaces.cap"
+                "project_path": "/tmp/Recording With Spaces.ever"
             }
         });
         let url =
@@ -1129,7 +1131,7 @@ mod tests {
         assert!(matches!(
             crate::deeplink::DeepLinkAction::try_from(&authenticated),
             Ok(crate::deeplink::DeepLinkAction::OpenEditor { project_path })
-                if project_path == Path::new("/tmp/Recording With Spaces.cap")
+                if project_path == Path::new("/tmp/Recording With Spaces.ever")
         ));
     }
 
@@ -1139,7 +1141,7 @@ mod tests {
         use std::os::unix::fs::{PermissionsExt, symlink};
 
         let root = std::env::temp_dir().join(format!(
-            "cap-gpui-forwarding-endpoint-{}",
+            "frameever-gpui-forwarding-endpoint-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -1527,7 +1529,7 @@ mod macos_tests {
     impl Fixture {
         fn new() -> Self {
             let directory = std::env::temp_dir().join(format!(
-                "cap-gpui-macos-instance-{}",
+                "frameever-gpui-macos-instance-{}",
                 crate::store::new_uuid_v4()
             ));
             std::fs::DirBuilder::new()
@@ -1541,7 +1543,7 @@ mod macos_tests {
         }
 
         fn pidfile(&self) -> PathBuf {
-            self.directory.join("cap-gpui.pid")
+            self.directory.join("frameever-gpui.pid")
         }
 
         fn incumbent(&mut self) -> u32 {
@@ -2097,12 +2099,12 @@ int main(int argc, char **argv) {
         let label = std::env::var("FRAMEEVER_GPUI_MACOS_INSTANCE_LABEL").unwrap();
         assert!(matches!(label.as_str(), "a" | "b" | "metadata"));
         if label == "metadata" {
-            assert!(read_macos_instance_file(&directory.join("cap-gpui.pid")).is_err());
+            assert!(read_macos_instance_file(&directory.join("frameever-gpui.pid")).is_err());
             return;
         }
         std::fs::write(directory.join(format!("ready-{label}")), "ready").unwrap();
         wait_until(|| directory.join("go").exists());
-        let path = directory.join("cap-gpui.pid");
+        let path = directory.join("frameever-gpui.pid");
         let owner = acquire_macos_instance(&path, std::iter::empty(), |_| {}).unwrap();
         if owner.is_some() {
             publish_macos_pidfile(&path).unwrap();

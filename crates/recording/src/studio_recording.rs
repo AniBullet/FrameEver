@@ -7610,7 +7610,7 @@ mod clean_stop_receipt_tests {
         };
         RecordingMeta {
             platform: Some(Platform::default()),
-            project_path: PathBuf::from("synthetic.cap"),
+            project_path: PathBuf::from("synthetic.ever"),
             pretty_name: "Synthetic".to_string(),
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
@@ -7667,7 +7667,7 @@ mod clean_stop_receipt_tests {
             &first_receipt.snapshot,
             &second_receipt.snapshot
         ));
-        assert!(first_receipt.claim(Path::new("different.cap")).is_none());
+        assert!(first_receipt.claim(Path::new("different.ever")).is_none());
         let claim = first_receipt.claim(&completed.project_path).unwrap();
         assert_eq!(claim.metadata().project_path, completed.project_path);
         assert!(second_receipt.claim(&second.project_path).is_none());
@@ -7681,7 +7681,7 @@ mod clean_stop_receipt_tests {
             let workers = (0..8)
                 .map(|_| {
                     let receipt = &receipt;
-                    scope.spawn(move || receipt.claim(Path::new("synthetic.cap")).is_some())
+                    scope.spawn(move || receipt.claim(Path::new("synthetic.ever")).is_some())
                 })
                 .collect::<Vec<_>>();
             workers
@@ -7775,7 +7775,7 @@ mod clean_stop_receipt_tests {
             configuration,
         )
         .unwrap();
-        let claim = receipt.claim(Path::new("synthetic.cap")).unwrap();
+        let claim = receipt.claim(Path::new("synthetic.ever")).unwrap();
         let RecordingMetaInner::Studio(studio) = &claim.metadata().inner else {
             unreachable!();
         };

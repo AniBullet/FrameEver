@@ -123,10 +123,6 @@ mod tests {
 
     #[test]
     fn sustained_96k_input_produces_playable_file() {
-        // Mirrors the studio mic path for a 96kHz built-in mic: resampled to
-        // 48k opus. A multi-second stream must land on disk with the right
-        // duration (github.com/CapSoftware/Cap/issues/2069 claimed it stays
-        // 0 bytes).
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("audio-input.ogg");
 

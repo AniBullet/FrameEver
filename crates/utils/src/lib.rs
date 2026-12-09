@@ -55,33 +55,6 @@ pub fn ensure_dir(path: &PathBuf) -> Result<PathBuf, std::io::Error> {
     Ok(path.clone())
 }
 
-/// Generates a unique filename by appending incremental numbers if conflicts exist.
-///
-/// This function takes a base filename and ensures it's unique by appending `_2`, `_3`, etc.
-/// if a file with the same name already exists. It works with any file extension.
-///
-/// # Arguments
-///
-/// * `base_filename` - The desired filename (with extension)
-/// * `parent_dir` - The directory where the file should be created
-///
-/// # Returns
-///
-/// Returns the unique filename that doesn't conflict with existing files.
-///
-/// # Example
-///
-/// ```rust
-/// use frameever_utils::ensure_unique_filename;
-/// let recordings_dir = std::path::Path::new("recordings");
-/// let unique_name = ensure_unique_filename("My Recording.cap", &recordings_dir,);
-/// // If "My Recording.cap" exists, returns "My Recording_2.cap"
-/// // If that exists too, returns "My Recording_3.cap", etc.
-///
-/// let documents_dir = std::path::Path::new("documents");
-/// let unique_name = ensure_unique_filename("document.pdf", &documents_dir);
-/// // If "document.pdf" exists, returns "document_2.pdf"
-/// ```
 #[inline]
 pub fn ensure_unique_filename(
     base_filename: &str,
@@ -325,8 +298,8 @@ mod tests {
     #[test]
     fn unique_filename_when_no_conflict() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let result = ensure_unique_filename("test.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "test.cap");
+        let result = ensure_unique_filename("test.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "test.ever");
     }
 
     #[test]
@@ -334,10 +307,10 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Create existing file
-        fs::write(temp_dir.path().join("test.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("test.ever"), "").unwrap();
 
-        let result = ensure_unique_filename("test.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "test_2.cap");
+        let result = ensure_unique_filename("test.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "test_2.ever");
     }
 
     #[test]
@@ -345,12 +318,12 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Create existing files
-        fs::write(temp_dir.path().join("test.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_2.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_3.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("test.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_2.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_3.ever"), "").unwrap();
 
-        let result = ensure_unique_filename("test.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "test_4.cap");
+        let result = ensure_unique_filename("test.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "test_4.ever");
     }
 
     #[test]
@@ -384,13 +357,13 @@ mod tests {
             "📷".repeat(63),
         ] {
             let temp_dir = tempfile::tempdir().unwrap();
-            let base_filename = format!("{title}.cap");
+            let base_filename = format!("{title}.ever");
             for counter in 0..=12 {
                 let filename = ensure_unique_filename(&base_filename, temp_dir.path()).unwrap();
                 assert!(filename.len() <= 255, "{} bytes", filename.len());
-                assert!(filename.ends_with(".cap"));
+                assert!(filename.ends_with(".ever"));
                 if counter > 0 {
-                    assert!(filename.ends_with(&format!("_{}.cap", counter + 1)));
+                    assert!(filename.ends_with(&format!("_{}.ever", counter + 1)));
                 }
                 let bundle = temp_dir.path().join(filename);
                 fs::create_dir(&bundle).unwrap();
@@ -423,17 +396,17 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Create base file
-        fs::write(temp_dir.path().join("test.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("test.ever"), "").unwrap();
 
         // Try with only 3 attempts
         let attempts = NonZero::new(3).unwrap();
 
         // Create conflicts for attempts 1, 2, 3
-        fs::write(temp_dir.path().join("test_2.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_3.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_4.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("test_2.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_3.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_4.ever"), "").unwrap();
 
-        let result = ensure_unique_filename_with_attempts("test.cap", temp_dir.path(), attempts);
+        let result = ensure_unique_filename_with_attempts("test.ever", temp_dir.path(), attempts);
 
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Too many filename conflicts"));
@@ -444,30 +417,30 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Create a directory with the target name
-        fs::create_dir(temp_dir.path().join("test.cap")).unwrap();
+        fs::create_dir(temp_dir.path().join("test.ever")).unwrap();
 
-        let result = ensure_unique_filename("test.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "test_2.cap");
+        let result = ensure_unique_filename("test.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "test_2.ever");
     }
 
     #[test]
     fn unique_filename_handles_special_characters() {
         let temp_dir = tempfile::tempdir().unwrap();
 
-        fs::write(temp_dir.path().join("My Recording (2024).cap"), "").unwrap();
+        fs::write(temp_dir.path().join("My Recording (2024).ever"), "").unwrap();
 
-        let result = ensure_unique_filename("My Recording (2024).cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "My Recording (2024)_2.cap");
+        let result = ensure_unique_filename("My Recording (2024).ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "My Recording (2024)_2.ever");
     }
 
     #[test]
     fn unique_filename_handles_spaces() {
         let temp_dir = tempfile::tempdir().unwrap();
 
-        fs::write(temp_dir.path().join("My Project.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("My Project.ever"), "").unwrap();
 
-        let result = ensure_unique_filename("My Project.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "My Project_2.cap");
+        let result = ensure_unique_filename("My Project.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "My Project_2.ever");
     }
 
     #[test]
@@ -475,12 +448,12 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Create files with a gap in numbering
-        fs::write(temp_dir.path().join("test.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_2.cap"), "").unwrap();
-        fs::write(temp_dir.path().join("test_4.cap"), "").unwrap();
+        fs::write(temp_dir.path().join("test.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_2.ever"), "").unwrap();
+        fs::write(temp_dir.path().join("test_4.ever"), "").unwrap();
 
-        let result = ensure_unique_filename("test.cap", temp_dir.path()).unwrap();
-        assert_eq!(result, "test_3.cap");
+        let result = ensure_unique_filename("test.ever", temp_dir.path()).unwrap();
+        assert_eq!(result, "test_3.ever");
     }
 }
 

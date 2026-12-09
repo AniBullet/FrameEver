@@ -41,10 +41,6 @@ pub fn blur_disabled() -> bool {
     BLUR_DISABLED.load(Ordering::Acquire)
 }
 
-/// Registers a callback invoked with `true` while any `BlurProcessor` exists
-/// (from just before the ONNX/GPU session is created until drop), so a host can
-/// attribute a hard process death to the blur pipeline. Processes that never
-/// register (cap-exporter, the CLI) get a no-op and unchanged behavior.
 pub fn set_blur_session_observer(observer: fn(bool)) {
     let _ = BLUR_SESSION_OBSERVER.set(observer);
 }

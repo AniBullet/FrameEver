@@ -413,7 +413,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         idle_duration: Duration::from_secs(2),
     };
 
-    println!("=== Cap Memory Stress Test ===\n");
+    println!("=== FrameEver Memory Stress Test ===\n");
     println!("Mode: {mode}");
     println!("Cycles: {cycles}");
     println!("Active duration per cycle: {duration}s");

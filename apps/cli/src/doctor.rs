@@ -499,7 +499,7 @@ pub struct Doctor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install: Option<frameever_cli_install::CliInstallStatus>,
     pub checks: Vec<Check>,
-    /// Automation rules shared with FrameEver that the CLI honors after capture/upload.
+    /// Automation rules shared with FrameEver that the CLI honors after capture.
     pub automations: AutomationsInfo,
     /// Overall health: false when a required check (e.g. ffmpeg) failed.
     pub ok: bool,

@@ -488,17 +488,6 @@ pub fn wallpapers_for_theme(theme: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Where the bundled wallpapers live.
-///
-/// **They are not embedded, and cannot be**: selecting one writes an *absolute
-/// filesystem path* into `background.source.path`, which `frameever-rendering` then
-/// opens (`layers/background.rs`) -- so the file has to exist on disk for the
-/// picture to render at all, in this app and in the shipping one. Embedding the
-/// 25 MB of JPEGs would add 25 MB to the binary *and* still need them written
-/// back out somewhere. So this resolves the same files
-/// `resolveResource("assets/backgrounds/<id>.jpg")` does, preferring an
-/// installed Cap.app (whose paths are byte-identical to what the shipping app
-/// would write) and falling back to the repository the dev build runs from.
 pub fn wallpaper_dir() -> Option<PathBuf> {
     let override_dir = std::env::var_os("FRAMEEVER_GPUI_WALLPAPERS_DIR").map(PathBuf::from);
     wallpaper_dir_from(
@@ -3386,10 +3375,6 @@ impl EditorWindow {
             .flex()
             .flex_col()
             .gap(px(12.))
-            // The `RgbInput` row. `BrandColorsDropdown` sits under it and only
-            // renders when the signed-in organisation has brand colours
-            // (`BrandColorsDropdown.tsx:16`); there is no auth in this app, so
-            // it never renders -- which is also what a user without them sees.
             .child(self.render_rgb_input(
                 "background-color",
                 ColorTarget::BackgroundColor,
@@ -4590,7 +4575,7 @@ mod tests {
     #[test]
     fn built_in_wallpapers_resolve_from_an_installed_bundle() {
         let root = std::env::temp_dir().join(format!(
-            "cap-gpui-installed-wallpapers-{}",
+            "frameever-gpui-installed-wallpapers-{}",
             std::process::id()
         ));
         let resources = root.join("FrameEver.app/Contents/Resources");
@@ -4633,12 +4618,12 @@ mod tests {
     #[test]
     fn a_desktop_wallpaper_path_reads_as_the_desktop_tab() {
         let desktop = BackgroundSource::Wallpaper {
-            path: Some("/tmp/p.cap/assets/current-desktop-background-1234.jpg".into()),
+            path: Some("/tmp/p.ever/assets/current-desktop-background-1234.jpg".into()),
         };
         assert_eq!(source_tab_for(&desktop), SourceTab::Desktop);
 
         let legacy = BackgroundSource::Wallpaper {
-            path: Some("/tmp/p.cap/assets/current-desktop-background.png".into()),
+            path: Some("/tmp/p.ever/assets/current-desktop-background.png".into()),
         };
         assert_eq!(source_tab_for(&legacy), SourceTab::Desktop);
 
@@ -4659,14 +4644,14 @@ mod tests {
     #[test]
     fn importing_a_desktop_background_preserves_referenced_snapshots() {
         let root = std::env::temp_dir().join(format!(
-            "cap-gpui-desktop-background-{}-{}",
+            "frameever-gpui-desktop-background-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        let project = root.join("project.cap");
+        let project = root.join("project.ever");
         let source = root.join("wallpaper.jpg");
         std::fs::create_dir_all(&root).unwrap();
         image::RgbImage::from_pixel(32, 16, image::Rgb([40, 120, 200]))

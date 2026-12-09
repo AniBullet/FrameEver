@@ -1,6 +1,6 @@
-# Cap Export Benchmark Results
+# FrameEver Export Benchmark Results
 
-This document tracks performance benchmarks for Cap's export system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
+This document tracks performance benchmarks for FrameEver's export system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
 
 ## Quick Reference
 

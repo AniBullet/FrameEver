@@ -1,15 +1,3 @@
-//! Real-capture stimulus: a helper process (`frameever-verify-stimulus`) that shows
-//! a window rendering the screen marker of a monotonically increasing frame
-//! index at a fixed rate and plays system-audio markers through the default
-//! output, logging the host time of every presented frame and every marker.
-//!
-//! Protocol: the helper presents frame 0 and prints `ready`; the test starts
-//! its recording and writes `go`; the helper then advances one index per
-//! `1 / fps` (holding the picture inside `holds`), prints `done` after the
-//! last frame and keeps the last frame on screen until `quit` (or EOF).
-//! Every event is a JSON line in the log file; host times are mach absolute
-//! ticks, the clock Cap stamps captured media with on macOS.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};

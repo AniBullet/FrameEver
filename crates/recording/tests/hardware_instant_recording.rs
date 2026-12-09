@@ -85,7 +85,7 @@ async fn instant_record_with_real_mic_and_screen() {
 
     let has_mic = mic_feed.is_some();
     let temp = TempDir::new().unwrap();
-    let recording_dir = temp.path().join("test_recording.cap");
+    let recording_dir = temp.path().join("test_recording.ever");
 
     let record_before_pause = Duration::from_secs(6);
     let pause_duration = Duration::from_secs(5);

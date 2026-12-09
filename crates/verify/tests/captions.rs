@@ -984,7 +984,7 @@ fn round_trip_on_disk() {
     // The legacy captions.json sidecar of older projects: output-timed
     // captions with no track, picked up when project-config.json has none.
     let project = common::project(&catalog::basic(report::tier()));
-    let copy = dir.path().join("sidecar.cap");
+    let copy = dir.path().join("sidecar.ever");
     copy_project(&project.path, &copy);
     let mut rng = Rng::new(0xCA97_2FFF);
     let legacy = CaptionsData {
@@ -1789,7 +1789,7 @@ fn open_in_editor(
     dir: &Path,
     sidecar: Option<&CaptionsData>,
 ) -> Result<ProjectConfiguration, String> {
-    let copy = dir.join("project.cap");
+    let copy = dir.join("project.ever");
     copy_project(&project.path, &copy);
     config
         .write(&copy)

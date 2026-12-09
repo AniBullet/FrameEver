@@ -1696,7 +1696,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 
 /// A recording bundle's pre-baked `screenshots/display.jpg`. Its cache can
 /// live next to it: the Tauri app only ever touches that directory by exact
-/// filename (`screenshots/display.jpg` at write and upload), never by listing
+/// filename (`screenshots/display.jpg` at write), never by listing
 /// it -- the extension scans in both apps are over the *screenshot* bundle
 /// root and the app-data screenshots dir, neither of which is this.
 fn is_bundle_display(path: &Path) -> bool {
@@ -2689,7 +2689,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "cap-gpui-library-{tag}-{}-{:?}",
+            "frameever-gpui-library-{tag}-{}-{:?}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -4303,7 +4303,7 @@ mod tests {
     #[test]
     fn a_bundle_display_caches_next_to_itself_and_a_png_does_not() {
         let root = temp_dir("slot");
-        let screenshots = root.join("bundle.cap").join("screenshots");
+        let screenshots = root.join("bundle.ever").join("screenshots");
         std::fs::create_dir_all(&screenshots).unwrap();
         let display = screenshots.join("display.jpg");
         std::fs::write(&display, b"jpeg bytes").unwrap();
@@ -4388,7 +4388,7 @@ mod tests {
     #[test]
     fn decode_thumbnail_writes_reuses_and_invalidates_the_bundle_cache() {
         let root = temp_dir("decode");
-        let screenshots = root.join("bundle.cap").join("screenshots");
+        let screenshots = root.join("bundle.ever").join("screenshots");
         std::fs::create_dir_all(&screenshots).unwrap();
         let display = screenshots.join("display.jpg");
         image::RgbImage::from_pixel(800, 600, image::Rgb([10, 120, 240]))

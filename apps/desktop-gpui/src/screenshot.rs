@@ -1,15 +1,3 @@
-//! Screenshot capture -- `take_screenshot` (`recording.rs:2852-3057` in the
-//! Tauri app), the path a screenshot takes instead of the recording
-//! actors.
-//!
-//! The Tauri command hides the picker overlays, waits 150ms for the fade,
-//! captures through `frameever_recording::screenshot::capture_screenshot`, and
-//! writes the same bundle shape image import writes: `<app data>/screenshots/
-//! {name}.cap/` holding `original.png`, a Studio `SingleSegment` meta whose
-//! display track is the PNG at `fps: 0`, and a project config whose
-//! background is transparent white with no shadow (`recording.rs:2963-2985`).
-//! Known deviation from that command: no native notification.
-
 use std::path::PathBuf;
 use std::time::Duration;
 

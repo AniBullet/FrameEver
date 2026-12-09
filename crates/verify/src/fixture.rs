@@ -473,7 +473,7 @@ pub fn ensure_fixture_keyed(
 ) -> anyhow::Result<PathBuf> {
     let root = fixture_root();
     std::fs::create_dir_all(&root)?;
-    let dir = root.join(format!("{key}.cap"));
+    let dir = root.join(format!("{key}.ever"));
     let done = root.join(format!("{key}.complete"));
     if done.exists() && dir.exists() {
         return Ok(dir);
@@ -485,7 +485,7 @@ pub fn ensure_fixture_keyed(
     }
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let staging = root.join(format!(
-        "{key}.{}-{}.tmp.cap",
+        "{key}.{}-{}.tmp.ever",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));

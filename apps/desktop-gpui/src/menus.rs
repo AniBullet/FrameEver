@@ -55,7 +55,6 @@ actions!(
         HideSelf,
         /// `PredefinedMenuItem::hide_others` -- ⌥⌘H.
         HideOthers,
-        /// The Cap menu's explicit Quit item -- ⌘Q.
         Quit,
         /// `PredefinedMenuItem::close_window` -- ⌘W. Present twice in the
         /// Tauri menu (File and Window), one action either way.
@@ -225,18 +224,6 @@ fn with_key_native(cx: &mut App, action: fn(&platform::NativeWindow)) {
     });
 }
 
-/// ⌘W, the File > Close Window item, and the Window > Close Window item.
-///
-/// Every window except the main one closes through its own close path --
-/// `performClose:`, i.e. what clicking its red traffic light sends -- so
-/// `on_window_should_close` runs and the registry bookkeeping
-/// (`settings_closed`, `editor_closed`, `mode_select_closed`,
-/// `teleprompter_closed`) happens exactly once, on one code path.
-///
-/// The main window is the exception, and it is the whole reason this function
-/// exists: `CapWindowId::Main`'s `CloseRequested` arm calls
-/// `api.prevent_close()` and hides the window instead
-/// (Tauri `src-tauri/src/lib.rs:5644-5697`).
 pub fn close_key_window(cx: &mut App) {
     if let Some(handle) = cx.active_window() {
         close_window_by_handle(handle, cx);
@@ -648,16 +635,6 @@ fn any_window_fullscreen(cx: &mut App) -> bool {
     })
 }
 
-/// `(has_visible_panel_window, has_visible_dock_window)`.
-///
-/// The split is `CapWindowId::activates_dock()` (`windows.rs:1049-1060`): Main,
-/// Editor, Settings, ModeSelect, Onboarding (plus Upgrade/ScreenshotEditor,
-/// which this app has no equivalent of) activate the dock; the camera bubble,
-/// the recording bar, the target-select overlays and the teleprompter do not.
-///
-/// A window in the registry is on screen -- these are opened shown and removed
-/// when closed -- except the main one, which is hidden and shown in place, so
-/// that one is asked.
 fn visible_window_classes(cx: &mut App) -> (bool, bool) {
     let main = cx.global::<AppWindows>().main;
     let main_visible = main

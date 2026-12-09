@@ -1,19 +1,3 @@
-//! Machine-starvation sentinel for the engine suites.
-//!
-//! A test that measures wall-clock behaviour (real-time playback) can fail
-//! because the runner stopped scheduling the process, not because Cap is
-//! wrong. To tell the two apart from evidence rather than by guessing, every
-//! test process runs one high-priority thread that sleeps a fixed short
-//! interval and records how late it wakes. A wake gap of
-//! [`STARVATION_GAP_MS`] or more means the machine did not run the process
-//! for that long. The series is kept in memory for [`crate::report`] (per
-//! case) and appended to `<FRAMEEVER_VERIFY_REPORT_DIR>/sentinel-<pid>.log`, so a
-//! test killed by its timeout still leaves its evidence.
-//!
-//! Only classes that legitimately depend on wall-clock timing may be excused
-//! by starvation, and only after a retry (see `scripts/verify/retry.py`).
-//! Content, frame identity, export timestamps and sync never are.
-
 use std::{
     io::Write,
     sync::{Mutex, OnceLock},
@@ -62,7 +46,7 @@ fn state() -> &'static State {
             Some(file)
         });
         let _ = std::thread::Builder::new()
-            .name("cap-verify-sentinel".into())
+            .name("frameever-verify-sentinel".into())
             .spawn(move || run(log));
         state
     })

@@ -14,17 +14,17 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 #[cfg(windows)]
 fn default_input_dir() -> PathBuf {
-    std::env::temp_dir().join("cap-real-device-tests")
+    std::env::temp_dir().join("frameever-real-device-tests")
 }
 
 #[cfg(not(windows))]
 fn default_input_dir() -> PathBuf {
-    PathBuf::from("/tmp/cap-real-device-tests")
+    PathBuf::from("/tmp/frameever-real-device-tests")
 }
 
 #[derive(Parser)]
 #[command(name = "playback-test-runner")]
-#[command(about = "Run playback validation tests on existing Cap recordings")]
+#[command(about = "Run playback validation tests on existing FrameEver recordings")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,

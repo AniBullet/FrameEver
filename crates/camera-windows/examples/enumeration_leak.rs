@@ -1,13 +1,3 @@
-//! Repro for CapSoftware/Cap#2132: repeatedly enumerate cameras while
-//! watching threads, handles and private bytes of this process from outside
-//! (Process Explorer, or `Get-Process -Id <pid>` in a loop).
-//!
-//! Usage: enumeration_leak.exe [mf|ds|both|mf-formats|ds-formats|formats] [iterations] [sleep_ms]
-//!
-//! `mf` and `ds` isolate the Media Foundation and DirectShow halves of
-//! `get_devices()`; whichever mode grows is the leaking half. The printed
-//! per-enumeration wall time also rises as leaked threads and handles
-//! accumulate.
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {

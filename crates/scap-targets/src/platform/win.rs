@@ -84,7 +84,6 @@ fn hidden_as_own_window(hwnd: HWND, process_id: u32, current_process_id: u32) ->
 }
 
 static IGNORED_EXES: &[&str] = &[
-    // As it's a system webview it isn't owned by the Cap process.
     "webview2",
     "msedgewebview2",
     // Just make sure, lol

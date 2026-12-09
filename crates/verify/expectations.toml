@@ -321,10 +321,10 @@ link = "https://github.com/CapSoftware/Cap/actions/runs/38845236912"
 # arrives 70 to 82 ms after the new picture was presented (steady state 23 to
 # 31 ms after each present), and it already shows the next picture. Frame-level
 # logs (run 38745219281, macos-15: every SCK screen buffer with its
-# SCStreamFrameInfoStatus, every Cap send, every mux call) show 0 Complete
+# SCStreamFrameInfoStatus, every FrameEver send, every mux call) show 0 Complete
 # frames between the post-hold picture and the next one, and 1797 Complete
-# frames = 1797 Cap sends = 1797 mux calls: the picture never reaches Cap's
-# capture callback and Cap drops nothing. The stimulus presents through the
+# frames = 1797 FrameEver sends = 1797 mux calls: the picture never reaches FrameEver's
+# capture callback and FrameEver drops nothing. The stimulus presents through the
 # standard Core Animation path, so a user's first change after a static screen
 # is affected the same way: it is recorded ~50 to 80 ms late and anything
 # shown for less than that is lost. Whether a given post-hold picture is lost

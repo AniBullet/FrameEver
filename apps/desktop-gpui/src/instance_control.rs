@@ -1,4 +1,4 @@
-pub const PIDFILE_NAME: &str = "cap-gpui.pid";
+pub const PIDFILE_NAME: &str = "frameever-gpui.pid";
 pub const ENDPOINT_EXTENSION: &str = "ipc";
 
 const BUSY_QUERY: u32 = u32::MAX;

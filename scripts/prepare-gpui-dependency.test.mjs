@@ -21,7 +21,7 @@ const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const patchDirectory = "apps/desktop-gpui/patches";
 
 test("GPUI patches remain applicable after a Windows-style Git checkout", (t) => {
-	const fixture = mkdtempSync(path.join(tmpdir(), "cap-gpui-patch-checkout-"));
+	const fixture = mkdtempSync(path.join(tmpdir(), "frameever-gpui-patch-checkout-"));
 	t.after(() => rmSync(fixture, { recursive: true, force: true }));
 	const emptyConfig = path.join(fixture, "empty.gitconfig");
 	writeFileSync(emptyConfig, "");

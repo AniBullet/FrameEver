@@ -2787,7 +2787,7 @@ mod gpu_tests {
     #[test]
     #[ignore = "writes images; requires a working wgpu adapter"]
     fn keycap_gallery() {
-        let Some(dir) = std::env::var_os("CAP_KEYCAP_GALLERY") else {
+        let Some(dir) = std::env::var_os("FRAMEEVER_KEYCAP_GALLERY") else {
             return;
         };
         let size = XY::new(1920, 1080);
@@ -2842,10 +2842,10 @@ mod gpu_tests {
     #[test]
     #[ignore = "writes images; requires a working wgpu adapter"]
     fn key_track_frames() {
-        let Some(dir) = std::env::var_os("CAP_KEY_FRAMES") else {
+        let Some(dir) = std::env::var_os("FRAMEEVER_KEY_FRAMES") else {
             return;
         };
-        let range: Vec<f64> = std::env::var("CAP_KEY_RANGE")
+        let range: Vec<f64> = std::env::var("FRAMEEVER_KEY_RANGE")
             .unwrap_or_else(|_| "11.5,20".into())
             .split(',')
             .map(|value| value.parse().unwrap())
@@ -2854,7 +2854,7 @@ mod gpu_tests {
         let constants = constants(size);
         let frames = frames(size);
 
-        let (segments, keyboard) = match std::env::var_os("CAP_KEY_PROJECT") {
+        let (segments, keyboard) = match std::env::var_os("FRAMEEVER_KEY_PROJECT") {
             Some(config) => {
                 let saved: ProjectConfiguration =
                     serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
@@ -2921,7 +2921,7 @@ mod gpu_tests {
             );
             let mut image =
                 image::RgbaImage::from_pixel(size.x, 360, image::Rgba([126, 132, 148, 255]));
-            let band: usize = std::env::var("CAP_KEY_BAND")
+            let band: usize = std::env::var("FRAMEEVER_KEY_BAND")
                 .ok()
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(720);

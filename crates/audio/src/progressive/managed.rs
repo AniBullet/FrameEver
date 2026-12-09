@@ -220,7 +220,7 @@ impl ManagedProgressiveAudio {
         let worker_control = control.clone();
         let worker_pending = pending.clone();
         let join = std::thread::Builder::new()
-            .name("cap-managed-audio".into())
+            .name("frameever-managed-audio".into())
             .spawn(move || {
                 let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     decode(

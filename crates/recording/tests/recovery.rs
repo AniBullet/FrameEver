@@ -553,7 +553,7 @@ fn test_find_incomplete_preserves_failed_error_without_segments() {
     test_utils::init_tracing();
 
     let recordings_dir = TempDir::new().unwrap();
-    let project_path = recordings_dir.path().join("failed-start.cap");
+    let project_path = recordings_dir.path().join("failed-start.ever");
     std::fs::create_dir_all(&project_path).unwrap();
     let original_error =
         "RefreshShareableContent: The user declined TCCs for application, window, display capture";
@@ -742,7 +742,7 @@ fn test_recovery_error_types() {
     );
 
     let meta_save_error = RecoveryError::MetaSave {
-        path: PathBuf::from("project.cap/recording-meta.json"),
+        path: PathBuf::from("project.ever/recording-meta.json"),
         source: std::io::Error::from_raw_os_error(32),
     };
     let message = format!("{meta_save_error}");
@@ -1122,7 +1122,7 @@ fn test_status_transition_logic() {
 }
 
 #[test]
-#[ignore = "requires local cap-performance-fixtures checkout"]
+#[ignore = "requires local frameever-performance-fixtures checkout"]
 fn fixture_corruption_is_rejected_or_normalized_during_recovery() {
     test_utils::init_tracing();
 

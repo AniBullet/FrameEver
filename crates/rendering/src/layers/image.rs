@@ -1061,8 +1061,8 @@ mod tests {
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let directory =
-                std::env::temp_dir().join(format!("cap-image-test-{}-{id}", std::process::id()));
+            let directory = std::env::temp_dir()
+                .join(format!("frameever-image-test-{}-{id}", std::process::id()));
             std::fs::create_dir(&directory).unwrap();
             Self(directory)
         }

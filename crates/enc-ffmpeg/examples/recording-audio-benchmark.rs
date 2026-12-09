@@ -167,7 +167,7 @@ mod benchmark {
                 .unwrap_or_else(|| "synthetic".to_string())
         );
 
-        let dir = std::env::temp_dir().join("cap-recording-audio-benchmark");
+        let dir = std::env::temp_dir().join("frameever-recording-audio-benchmark");
         std::fs::create_dir_all(&dir).unwrap();
 
         let configs = [

@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn deleted_projects_are_not_recreated() {
         let (root, signature) = project();
-        let missing = root.path().join("deleted.cap");
+        let missing = root.path().join("deleted.ever");
         assert!(save_thumbnail(&missing, &signature, &frame()).is_err());
         assert!(!missing.exists());
     }

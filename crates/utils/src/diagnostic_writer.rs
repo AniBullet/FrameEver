@@ -170,9 +170,11 @@ mod tests {
     #[test]
     fn interrupted_record_does_not_corrupt_the_next_process_record() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cap-test.log.diagnostic-current.jsonl");
+        let path = dir
+            .path()
+            .join("frameever-test.log.diagnostic-current.jsonl");
         std::fs::write(&path, b"FRAMEEVER_DIAGNOSTIC {\"partial\":").unwrap();
-        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "cap-test.log");
+        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "frameever-test.log");
         writer
             .write_all(b"FRAMEEVER_DIAGNOSTIC {\"complete\":true}\n")
             .unwrap();
@@ -188,7 +190,7 @@ mod tests {
     #[test]
     fn rotation_bounds_storage_and_preserves_the_previous_file() {
         let dir = tempfile::tempdir().unwrap();
-        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "cap-test.log");
+        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "frameever-test.log");
         let mut record = RECORD_PREFIX.to_vec();
         record.extend(std::iter::repeat_n(
             b'x',
@@ -232,9 +234,11 @@ mod tests {
     #[test]
     fn unavailable_destination_disables_only_diagnostic_writes() {
         let dir = tempfile::tempdir().unwrap();
-        let blocked = dir.path().join("cap-test.log.diagnostic-current.jsonl");
+        let blocked = dir
+            .path()
+            .join("frameever-test.log.diagnostic-current.jsonl");
         std::fs::create_dir(&blocked).unwrap();
-        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "cap-test.log");
+        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "frameever-test.log");
         writer.write_all(b"FRAMEEVER_DIAGNOSTIC {}\n").unwrap();
         assert!(writer.journal.disabled);
         writer.write_all(b"ordinary log").unwrap();
@@ -250,10 +254,11 @@ mod tests {
         std::fs::write(&original, "preserve me").unwrap();
         std::os::unix::fs::symlink(
             &original,
-            dir.path().join("cap-test.log.diagnostic-current.jsonl"),
+            dir.path()
+                .join("frameever-test.log.diagnostic-current.jsonl"),
         )
         .unwrap();
-        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "cap-test.log");
+        let mut writer = DiagnosticWriter::new(Vec::new(), dir.path(), "frameever-test.log");
         writer.write_all(b"FRAMEEVER_DIAGNOSTIC {}\n").unwrap();
         assert!(writer.journal.disabled);
         assert_eq!(std::fs::read_to_string(original).unwrap(), "preserve me");

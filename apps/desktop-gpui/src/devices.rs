@@ -1,11 +1,3 @@
-//! Real device enumeration for the capture-target and device pickers.
-//!
-//! Everything here goes through the same crates the recorder uses
-//! (`frameever-camera`, `scap-targets`, and the Cap `cpal` fork) so the identities the
-//! UI hands back — camera `device_id`, microphone name, `DisplayId`, `WindowId`
-//! — are byte-identical to what `frameever-recording` expects to be given. Nothing is
-//! re-derived or prettified into a new identity space.
-
 use cpal::traits::{DeviceTrait, HostTrait};
 use scap_targets::{Display, DisplayId, Window, WindowId};
 

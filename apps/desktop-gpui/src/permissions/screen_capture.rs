@@ -86,7 +86,7 @@ fn spawn_validation() {
         return;
     }
     let spawned = std::thread::Builder::new()
-        .name("cap-screen-capture-check".into())
+        .name("frameever-screen-capture-check".into())
         .spawn(|| {
             let _reset = InFlightReset;
             validate();
@@ -141,7 +141,7 @@ fn query_displays(timeout: Duration) -> Option<usize> {
     }
     let (sender, receiver) = mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
-        .name("cap-screen-capture-query".into())
+        .name("frameever-screen-capture-query".into())
         .spawn(move || {
             struct AliveReset;
             impl Drop for AliveReset {

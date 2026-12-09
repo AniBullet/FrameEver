@@ -456,9 +456,6 @@ impl StudioRecordingMeta {
         self.is_audio_only() || self.is_blank()
     }
 
-    /// Notch captured with this recording. Every segment shares one display, so
-    /// the first segment speaks for all of them. `None` for recordings made
-    /// before Cap started capturing this, and for every non-macOS recording.
     pub fn display_notch(&self) -> Option<DisplayNotch> {
         match self {
             StudioRecordingMeta::SingleSegment { .. } => None,

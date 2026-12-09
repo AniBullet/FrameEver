@@ -1,6 +1,6 @@
 
 
-struct Cap {
+struct Keycap {
     rect: vec4<f32>,
     top_a: vec4<f32>,
     top_b: vec4<f32>,
@@ -17,7 +17,7 @@ struct Cap {
 };
 
 struct Uniforms {
-    caps: array<Cap, 16>,
+    caps: array<Keycap, 16>,
 
     info: vec4<f32>,
 };
@@ -108,7 +108,7 @@ fn desk_shadow(
 
 const HALO_REACH: f32 = 0.5;
 
-fn draw_sculpted(cap: Cap, p: vec2<f32>, shadow_strength: f32) -> vec4<f32> {
+fn draw_sculpted(cap: Keycap, p: vec2<f32>, shadow_strength: f32) -> vec4<f32> {
     let height = cap.rect.w;
     let radius = cap.shape.x;
     let depth = cap.shape.y;
@@ -180,7 +180,7 @@ fn draw_sculpted(cap: Cap, p: vec2<f32>, shadow_strength: f32) -> vec4<f32> {
     return over(out, paint(cap.border, border));
 }
 
-fn draw_cap(cap: Cap, p: vec2<f32>, shadow_strength: f32) -> vec4<f32> {
+fn draw_cap(cap: Keycap, p: vec2<f32>, shadow_strength: f32) -> vec4<f32> {
     if cap.motion.z > 0.5 {
         return draw_sculpted(cap, p, shadow_strength);
     }

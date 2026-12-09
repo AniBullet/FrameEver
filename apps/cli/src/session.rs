@@ -116,7 +116,7 @@ pub fn now_unix() -> Option<u64> {
 pub fn sessions_dir() -> Result<PathBuf, String> {
     dirs::home_dir()
         .ok_or_else(|| "Could not determine home directory".to_string())
-        .map(|home| home.join(".cap").join("sessions"))
+        .map(|home| home.join(".frameever").join("sessions"))
 }
 
 pub fn session_file(id: &str) -> Result<PathBuf, String> {

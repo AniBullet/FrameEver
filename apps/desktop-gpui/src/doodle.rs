@@ -1,13 +1,3 @@
-//! Hand-drawn doodles: the ink language of Cap's Chrome extension pages and
-//! the web recorder, drawn natively.
-//!
-//! The web version is inline SVG with round-capped strokes, a "boil" filter
-//! (`feTurbulence` -> `feDisplacementMap`, seed stepping through four values
-//! every 150ms) and `stroke-dashoffset` draw-on. Here the same path data is
-//! flattened once, displaced by four seeded noise fields up front, and each
-//! paint picks the variant for the current 150ms slot and trims every stroke
-//! by arc length for its draw-on progress.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;

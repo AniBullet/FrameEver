@@ -1739,8 +1739,6 @@ fn apply_camera_preview_to_project_config(
     true
 }
 
-/// `persist_instant_recording_meta` from the CLI, verbatim in behavior: without
-/// this pair of files the recording plays but no Cap surface lists it.
 fn persist_instant_meta(
     completed: &instant_recording::CompletedRecording,
     metadata_lock: &Mutex<()>,
@@ -2126,10 +2124,6 @@ async fn start_attempt(
     })
 }
 
-/// `window_exclusion::resolve_window_ids`: every on-screen window matching a
-/// configured exclusion rule, by id. Our own windows are excluded by window
-/// number in `begin_recording` before this runs; this resolves the
-/// user-configured (or default) rules -- other apps, other Cap installs.
 #[cfg(target_os = "macos")]
 fn resolve_excluded_window_ids(
     exclusions: &[crate::store::WindowExclusion],
@@ -2907,7 +2901,7 @@ mod tests {
 
     fn temp_project(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "cap-gpui-config-{tag}-{}-{:?}",
+            "frameever-gpui-config-{tag}-{}-{:?}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3373,7 +3367,7 @@ mod tests {
         assert!(delete_recording_directory(std::path::Path::new("/tmp/../etc")).is_err());
         assert!(
             delete_recording_directory(std::path::Path::new(
-                "/System/definitely-not-the-cap-library.cap"
+                "/System/definitely-not-the-frameever-library.ever"
             ))
             .is_err()
         );
@@ -3748,7 +3742,7 @@ mod studio_finalization_tests {
     }
 
     fn channel() -> (StudioFinalizationPublisher, StudioFinalization) {
-        StudioFinalization::channel(PathBuf::from("project.cap"), 42)
+        StudioFinalization::channel(PathBuf::from("project.ever"), 42)
     }
 
     fn completed_without_receipt(path: &str) -> studio_recording::CompletedRecording {
@@ -3778,7 +3772,7 @@ mod studio_finalization_tests {
         assert!(finalization.wait_for_capture().await);
         assert!(finalization.is_finalizing());
         assert!(finalization.wait().now_or_never().is_none());
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         finalization.wait().await.unwrap();
         assert!(!finalization.is_finalizing());
     }
@@ -3787,7 +3781,7 @@ mod studio_finalization_tests {
     async fn completion_before_subscription_is_retained_for_close_and_reopen() {
         let (publisher, finalization) = channel();
         publisher.capture_stopped();
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         drop(publisher);
         assert!(finalization.wait_for_capture().await);
         finalization.wait().await.unwrap();
@@ -3849,7 +3843,7 @@ mod studio_finalization_tests {
             let result = finish_after_capture_stop(async { (true, Ok(())) }, |()| async {
                 publisher.capture_stopped();
                 released.await.unwrap();
-                Ok(PathBuf::from("project.cap"))
+                Ok(PathBuf::from("project.ever"))
             })
             .await;
             publisher.complete(&result.1);
@@ -3860,7 +3854,7 @@ mod studio_finalization_tests {
         release.send(()).unwrap();
         let (stopped, result) = task.await.unwrap();
         assert!(stopped);
-        assert_eq!(result.unwrap(), PathBuf::from("project.cap"));
+        assert_eq!(result.unwrap(), PathBuf::from("project.ever"));
     }
 
     #[tokio::test]
@@ -3889,7 +3883,7 @@ mod studio_finalization_tests {
         publisher.capture_stopped();
         assert!(finalization.wait_for_capture().await);
         assert!(finalization.wait_for_preparing().now_or_never().is_none());
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         assert!(finalization.wait_for_preparing().await.is_none());
         finalization.wait().await.unwrap();
     }
@@ -3900,7 +3894,7 @@ mod studio_finalization_tests {
         publisher.capture_stopped();
         assert!(
             publisher
-                .claim_preparing(&completed_without_receipt("project.cap"))
+                .claim_preparing(&completed_without_receipt("project.ever"))
                 .is_none()
         );
         assert!(finalization.wait_for_preparing().await.is_none());
@@ -3918,7 +3912,7 @@ mod studio_finalization_tests {
         let (publisher, finalization) = channel();
         assert!(
             publisher
-                .claim_preparing_with(&completed_without_receipt("project.cap"), |_, _| panic!(
+                .claim_preparing_with(&completed_without_receipt("project.ever"), |_, _| panic!(
                     "Capture must be acknowledged before the receipt is claimed"
                 ),)
                 .is_none()
@@ -3936,7 +3930,7 @@ mod studio_finalization_tests {
         publisher.capture_stopped();
         assert!(
             publisher
-                .claim_preparing_with(&completed_without_receipt("other.cap"), |_, _| panic!(
+                .claim_preparing_with(&completed_without_receipt("other.ever"), |_, _| panic!(
                     "A different project cannot claim this publisher's receipt"
                 ),)
                 .is_none()
@@ -3944,7 +3938,7 @@ mod studio_finalization_tests {
         assert!(publisher.state.borrow().preparing_decided);
         assert!(finalization.wait_for_preparing().await.is_none());
         assert!(finalization.is_finalizing());
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         finalization.wait().await.unwrap();
     }
 
@@ -3956,7 +3950,7 @@ mod studio_finalization_tests {
         assert!(
             publisher
                 .claim_preparing_with(
-                    &completed_without_receipt("project.cap"),
+                    &completed_without_receipt("project.ever"),
                     |_, generation| {
                         observed_generation.set(Some(generation));
                         None
@@ -3969,21 +3963,21 @@ mod studio_finalization_tests {
         let cloned = publisher.clone();
         assert!(
             cloned
-                .claim_preparing_with(&completed_without_receipt("project.cap"), |_, _| panic!(
+                .claim_preparing_with(&completed_without_receipt("project.ever"), |_, _| panic!(
                     "A duplicate finalizer cannot claim a second receipt"
                 ),)
                 .is_none()
         );
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         assert!(
             cloned
-                .claim_preparing_with(&completed_without_receipt("project.cap"), |_, _| panic!(
+                .claim_preparing_with(&completed_without_receipt("project.ever"), |_, _| panic!(
                     "A completed finalizer cannot reopen preview admission"
                 ),)
                 .is_none()
         );
         assert_eq!(publisher.target.generation, 42);
-        assert_eq!(publisher.target.project_path, PathBuf::from("project.cap"));
+        assert_eq!(publisher.target.project_path, PathBuf::from("project.ever"));
         assert!(Arc::ptr_eq(&publisher.target, &cloned.target));
     }
 
@@ -3991,11 +3985,11 @@ mod studio_finalization_tests {
     fn completed_finalization_cannot_mint_a_late_preparing_job() {
         let (publisher, _) = channel();
         publisher.capture_stopped();
-        publisher.complete(&Ok(PathBuf::from("project.cap")));
+        publisher.complete(&Ok(PathBuf::from("project.ever")));
         assert!(!publisher.state.borrow().preparing_decided);
         assert!(
             publisher
-                .claim_preparing_with(&completed_without_receipt("project.cap"), |_, _| panic!(
+                .claim_preparing_with(&completed_without_receipt("project.ever"), |_, _| panic!(
                     "Completed finalization cannot claim a first late receipt"
                 ),)
                 .is_none()
@@ -4174,11 +4168,11 @@ mod windows_studio_stop_tests {
     async fn healthy_studio_stop_retains_existing_finalization() {
         let (acknowledged, result) =
             finish_after_capture_stop(async { (true, Ok(())) }, |_| async {
-                Ok(PathBuf::from("preserved.cap"))
+                Ok(PathBuf::from("preserved.ever"))
             })
             .await;
         assert!(acknowledged);
-        assert_eq!(result.unwrap(), PathBuf::from("preserved.cap"));
+        assert_eq!(result.unwrap(), PathBuf::from("preserved.ever"));
     }
 }
 

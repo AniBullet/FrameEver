@@ -1086,7 +1086,7 @@ fn scratch_root() -> PathBuf {
     std::env::var_os("FRAMEEVER_VERIFY_SCRATCH")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("cap-verify-crash")
+        .join("frameever-verify-crash")
 }
 
 fn fresh(dir: &Path) -> anyhow::Result<()> {

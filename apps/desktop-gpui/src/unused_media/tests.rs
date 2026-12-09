@@ -1302,9 +1302,9 @@ fn only_fixed_local_drives_have_a_recycle_bin() {
     assert!(has_recycle_bin(&verbatim), "{}", verbatim.display());
     for remote in [
         r"\\server\share\Project.cap\content\removed-media",
-        r"\\?\UNC\server\share\Project.cap",
-        r"\\.\pipe\Project.cap",
-        r"relative\Project.cap",
+        r"\\?\UNC\server\share\Project.ever",
+        r"\\.\pipe\Project.ever",
+        r"relative\Project.ever",
     ] {
         assert!(!has_recycle_bin(Path::new(remote)), "{remote}");
         assert!(move_to_trash(Path::new(remote)).is_err(), "{remote}");

@@ -283,7 +283,10 @@ impl AudioRenderer {
             // it, so timeline-positioned music is aligned to the same grid.
             let frame_start = self.elapsed_samples;
             let (written, mut buf) = self.render_timeline_frame_raw(samples, project, timeline)?;
-            let comparison = timeline.comparison.as_ref().filter(|track| track.is_engaged());
+            let comparison = timeline
+                .comparison
+                .as_ref()
+                .filter(|track| track.is_engaged());
             if let Some(track) = comparison {
                 apply_gain(&mut buf, track.main_gain());
             }
@@ -2338,7 +2341,7 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> StreamingAudioBuffer<T> {
         let (ready_tx, ready) = std::sync::mpsc::sync_channel(1);
         let state = timeline.clone();
         let worker = std::thread::Builder::new()
-            .name("cap-audio-stream".into())
+            .name("frameever-audio-stream".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let render_info =
@@ -2710,7 +2713,7 @@ fn spawn_progressive_render(
     ready_tx: std::sync::mpsc::Sender<()>,
 ) {
     let spawn_result = std::thread::Builder::new()
-        .name("cap-audio-prerender".into())
+        .name("frameever-audio-prerender".into())
         .spawn(move || {
             let render_start = std::time::Instant::now();
             let mut renderer = AudioRenderer::new(segments)

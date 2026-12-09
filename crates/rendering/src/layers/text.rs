@@ -1056,7 +1056,7 @@ mod gpu_tests {
         words.background_color = None;
         words.color = [0.1, 0.2, 0.9, 1.0];
         words.font_size = 14.0;
-        words.content = "Cap \u{1F4A5} \u{05E9}\u{05DC}\u{05D5}\u{05DD} wraps".to_string();
+        words.content = "FrameEver \u{1F4A5} \u{05E9}\u{05DC}\u{05D5}\u{05DD} wraps".to_string();
         let mut gradient = words.clone();
         gradient.bounds = [4.0, 34.0, 60.0, 60.0];
         gradient.gradient_color = Some([0.9, 0.1, 0.1, 1.0]);

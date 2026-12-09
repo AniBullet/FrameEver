@@ -1,2209 +1,757 @@
 {
 	"entries": [
 		{
-			"rule": "cap-extension",
-			"files": "^apps/cli/src/session\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^docs/upstream-sync/",
+			"reason": "The upstream-sync notes and the ADRs record how FrameEver forked from Cap, so they name Cap, CapSoftware/Cap and the cloud features that were removed"
 		},
 		{
-			"rule": "cap-extension",
-			"files": "^apps/cli/tests/cli\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^docs/adr/",
+			"reason": "The upstream-sync notes and the ADRs record how FrameEver forked from Cap, so they name Cap, CapSoftware/Cap and the cloud features that were removed"
 		},
 		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/converter/src/i18n\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/converter/src/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/automation/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/deeplink\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/editor_clips\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/editor_preparing\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/editor_sidebar\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/editor_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/import\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/library\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/screenshot\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/single_instance\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/transcription\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/transcription/verify_tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/tray\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/ui/text_input\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/src/unused_media/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/cli-install/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/converter/src/transfer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/converter/tests/convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/editor/src/completed_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/editor/src/editor_instance\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/editor/src/preparing_playback\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/editor/src/thumbnail\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/export/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/export/tests/gif_cancellation\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/project/tests/metadata_paths\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/examples/vt-hwframe-real-capture-check\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/instant_recording/completion\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/recovery/preparing_canonical_probe\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/recovery/preparing_observer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/recovery/retirement\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/studio_recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/track_heal\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/tests/hardware_instant_recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/tests/hardware_studio_recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/tests/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/test/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/utils/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/utils/src/storage\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/verify/src/fixture\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/verify/tests/captions\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/verify/tests/chaos_support/actors\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/verify/tests/chaos_support/project\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/verify/tests/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/adr/0005-product-name-frameever\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/adr/0006-one-project-model-in-a-storage-folder\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/design/surfaces/converter\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/design/surfaces/editor\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/design/surfaces/input-display\\.css$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/design/surfaces/installer\\.css$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/upstream-sync/2x-feature-audit\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^scripts/fe\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^scripts/fe\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^AGENTS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-name",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^CONTRIBUTING\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-name",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^GLOSSARY\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-name",
-			"files": "^README\\.en\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/cli/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/cli/src/selftest/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/Cargo\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/build\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/converter/src/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/dev\\.sh$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/examples/audio-readiness-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/native/exception_guard\\.m$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/packaging/windows/installer-hooks\\.nsh$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_clips\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_edits\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_preparing/audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_sidebar\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/editor_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/feeds\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/import\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/installer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/instance_control\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/library\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/main_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/menus\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/mode_select_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/permissions\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/permissions/screen_capture\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/platform\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/platform/macos_exception_guard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/platform/macos_occlusion\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/platform/windows/url_scheme\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/settings_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/single_instance\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/store\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/theme\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/transcription\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/tray\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/tray/windows\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/ui/button\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/ui/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/ui/surface\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/src/ui/text_input\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/audio/src/progressive\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/audio/src/progressive/managed\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-directshow/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-effects/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-effects/src/segmentation\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-effects/src/vision\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-mediafoundation/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-windows/examples/enumeration_leak\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/camera-windows/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/cli-install/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/converter/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/converter/src/settings\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/converter/tests/convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/editor/src/audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/editor/src/audio_output\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/editor/src/export_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/editor/src/playback\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/editor/src/preparing_audio/output\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/enc-avfoundation/src/mp4\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/enc-ffmpeg/examples/recording-audio-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/enc-ffmpeg/src/mux/ogg\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/enc-ffmpeg/src/relocatable_source\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/export/src/estimates\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/export/src/mp4\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/muxer/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/project/src/late_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/examples/camera-writer-repro\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/examples/playback-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/examples/real-device-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/examples/synthetic-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/src/output_pipeline/macos_frame_convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/src/output_pipeline/oop_muxer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/src/recovery/preparing_canonical_probe\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/src/track_heal\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/recording/tests/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/render-farm/src/video\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/assets/fonts/overlay/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/src/decoder/model/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/src/layers/image\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/src/layers/keyboard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rendering/tests/iosurface-source-lifetime\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/rnnoise/build\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/matrix/runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/results/types\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/av_alignment\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/av_step\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/drift\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/encoding\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/kill9\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/performance\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/playback\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/test/src/suites/sync\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/utils/src/brand\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/utils/src/diagnostic_writer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/utils/src/operation_diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify-expect/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify-expect/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/investigations/instant-system-audio\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/src/oracle\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/src/sentinel\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/tests/chaos_support/harness\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/tests/common/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/tests/crash\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/verify/tests/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/video-decode/src/scripted\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/adr/0005-product-name-frameever\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/adr/0008-windows-first-macos-kept-no-linux\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/agents/issue-tracker\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/camera-teleprompter\\.html$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/camera-teleprompter\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/converter\\.css$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/converter\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/editor\\.css$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/editor\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/design/surfaces/installer\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/build-gpui-binary\\.sh$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/fe\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/generate-background-thumbnails\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/prepare-gpui-dependency\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/repo-invariants\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/verify/baseline-na\\.tsv$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/verify/perf-ab\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/verify/retry\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^AGENTS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^CONTRIBUTING\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^GLOSSARY\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^README\\.en\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-upstream",
-			"files": "^README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^apps/desktop-gpui/src/settings_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/camera-directshow/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/camera-mediafoundation/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/camera-windows/examples/enumeration_leak\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/camera-windows/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/enc-ffmpeg/src/mux/ogg\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/rendering/assets/fonts/overlay/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/rendering/src/decoder/model/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/verify-expect/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/verify/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/verify/investigations/instant-system-audio\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^docs/agents/issue-tracker\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^docs/design/surfaces/installer\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^scripts/benchmark-instant-audio\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^scripts/fe\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^scripts/repo-invariants\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^AGENTS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^BUILD\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^CHANGELOG\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^CONTRIBUTING\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^GLOSSARY\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^LICENSE$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^README\\.en\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/cli/src/selftest/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/converter/Cargo\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/converter/src/i18n\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/converter/src/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/packaging/windows/installer-hooks\\.nsh$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/caption_export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/deeplink\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/devices\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/doodle\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/editor_edits\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/editor_sidebar\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/editor_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/i18n/zh_cn/onboarding\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/i18n/zh_cn/settings\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/i18n/zh_cn/system\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/library\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/main_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/media_access\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/menus\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/onboarding_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/onboarding_window/stage\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/onboarding_window/steps\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/permission_guide\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/platform\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/platform/macos_exception_guard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/platform/windows/url_scheme\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/presets\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/settings_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/single_instance\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/store\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/src/target_thumbnails\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/tauri\\.conf\\.json$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/audio/src/latency\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/camera-directshow/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/camera-mediafoundation/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/camera-windows/examples/enumeration_leak\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/camera-windows/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/camera/src/macos\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/cli-install/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/converter/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/converter/src/settings\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/converter/tests/convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/cursor-info/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/d3d-adapter/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/editor/PLAYBACK-BENCHMARKS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/enc-ffmpeg/src/mux/ogg\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/enc-ffmpeg/src/remux\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/export/EXPORT-BENCHMARKS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/export/examples/export-benchmark-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/export/tests/export_benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/export/tests/long_video_export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/project/src/meta\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/BENCHMARKS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/camera-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/cpu-profile-test\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/encoding-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/instant-mode-profile\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/memory-leak-detector\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/memory-stress-test\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/playback-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/quality-comparison\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/real-device-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/examples/recording-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/src/output_pipeline/core\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/src/recovery/needs_remux_tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/recording/tests/hardware_compat\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/render-farm/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/assets/fonts/overlay/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/camera3d\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/decoder/model/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/layers/captions\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/layers/text\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rendering/src/shaders/keycap\\.wgsl$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/rnnoise/vendor/src/denoise\\.c$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/scap-targets/src/platform/win\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/scap-targets/tests/windows_targets\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/test/Cargo\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/test/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/timestamp/src/master_clock\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/utils/src/export_resources\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify-expect/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify-stimulus/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/expectations\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/investigations/instant-system-audio\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/src/report\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/src/sched_windows\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/src/sentinel\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/src/stimulus\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/tests/chaos_support/actors\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/tests/chaos_support/record\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/tests/playback\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/verify/tests/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0001-gpui-app-replaces-tauri\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0005-product-name-frameever\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0006-one-project-model-in-a-storage-folder\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0007-upstream-is-a-reference\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0010-gpui-from-gpui-pre-with-gpui-kit\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/adr/0012-no-meetings\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^docs/agents/issue-tracker\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/area-picker\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/camera-teleprompter\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/converter\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/installer\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/onboarding\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/recording-controls\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/result-card\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/settings\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/design/surfaces/tray\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^docs/i18n\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Project docs state the AGPL attribution to Cap, the read-only upstream rule and the converter for older data, which all need the name"
 		},
 		{
-			"rule": "cap-word",
-			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/upstream-sync/2x-feature-audit\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/upstream-sync/HANDOFF\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^licenses/LICENSE-MIT$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/av-sync/av-sync-stimulus\\.html$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/bundle-gpui\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/fe\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/fe\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/repo-invariants\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/run-gpui-build\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/verify/suites\\.json$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^AGENTS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^CHANGELOG\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "The changelog is history: it says which Cap features and cloud code each past version removed"
 		},
 		{
-			"rule": "cloud-share",
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
 			"files": "^LICENSE$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/tests/cli\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/automation/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/editor_export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/editor_sidebar\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/main_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/platform\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/screenshot_layout\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/settings_pages\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/store\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/teleprompter_window/model\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/automation/src/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/automation/src/types\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/converter/src/settings\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/converter/tests/convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/project/src/meta\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/rendering/src/cursor_interpolation/trailing\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/adr/0002-local-only-no-cloud\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/design/surfaces/area-picker\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/design/surfaces/screenshot-editor\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^\\.github/workflows/release\\.yml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^AGENTS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^CHANGELOG\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^Cargo\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/skill/frameever/SKILL\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/automation\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/doctor\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/tests/cli\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/assets/icons/LICENSE-lucide\\.txt$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/assets/icons/sources\\.json$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/assets/icons/upload\\.svg$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/examples/camera-preview-convert-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/patches/gpui-pre-windows\\.patch$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/assets\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/automation/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/camera_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/editor_export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/editor_window\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/i18n/zh_cn/onboarding\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/library\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/onboarding_window/steps\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/screenshot_layout\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/store\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/automation/src/types\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/camera-effects/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/enc-ffmpeg/src/video/h264\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/enc-ffmpeg/src/video/videotoolbox_hw\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/project/src/meta\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/output_pipeline/win\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/output_pipeline/win_segmented_camera\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/render-farm/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/background\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/camera\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/camera3d\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/display\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/image\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/yuv_converter\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/verify-expect/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^docs/adr/0002-local-only-no-cloud\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
+			"reason": "Licence texts and the copyright line credit Cap under AGPL-3.0"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^licenses/",
+			"reason": "Licence texts and the copyright line credit Cap under AGPL-3.0"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^apps/desktop-gpui/tauri\\.conf\\.json$",
+			"reason": "Licence texts and the copyright line credit Cap under AGPL-3.0"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^apps/desktop-gpui/src/settings_window\\.rs$",
+			"reason": "The About page says \"Based on Cap (AGPL-3.0)\" and links the Cap repository as the licence requires"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^apps/desktop-gpui/src/i18n/zh_cn/settings\\.rs$",
+			"reason": "The About page says \"Based on Cap (AGPL-3.0)\" and links the Cap repository as the licence requires"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^docs/design/surfaces/settings\\.js$",
+			"reason": "The About page says \"Based on Cap (AGPL-3.0)\" and links the Cap repository as the licence requires"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^crates/rendering/assets/fonts/overlay/README\\.md$",
+			"reason": "Links to upstream pull requests and CI runs that explain an expected result, and the source of bundled fonts"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^crates/rendering/src/decoder/model/expectations\\.toml$",
+			"reason": "Links to upstream pull requests and CI runs that explain an expected result, and the source of bundled fonts"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^crates/verify/expectations\\.toml$",
+			"reason": "Links to upstream pull requests and CI runs that explain an expected result, and the source of bundled fonts"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^crates/verify/investigations/instant-system-audio\\.md$",
+			"reason": "Links to upstream pull requests and CI runs that explain an expected result, and the source of bundled fonts"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^crates/converter/",
+			"reason": "FrameEver Converter reads Cap and Cap-aniBullet 2.x data, so it names their folders, files, settings and share-link env vars"
+		},
+		{
+			"rules": [
+				"cap-name",
+				"cap-word",
+				"cap-upstream",
+				"cap-extension",
+				"cloud-upload",
+				"cloud-share",
+				"cap-file"
+			],
+			"files": "^apps/desktop-gpui/converter/",
+			"reason": "FrameEver Converter reads Cap and Cap-aniBullet 2.x data, so it names their folders, files, settings and share-link env vars"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-extension"
+			],
+			"files": "^docs/design/surfaces/converter\\.(js|css)$",
+			"reason": "Design pages for the converter and the onboarding FAQ about moving from Cap"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-extension"
+			],
 			"files": "^docs/design/surfaces/onboarding\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Design pages for the converter and the onboarding FAQ about moving from Cap"
 		},
 		{
-			"rule": "cloud-upload",
+			"rules": [
+				"cap-word"
+			],
+			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
+			"text": "Cap( or|-aniBullet)",
+			"reason": "The notice shown for a Cap project and the onboarding answer both send people to FrameEver Converter"
+		},
+		{
+			"rules": [
+				"cap-word"
+			],
+			"files": "^apps/desktop-gpui/src/i18n/zh_cn/(system|onboarding)\\.rs$",
+			"text": "Cap( or|-aniBullet)",
+			"reason": "The notice shown for a Cap project and the onboarding answer both send people to FrameEver Converter"
+		},
+		{
+			"rules": [
+				"cap-word"
+			],
+			"files": "^apps/desktop-gpui/src/onboarding_window/steps\\.rs$",
+			"text": "Cap( or|-aniBullet)",
+			"reason": "The notice shown for a Cap project and the onboarding answer both send people to FrameEver Converter"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^scripts/fe\\.mjs$",
+			"reason": "The upstream remote guard refuses pushes to CapSoftware/Cap, the lint is named Cap leftovers and the converter fixture fakes a 2.x install"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^scripts/fe\\.test\\.mjs$",
+			"reason": "The upstream remote guard refuses pushes to CapSoftware/Cap, the lint is named Cap leftovers and the converter fixture fakes a 2.x install"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^scripts/repo-invariants\\.test\\.mjs$",
+			"reason": "The upstream remote guard refuses pushes to CapSoftware/Cap, the lint is named Cap leftovers and the converter fixture fakes a 2.x install"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^scripts/fe\\.mjs$",
+			"reason": "The converter fixture and a packaging test use .cap project folders"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^scripts/fe\\.test\\.mjs$",
+			"reason": "The converter fixture and a packaging test use .cap project folders"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-extension"
+			],
+			"files": "^apps/desktop-gpui/packaging/windows/installer-hooks\\.nsh$",
+			"reason": "The installer closes and deletes the cap-gpui, cap-exporter, cap-cli and cap-muxer executables that older installs left behind"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-extension"
+			],
+			"files": "^apps/desktop-gpui/README\\.md$",
+			"reason": "The installer closes and deletes the cap-gpui, cap-exporter, cap-cli and cap-muxer executables that older installs left behind"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-extension"
+			],
+			"files": "^crates/cli-install/src/lib\\.rs$",
+			"reason": "A shim written by an older install points at cap-cli, and install must recognise it as ours instead of refusing to replace it"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name"
+			],
+			"files": "^apps/desktop-gpui/src/platform/windows/url_scheme\\.rs$",
+			"reason": "Tests that the URL scheme handler of an older Cap install is recognised"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name"
+			],
+			"files": "^apps/desktop-gpui/src/single_instance\\.rs$",
+			"text": "Cap\\.exe|cap-cli|cap-desktop://",
+			"reason": "Tests that processes and deep links of an older Cap install are not mistaken for ours"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^crates/utils/src/brand\\.rs$",
+			"reason": "Tests that the cap-desktop:// scheme is not treated as ours"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^apps/desktop-gpui/src/diagnostics\\.rs$",
+			"reason": "Diagnostic reports written by older versions are named cap-diagnostic-*.json and are still pruned with the new ones"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^apps/cli/tests/cli\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^apps/desktop-gpui/src/library\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^apps/desktop-gpui/src/unused_media/tests\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^crates/utils/src/storage\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^crates/project/tests/metadata_paths\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^crates/recording/src/diagnostics\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension",
+				"cap-name"
+			],
+			"files": "^crates/recording/src/recovery/preparing_canonical_probe\\.rs$",
+			"reason": "Names of fixture folders on the owner's disk (replay-2h.cap, reference-recording.cap, cap-performance-fixtures); renaming them would break the manual probes"
+		},
+		{
+			"rules": [
+				"cap-extension",
+				"cap-name"
+			],
+			"files": "^crates/recording/tests/recovery\\.rs$",
+			"reason": "Names of fixture folders on the owner's disk (replay-2h.cap, reference-recording.cap, cap-performance-fixtures); renaming them would break the manual probes"
+		},
+		{
+			"rules": [
+				"cap-extension",
+				"cap-name"
+			],
+			"files": "^crates/test/src/main\\.rs$",
+			"reason": "Names of fixture folders on the owner's disk (replay-2h.cap, reference-recording.cap, cap-performance-fixtures); renaming them would break the manual probes"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^crates/recording/src/track_heal\\.rs$",
+			"reason": "A log line captured from an older build is the fixture of a parser test"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cloud-share",
+				"cloud-upload"
+			],
+			"files": "^crates/project/src/meta\\.rs$",
+			"reason": "Fixtures of metadata written by Cap and by older versions, with the retired sharing and upload fields, prove they still load"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cloud-share",
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/store\\.rs$",
+			"reason": "Loading old settings drops retired upload, webhook and organization rules and keeps the example words older versions saved"
+		},
+		{
+			"rules": [
+				"cloud-share",
+				"cloud-upload"
+			],
+			"files": "^crates/automation/src/(types|tests)\\.rs$",
+			"reason": "Rules saved by older versions may hold upload, webhook and organization entries; loading them drops those and the tests prove it"
+		},
+		{
+			"rules": [
+				"cloud-share",
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/automation/tests\\.rs$",
+			"reason": "Rules saved by older versions may hold upload, webhook and organization entries; loading them drops those and the tests prove it"
+		},
+		{
+			"rules": [
+				"cloud-share",
+				"cloud-upload"
+			],
+			"files": "^apps/cli/src/automation\\.rs$",
+			"reason": "Rules saved by older versions may hold upload, webhook and organization entries; loading them drops those and the tests prove it"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/cli/src/export\\.rs$",
+			"reason": "Audio intent files from older versions are still named tauri-upload.json and instant-upload.json, and export reads them"
+		},
+		{
+			"rules": [
+				"cloud-upload",
+				"cloud-share"
+			],
+			"files": "^apps/cli/tests/cli\\.rs$",
+			"reason": "A test that CLI help and output contain no upload, sharing or account words"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/recording\\.rs$",
+			"reason": "A test that an upload field written by an older version is dropped when metadata is saved"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/i18n/zh_cn/onboarding\\.rs$",
+			"reason": "Privacy copy that tells people nothing is uploaded"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/onboarding_window/steps\\.rs$",
+			"reason": "Privacy copy that tells people nothing is uploaded"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^docs/design/surfaces/onboarding\\.js$",
+			"reason": "Privacy copy that tells people nothing is uploaded"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
 			"files": "^docs/design/surfaces/result-card\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"reason": "Privacy copy that tells people nothing is uploaded"
 		},
 		{
-			"rule": "cloud-upload",
-			"files": "^docs/design/surfaces/screenshot-editor\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/assets/icons/",
+			"text": "upload|Lucide|lucide",
+			"reason": "The Lucide upload icon marks the export destination, it is not a cloud upload"
 		},
 		{
-			"rule": "cloud-upload",
-			"files": "^docs/design/surfaces/tray\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/assets\\.rs$",
+			"text": "upload|Lucide|lucide",
+			"reason": "The Lucide upload icon marks the export destination, it is not a cloud upload"
 		},
 		{
-			"rule": "cloud-upload",
-			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/editor_export\\.rs$",
+			"text": "upload|Lucide|lucide",
+			"reason": "The Lucide upload icon marks the export destination, it is not a cloud upload"
 		},
 		{
-			"rule": "cloud-upload",
-			"files": "^docs/upstream-sync/HANDOFF\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/editor_window\\.rs$",
+			"text": "upload|Lucide|lucide",
+			"reason": "The Lucide upload icon marks the export destination, it is not a cloud upload"
 		},
 		{
-			"rule": "cloud-upload",
-			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^crates/rendering/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^crates/camera-effects/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^crates/enc-ffmpeg/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^crates/recording/src/output_pipeline/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/camera_window\\.rs$",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/src/library\\.rs$",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/examples/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^apps/desktop-gpui/patches/",
+			"reason": "Uploading a frame or buffer to the GPU, not a network upload"
+		},
+		{
+			"rules": [
+				"cloud-upload"
+			],
+			"files": "^\\.github/workflows/",
+			"reason": "actions/upload-artifact keeps CI build outputs"
+		},
+		{
+			"rules": [
+				"cloud-share"
+			],
+			"files": "^crates/rendering/src/cursor_interpolation/trailing\\.rs$",
+			"reason": "A cursor smoothing parameter named sharing, unrelated to share links"
+		},
+		{
+			"rules": [
+				"cap-word"
+			],
+			"files": "^apps/desktop-gpui/src/library\\.rs$",
+			"reason": "Recordings made by Cap are named with a Cap prefix, and the library strips that prefix when it shows the name"
+		},
+		{
+			"rules": [
+				"cloud-share"
+			],
+			"files": "^apps/desktop-gpui/src/editor_export\\.rs$",
+			"text": "organization_id",
+			"reason": "A test that export settings saved by an older version, with an organization_id key, still load"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^docs/design/surfaces/(camera-teleprompter|editor)\\.(html|js|css)$",
+			"reason": "cap-line, cap-style and cap-select are caption hooks in the design pages, not Cap"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
+			"files": "^docs/design/surfaces/(editor\\.js|input-display\\.css|installer\\.css)$",
+			"reason": "A .cap class or data attribute for a key cap or caption in the design pages"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name",
+				"cap-upstream"
+			],
+			"files": "^docs/design/surfaces/(area-picker|camera-teleprompter|installer|recording-controls|result-card|tray)\\.js$",
+			"reason": "Design pages cite the upstream Cap commit each surface was compared with, upstream being a read-only reference"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^apps/desktop-gpui/Cargo\\.toml$",
+			"reason": "A dependency comment about the cap-exporter process protocol of upstream"
+		},
+		{
+			"rules": [
+				"cap-word"
+			],
+			"files": "^crates/rnnoise/vendor/",
+			"reason": "Vendored C code where Cap is an English verb"
+		},
+		{
+			"rules": [
+				"cap-word",
+				"cap-name"
+			],
+			"files": "^scripts/verify/(baseline-na\\.tsv|suites\\.json)$",
+			"reason": "cap-v0.6.0 names the upstream build that verify compares against"
+		},
+		{
+			"rules": [
+				"cap-name"
+			],
+			"files": "^crates/test/src/results/types\\.rs$",
+			"reason": "Result files saved by older versions use the cap_version key and still load through an alias"
 		}
 	]
 }

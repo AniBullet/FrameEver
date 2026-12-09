@@ -1919,11 +1919,11 @@ mod tests {
             .iter()
             .map(|path| Arc::new(AudioData::from_file(path).unwrap()))
             .collect::<Vec<_>>();
-        let iterations = std::env::var("CAP_AUDIO_FUZZ_ITERATIONS")
+        let iterations = std::env::var("FRAMEEVER_AUDIO_FUZZ_ITERATIONS")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(12u64);
-        let mut state = std::env::var("CAP_AUDIO_FUZZ_SEED")
+        let mut state = std::env::var("FRAMEEVER_AUDIO_FUZZ_SEED")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(0x9e37_79b9_7f4a_7c15u64);

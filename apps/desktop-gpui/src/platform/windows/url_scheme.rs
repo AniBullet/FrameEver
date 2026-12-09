@@ -8,7 +8,7 @@ pub(super) fn install() {
         return;
     }
     std::thread::Builder::new()
-        .name("cap-url-scheme".into())
+        .name("frameever-url-scheme".into())
         .spawn(move || {
             if let Err(error) = claim_url_scheme(crate::brand::URL_SCHEME, &executable) {
                 tracing::warn!(%error, "could not register the app link handler");

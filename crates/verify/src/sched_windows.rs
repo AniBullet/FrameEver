@@ -1,12 +1,3 @@
-//! Real-time scheduling for the verification suite's input sources, Windows.
-//!
-//! The same interface as the macOS module. Windows has no time-constraint
-//! policy: an input thread asks for `THREAD_PRIORITY_TIME_CRITICAL` (the top
-//! of its process's priority class, where audio and capture callbacks run)
-//! and a 1 ms system timer resolution, and the priority is read back. Host
-//! ticks are QueryPerformanceCounter ticks, the clock Cap stamps Windows
-//! capture with (`Timestamp::PerformanceCounter`).
-
 use serde::{Deserialize, Serialize};
 
 /// Milliseconds.

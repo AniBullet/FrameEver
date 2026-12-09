@@ -2929,7 +2929,7 @@ mod initial_clip_configuration_tests {
     #[test]
     fn calibration_projection_preserves_store_location_confidence_and_cast_order_without_writes() {
         let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("recordings/test.cap");
+        let project = directory.path().join("recordings/test.ever");
         std::fs::create_dir_all(&project).unwrap();
         let config = project.join("project-config.json");
         std::fs::write(&config, b"untouched config sentinel").unwrap();
@@ -2968,7 +2968,7 @@ mod initial_clip_configuration_tests {
     #[test]
     fn missing_store_invalid_store_and_missing_device_ids_keep_uncalibrated_offsets() {
         let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("recordings/test.cap");
+        let project = directory.path().join("recordings/test.ever");
         assert_bits(&initial_clip_configuration(&project, &metadata(true)), 0.0);
         assert!(!directory.path().join("sync_calibrations.json").exists());
         std::fs::write(

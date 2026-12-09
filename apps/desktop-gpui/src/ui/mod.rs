@@ -1,39 +1,3 @@
-//! The shared component library.
-//!
-//! Every window in this app was hand-rolling its own buttons, toggles, selects,
-//! sliders and cards. The Tauri app does not: Tauri `ui-solid/src/Button.tsx`,
-//! `components/Toggle.tsx` and `routes/editor/ui.tsx` are imported by the
-//! editor, the settings pages, the teleprompter, the main window and the
-//! screenshot editor alike. This module is that set, transcribed once.
-//!
-//! ## How a component is themed
-//!
-//! `theme.css` re-skins controls per window through attribute selectors --
-//! `[data-macos-native-material="settings"] .cap-toggle { background:
-//! var(--macos-settings-control-fill) }` and friends. There is no general
-//! mechanism here to match it, because the remaps are not general: only three
-//! surfaces exist in the shipping CSS and each one re-points a specific,
-//! enumerable list of properties. So every component carries **named
-//! constructors, one per surface**, and the quoted CSS rule lives in the
-//! constructor:
-//!
-//! | constructor | window | token set |
-//! |---|---|---|
-//! | `::body(theme, ..)` | main window | Radix, with `Theme::body_*`'s panel-material remaps |
-//! | `::settings(theme, ..)` | settings | `--macos-settings-*` (`Theme::settings_*`) |
-//! | `::glass(theme, ..)` | teleprompter | bare glass: `gray-12` at 5/7/8/10 % |
-//! | `::plain(theme, ..)` | editor, mode select | Radix, no material |
-//!
-//! A call site that needs a colour no surface provides sets it explicitly --
-//! the builders all expose the individual colours -- so consolidation never
-//! costs fidelity.
-//!
-//! ## Event handlers
-//!
-//! Handlers are `impl Fn(&ClickEvent, &mut Window, &mut App)`, which is exactly
-//! what `cx.listener(..)` produces for any window type. Components are
-//! therefore window-agnostic without a generic parameter.
-
 mod button;
 mod collapsible;
 mod color_picker;

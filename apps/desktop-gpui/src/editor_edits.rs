@@ -720,7 +720,6 @@ impl TrackSegmentOps for CaptionTrackSegment {
     fn set_end(&mut self, value: f64) {
         self.end = value;
     }
-    /// `id: \`cap-split-${Date.now()}-${random}\`` (`ED/context.ts:1023`).
     fn split_tail(&self, at: f64) -> Self {
         let mut tail = self.clone();
         tail.start = self.start + at;
@@ -2157,15 +2156,6 @@ pub fn ensure_timeline(project: &mut ProjectConfiguration, clip_display_duration
 // The clip track
 // ---------------------------------------------------------------------------
 
-/// `minRecordedDuration` (`TL/ClipTrack.tsx:1141-1152`), identical on both
-/// handles, in the **recording** domain so the pixel and transition terms are
-/// scaled by `timescale`. Deliberate deviation from the source's
-/// `max(1s, 100px)`: at fit-to-window zoom the 100px term alone forbids
-/// trimming below several seconds, and Cap's own Clips feature emits
-/// sub-second segments -- so the floor here is a tenth of a second plus a
-/// 20px grabbability floor (a 20px box is still fully covered by its
-/// handles). The transition term is a correctness constraint -- a crossfade
-/// needs twice its duration of material -- and stays.
 pub fn clip_min_recorded_duration(
     timeline: &TimelineConfiguration,
     index: usize,

@@ -1,4 +1,4 @@
-# Cap Recording Performance Findings
+# FrameEver Recording Performance Findings
 
 > **SELF-HEALING DOCUMENT**: This file is designed to maintain complete context for recording performance work. After any work session, UPDATE this file with your findings before ending.
 
@@ -509,7 +509,7 @@ The saving exceeds the removed memcpy alone because VideoToolbox's own software-
 - 5120x1440 ultrawide display (real hardware test): hw init correctly refuses (VT cannot encode >4096-wide H.264 at all — that display already used libx264 before this change), full fallback chain intact.
 - `cinder test -p frameever-recording` (358 tests incl. real hardware instant + studio recordings) and `-p frameever-enc-ffmpeg` (52) all pass.
 - `leaks --atExit` over ~2000 wrap/encode cycles: 0 leaks.
-- `cinder check --all-targets` on frameever-enc-ffmpeg + frameever-recording, `cap-desktop`, and the desktop-gpui workspace all compile.
+- `cinder check --all-targets` on frameever-enc-ffmpeg + frameever-recording, `frameever-desktop`, and the desktop-gpui workspace all compile.
 
 **Notes**:
 - The camera fragmented muxer (unreachable in production: a live camera forces the AVFoundation muxer) and the OOP muxer keep the software path; both are candidates for the same treatment if they ever ship.

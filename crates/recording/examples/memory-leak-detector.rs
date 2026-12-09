@@ -178,7 +178,7 @@ async fn run_memory_test(
     fragmented: bool,
     use_oop_muxer: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    println!("=== Cap Memory Leak Detector ===\n");
+    println!("=== FrameEver Memory Leak Detector ===\n");
     println!("Configuration:");
     println!("  Duration: {duration_secs}s");
     println!("  Camera: {include_camera}");
@@ -606,7 +606,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         }
         _ => {
-            println!("Cap Memory Leak Detector");
+            println!("FrameEver Memory Leak Detector");
             println!();
             println!("Usage: memory-leak-detector [OPTIONS]");
             println!();

@@ -57,9 +57,6 @@ pub struct CaseResult {
     pub outcome: String,
 }
 
-/// Classes that measure wall-clock behaviour of the runner as much as of Cap
-/// (real-time playback delivering fewer frames than it should). Only these
-/// may become inconclusive, and only under proven starvation.
 const WALL_CLOCK_CLASSES: &[&str] = &["dropped"];
 
 /// Set by scripts/verify/retry.py when it reruns a test once.

@@ -81,9 +81,6 @@ struct LoadedScreenshot {
 const CHECKER_TILE: u32 = 240;
 const CHECKER_CELL: u32 = 10;
 
-/// The `.ever` bundle a screenshot path belongs to: the directory itself, or
-/// the parent of `original.png` -- `create_standalone_instance`'s cap_dir
-/// resolution (`screenshot_editor.rs:205-215` over there).
 pub fn resolve_bundle(path: &Path) -> Option<PathBuf> {
     let is_bundle = |path: &Path| {
         path.extension()
@@ -831,8 +828,7 @@ enum ExportDestination {
 }
 
 /// `exportStatus` (`useScreenshotExport.ts`), which is what the Share button's
-/// tooltip reads. Copy and Save walk Rendering -> Encoding; only the share
-/// flow reaches Uploading.
+/// tooltip reads. Copy and Save walk Rendering -> Encoding.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExportStatus {
     Idle,
@@ -1427,8 +1423,8 @@ impl ScreenshotEditorWindow {
 
     // -- Toasts -----------------------------------------------------------------
 
-    /// `toast.loading(..)` -- the bubble the share flow posts before it starts
-    /// rendering and updates in place as the upload progresses.
+    /// `toast.loading(..)` -- the bubble posted before rendering starts and
+    /// updated in place as it progresses.
     #[allow(dead_code)]
     fn toast_loading(&mut self, message: impl Into<String>, cx: &mut Context<Self>) -> u64 {
         let id = self.next_toast;
@@ -5226,7 +5222,7 @@ mod tests {
         };
         let meta = RecordingMeta {
             platform: Some(frameever_project::Platform::default()),
-            project_path: std::env::temp_dir().join("screenshot-annotation-bench.cap"),
+            project_path: std::env::temp_dir().join("screenshot-annotation-bench.ever"),
             pretty_name: "bench".into(),
             inner: RecordingMetaInner::Studio(Box::new(studio_meta.clone())),
         };

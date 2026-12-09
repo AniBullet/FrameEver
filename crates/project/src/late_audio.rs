@@ -1871,8 +1871,8 @@ mod tests {
                 .ok()
                 .map(|value| u64::from_str_radix(value.trim_start_matches("0x"), 16).unwrap())
         };
-        let cases = hex("CAP_LATE_CAPTION_CASES").map_or(3_000, |cases| cases as usize);
-        let mut rng = Rng(hex("CAP_LATE_CAPTION_BASE").unwrap_or(0x4308));
+        let cases = hex("FRAMEEVER_LATE_CAPTION_CASES").map_or(3_000, |cases| cases as usize);
+        let mut rng = Rng(hex("FRAMEEVER_LATE_CAPTION_BASE").unwrap_or(0x4308));
         let mut failures = Vec::new();
         for _ in 0..cases {
             let seed = rng.next_u64();
@@ -1884,7 +1884,7 @@ mod tests {
             "late caption property: {cases} cases, {} failures",
             failures.len()
         );
-        if let Some(seed) = hex("CAP_LATE_CAPTION_SEED") {
+        if let Some(seed) = hex("FRAMEEVER_LATE_CAPTION_SEED") {
             let case = random_migration_case(&mut Rng(seed));
             let mut after = case.project.clone();
             migrate_late_audio_alignment(&mut after, &case.meta, || case.durations.clone());

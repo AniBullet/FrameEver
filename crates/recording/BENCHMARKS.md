@@ -1,6 +1,6 @@
-# Cap Recording Benchmark Results
+# FrameEver Recording Benchmark Results
 
-This document tracks performance benchmarks for Cap's recording system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
+This document tracks performance benchmarks for FrameEver's recording system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
 
 ## Quick Reference
 

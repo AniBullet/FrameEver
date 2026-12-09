@@ -61,7 +61,7 @@ fn main() {
                     vector.flag("-mfma");
                 }
             }
-            vector.compile(&format!("cap_rnnoise_{name}"));
+            vector.compile(&format!("frameever_rnnoise_{name}"));
         }
     }
 }

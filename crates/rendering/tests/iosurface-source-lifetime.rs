@@ -258,7 +258,7 @@ fn settle(wrong: &[String]) {
     let repro = "cargo test -p frameever-rendering --test iosurface-source-lifetime -- --nocapture"
         .to_string();
     let record = Record {
-        suite: "cap-rendering-native".into(),
+        suite: "frameever-rendering-native".into(),
         expectations: EXPECTATIONS.into(),
         case: CASE.into(),
         platform: platform().into(),

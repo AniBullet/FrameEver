@@ -233,14 +233,14 @@ mod mac {
     }
 
     pub async fn run(ctx: &Ctx, mode: Mode, seq: &Sequence) -> anyhow::Result<Verdict> {
-        let project = ctx.path("project.cap");
+        let project = ctx.path("project.ever");
         std::fs::create_dir_all(&project)?;
         let camera = Some(Arc::new(SyntheticCamera::spawn(
-            "Cap Chaos Camera",
+            "FrameEver Chaos Camera",
             seq.camera_info,
         )));
         let mic = Some(Arc::new(SyntheticMicrophone::spawn(
-            "Cap Chaos Microphone",
+            "FrameEver Chaos Microphone",
             48_000,
             1,
         )));

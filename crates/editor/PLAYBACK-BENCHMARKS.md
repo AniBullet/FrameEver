@@ -1,6 +1,6 @@
-# Cap Playback Benchmark Results
+# FrameEver Playback Benchmark Results
 
-This document tracks performance benchmarks for Cap's playback and decoding system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
+This document tracks performance benchmarks for FrameEver's playback and decoding system over time. Each benchmark run is timestamped, enabling comparison across different versions, configurations, and hardware.
 
 ## Quick Reference
 

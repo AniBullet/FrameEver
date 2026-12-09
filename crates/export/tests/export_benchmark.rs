@@ -62,7 +62,7 @@ async fn export_latest_recording_benchmark() -> Result<(), Box<dyn std::error::E
 
     if recordings.is_empty() {
         return Err(
-            "No recordings found. Add a Cap recording before running this benchmark.".into(),
+            "No recordings found. Add a FrameEver recording before running this benchmark.".into(),
         );
     }
 
@@ -89,7 +89,7 @@ async fn export_latest_recording_benchmark() -> Result<(), Box<dyn std::error::E
 pub fn get_recordings_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    for app_name in ["Cap - Development", "Cap"] {
+    for app_name in ["FrameEver - Development", "FrameEver"] {
         if let Some(proj_dirs) = ProjectDirs::from("so", "cap", app_name) {
             candidates.push(proj_dirs.data_dir().join("recordings"));
         }

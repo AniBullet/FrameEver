@@ -449,7 +449,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let no_camera = args.contains(&"--no-camera".to_string());
     let no_mic = args.contains(&"--no-mic".to_string());
 
-    println!("=== Cap Instant Mode Profiler ===\n");
+    println!("=== FrameEver Instant Mode Profiler ===\n");
     println!("Mode: {mode}");
     println!("Duration: {duration}s per test");
     println!(

@@ -63,7 +63,7 @@ def run_once(side, target, case, tier, fixtures, report):
         _, status, usage = os.wait4(process.pid, 0)
     wall = time.monotonic() - started
     outcomes = {}
-    for path in report.glob("cap-verify-*.jsonl"):
+    for path in report.glob("frameever-verify-*.jsonl"):
         for line in path.read_text().splitlines():
             try:
                 row = json.loads(line)

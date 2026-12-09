@@ -454,7 +454,7 @@ fn main() {
     // on an explicitly large stack is what stopped the export worker from overflowing before
     // the first frame; keep the sidecar and desktop runtimes in sync.
     let runtime_thread = std::thread::Builder::new()
-        .name("cap-cli-runtime".to_string())
+        .name("frameever-cli-runtime".to_string())
         .stack_size(TOKIO_WORKER_THREAD_STACK_SIZE)
         .spawn(move || -> Result<(), String> {
             // serve_main_thread blocks the main thread until this shutdown

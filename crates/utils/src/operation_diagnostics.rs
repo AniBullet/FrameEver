@@ -905,7 +905,7 @@ mod tests {
         let writer = crate::diagnostic_writer::DiagnosticWriter::new(
             std::io::sink(),
             dir.path(),
-            "cap-benchmark.log",
+            "frameever-benchmark.log",
         );
         let (writer, guard) = tracing_appender::non_blocking(writer);
         let errors = writer.error_counter();

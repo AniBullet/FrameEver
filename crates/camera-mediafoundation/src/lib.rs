@@ -75,9 +75,6 @@ impl DeviceSourcesIterator {
     }
 }
 
-// MFEnumDeviceSources hands over one IMFActivate reference per device plus the
-// CoTaskMemAlloc'd array itself; without this Drop every enumeration leaked
-// both for the life of the process (CapSoftware/Cap#2132).
 impl Drop for DeviceSourcesIterator {
     fn drop(&mut self) {
         unsafe {
@@ -117,11 +114,6 @@ impl Iterator for DeviceSourcesIterator {
     }
 }
 
-/// Activating the media source opens the physical device through its driver,
-/// which costs real OS resources that are only reclaimed by `Shutdown`. Plain
-/// enumeration (name/id/model) must never pay that price, so activation is
-/// deferred until formats or capture genuinely need it
-/// (CapSoftware/Cap#2132).
 #[derive(Clone)]
 pub struct Device {
     activate: IMFActivate,

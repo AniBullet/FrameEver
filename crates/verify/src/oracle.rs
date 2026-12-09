@@ -553,7 +553,7 @@ pub fn read_expecting(
         }));
         if std::env::var("FRAMEEVER_VERIFY_TRACE_BLEND").as_deref() == Ok("2") {
             eprintln!(
-                "[cap-verify-blend-sides] {}",
+                "[frameever-verify-blend-sides] {}",
                 serde_json::json!({
                     "stream": kind,
                     "expected": [o.index, i.index],

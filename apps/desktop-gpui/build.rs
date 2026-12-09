@@ -9,7 +9,7 @@ fn main() {
             .file("native/exception_guard.m")
             .flag("-fobjc-exceptions")
             .flag("-fno-objc-arc")
-            .compile("cap_exception_guard");
+            .compile("frameever_exception_guard");
         println!("cargo:rustc-link-lib=framework=Foundation");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

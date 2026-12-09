@@ -531,7 +531,7 @@ impl VisionSegmenter {
         let (result_tx, results) = mpsc::channel::<VisionJob>();
 
         let worker = thread::Builder::new()
-            .name("cap-vision-segmentation".into())
+            .name("frameever-vision-segmentation".into())
             .spawn(move || {
                 // A frame is waiting on every mask: keep this thread on the
                 // performance cores rather than letting it drift to the
