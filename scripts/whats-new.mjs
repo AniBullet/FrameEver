@@ -416,3 +416,99 @@ export async function whatsNew({ flags, positional }) {
 		`\u001b[32m✓ ${path.join("apps", "desktop-gpui", "assets", "whats-new", version)}: ${count} clips, ${(total / 1000).toFixed(0)} KB of ${BUDGET.total / 1000} KB\u001b[0m`,
 	);
 }
+
+export const MAX_HIGHLIGHTS = 5;
+const MAX_ZH_TITLE = 6;
+const MAX_EN_WORDS = 3;
+const HIGHLIGHT = /^-\s+\*\*(.+?)\*\*\s*[:：]\s*(.+)$/;
+
+function highlightBlock(lines, heading) {
+	const start = lines.findIndex((line) => line.trim() === heading);
+	if (start === -1) return [];
+	const rest = lines.slice(start + 1);
+	const end = rest.findIndex((line) => line.startsWith("### "));
+	return end === -1 ? rest : rest.slice(0, end);
+}
+
+export function parseHighlights(section) {
+	const lines = section.replace(/\r\n/g, "\n").split("\n");
+	const items = (block) =>
+		block.flatMap((line) => {
+			const match = HIGHLIGHT.exec(line.trim());
+			return match ? [{ title: match[1].trim(), line: match[2].trim() }] : [];
+		});
+	const zh = highlightBlock(lines, "### 亮点");
+	const en = highlightBlock(lines, "### Highlights");
+	const headline = en.find(
+		(line) => line.trim() !== "" && !line.trim().startsWith("- "),
+	);
+	return {
+		zh: items(zh),
+		en: items(en),
+		headlineEn: headline ? headline.trim() : "",
+	};
+}
+
+export function checkReleaseMedia(section, version, dir = mediaRoot) {
+	const { zh, en } = parseHighlights(section);
+	if (zh.length === 0 && en.length === 0) return [];
+	const problems = [];
+	if (zh.length > MAX_HIGHLIGHTS || en.length > MAX_HIGHLIGHTS) {
+		problems.push(`A version has at most ${MAX_HIGHLIGHTS} highlights`);
+	}
+	if (en.length > 0 && en.length !== zh.length) {
+		problems.push(
+			`### 亮点 (${zh.length}) and ### Highlights (${en.length}) need the same number of lines`,
+		);
+	}
+	for (const { title } of [...zh, ...en]) {
+		if (/[㐀-鿿]/.test(title)) {
+			if ([...title].length > MAX_ZH_TITLE) {
+				problems.push(
+					`Highlight title "${title}" is over ${MAX_ZH_TITLE} characters`,
+				);
+			}
+		} else if (title.split(/\s+/).length > MAX_EN_WORDS) {
+			problems.push(
+				`Highlight title "${title}" is over ${MAX_EN_WORDS} words`,
+			);
+		}
+	}
+	const count = Math.min(Math.max(zh.length, en.length), MAX_HIGHLIGHTS);
+	const folder = path.join(dir, version);
+	const names = clipFiles(count);
+	const sizes = [];
+	for (const name of names) {
+		const file = path.join(folder, name);
+		if (!existsSync(file)) {
+			problems.push(`${name} is missing from assets/whats-new/${version}`);
+			sizes.push(0);
+			continue;
+		}
+		const bytes = readFileSync(file);
+		sizes.push(bytes.length);
+		try {
+			if (!webpTimeline(bytes).animated) {
+				problems.push(`${name} is not animated`);
+			}
+		} catch {
+			problems.push(`${name} is not a WebP file`);
+		}
+	}
+	problems.push(...checkBudget(sizes));
+	if (existsSync(folder)) {
+		for (const name of readdirSync(folder)) {
+			if (!names.includes(name)) {
+				problems.push(`${name} in assets/whats-new/${version} has no highlight`);
+			}
+		}
+	}
+	if (existsSync(dir)) {
+		for (const other of staleVersionDirs(readdirSync(dir), version)) {
+			problems.push(
+				`assets/whats-new/${other} must be deleted; only the newest version's media ships`,
+			);
+		}
+	}
+	return problems;
+}

@@ -21,7 +21,7 @@ import {
 	mainBinaryName,
 } from "./bundle-gpui.mjs";
 import { describe as describeFinding, privacyCheck } from "./privacy.mjs";
-import { whatsNew } from "./whats-new.mjs";
+import { checkReleaseMedia, whatsNew } from "./whats-new.mjs";
 
 export const root = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -1423,6 +1423,11 @@ function releaseNotes(version) {
 	if (!notes)
 		fail(
 			`CHANGELOG.md has no "## [${version}] — <date>" section. Write it first.`,
+		);
+	const problems = checkReleaseMedia(notes, version);
+	if (problems.length > 0)
+		fail(
+			`What's new media for ${version} is not ready:\n  ${problems.join("\n  ")}\nRun pnpm fe whats-new ${version}.`,
 		);
 	return notes;
 }

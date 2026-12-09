@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
 	BUDGET,
 	browserCandidates,
 	checkBudget,
+	checkReleaseMedia,
 	clipFiles,
 	clipPath,
 	findBrowser,
 	frameTimes,
 	mediaRoot,
+	parseHighlights,
 	staleVersionDirs,
 	webpTimeline,
 } from "./whats-new.mjs";
@@ -135,4 +139,134 @@ test("a WebP file's frame delays and size are read from its chunks", () => {
 	const still = riff([vp8x(800, 450, 0), chunk("VP8 ", Buffer.alloc(8))]);
 	assert.equal(webpTimeline(still).animated, false);
 	assert.throws(() => webpTimeline(Buffer.from("not a webp file at all")), /WebP/);
+});
+
+const SECTION = `对比轨和空白项目。
+
+### 亮点
+- **对比轨**：主轨下方再放一个片段
+- **空白项目**：不用先录制就能新建
+
+### Highlights
+Compare two clips.
+
+- **Comparison track**: play a second clip under the main track
+- **Blank projects**: start without a recording
+
+### 新增
+- 别的
+`;
+
+const animatedClip = (padding = 0) =>
+	Buffer.concat([
+		riff([
+			vp8x(800, 450, 0x12),
+			chunk("ANMF", Buffer.concat([Buffer.alloc(12), Buffer.from([0x64, 0, 0]), Buffer.alloc(padding)])),
+		]),
+	]);
+
+const mediaDir = (names) => {
+	const dir = mkdtempSync(path.join(os.tmpdir(), "whats-new-"));
+	for (const [version, file, bytes] of names) {
+		mkdirSync(path.join(dir, version), { recursive: true });
+		writeFileSync(path.join(dir, version, file), bytes);
+	}
+	return dir;
+};
+
+test("highlight blocks are read in both languages with the English headline", () => {
+	const parsed = parseHighlights(SECTION);
+	assert.deepEqual(parsed.zh, [
+		{ title: "对比轨", line: "主轨下方再放一个片段" },
+		{ title: "空白项目", line: "不用先录制就能新建" },
+	]);
+	assert.deepEqual(parsed.en.map((item) => item.title), [
+		"Comparison track",
+		"Blank projects",
+	]);
+	assert.equal(parsed.headlineEn, "Compare two clips.");
+	assert.deepEqual(parseHighlights("### 新增\n- 别的\n"), {
+		zh: [],
+		en: [],
+		headlineEn: "",
+	});
+});
+
+test("a version without highlights needs no media", () => {
+	const dir = mediaDir([]);
+	assert.deepEqual(checkReleaseMedia("### 新增\n- 别的\n", "1.2.0", dir), []);
+	rmSync(dir, { recursive: true });
+});
+
+test("a release with matching media passes", () => {
+	const dir = mediaDir([
+		["1.2.0", "1.webp", animatedClip()],
+		["1.2.0", "2.webp", animatedClip()],
+	]);
+	assert.deepEqual(checkReleaseMedia(SECTION, "1.2.0", dir), []);
+	rmSync(dir, { recursive: true });
+});
+
+test("the release check names a highlight with no clip", () => {
+	const dir = mediaDir([["1.2.0", "1.webp", animatedClip()]]);
+	const problems = checkReleaseMedia(SECTION, "1.2.0", dir);
+	assert.equal(problems.length, 1);
+	assert.match(problems[0], /2\.webp/);
+	rmSync(dir, { recursive: true });
+});
+
+test("the release check rejects an over-budget clip and a still image", () => {
+	const dir = mediaDir([
+		["1.2.0", "1.webp", animatedClip(BUDGET.clip)],
+		["1.2.0", "2.webp", riff([vp8x(800, 450, 0x10)])],
+	]);
+	const problems = checkReleaseMedia(SECTION, "1.2.0", dir).join("\n");
+	assert.match(problems, /1\.webp.*clip budget/);
+	assert.match(problems, /2\.webp.*not animated/);
+	rmSync(dir, { recursive: true });
+});
+
+test("the release check rejects extra clips and another version's media", () => {
+	const dir = mediaDir([
+		["1.2.0", "1.webp", animatedClip()],
+		["1.2.0", "2.webp", animatedClip()],
+		["1.2.0", "3.webp", animatedClip()],
+		["1.1.6", "1.webp", animatedClip()],
+	]);
+	const problems = checkReleaseMedia(SECTION, "1.2.0", dir).join("\n");
+	assert.match(problems, /3\.webp/);
+	assert.match(problems, /1\.1\.6/);
+	rmSync(dir, { recursive: true });
+});
+
+test("the release check enforces the highlight limits", () => {
+	const dir = mediaDir([]);
+	const lines = Array.from({ length: 6 }, (_, i) => `- **标题${i}**：一句话`);
+	const six = checkReleaseMedia(`### 亮点\n${lines.join("\n")}\n`, "1.2.0", dir);
+	assert.match(six.join("\n"), /at most 5/);
+	const long = checkReleaseMedia(
+		"### 亮点\n- **标签太长了啊啊**：一句话\n",
+		"1.2.0",
+		dir,
+	);
+	assert.match(long.join("\n"), /6 characters/);
+	const words = checkReleaseMedia(
+		"### 亮点\n- **标签**：一句话\n\n### Highlights\n- **One two three four**: a line\n",
+		"1.2.0",
+		dir,
+	);
+	assert.match(words.join("\n"), /3 words/);
+	const mismatch = checkReleaseMedia(
+		"### 亮点\n- **一**：x\n- **二**：y\n\n### Highlights\n- **One**: a\n",
+		"1.2.0",
+		dir,
+	);
+	assert.match(mismatch.join("\n"), /same number/);
+	const english = checkReleaseMedia(
+		"### 亮点\n- **AI agent**：一句话\n",
+		"1.2.0",
+		dir,
+	);
+	assert.doesNotMatch(english.join("\n"), /characters|words/);
+	rmSync(dir, { recursive: true });
 });
