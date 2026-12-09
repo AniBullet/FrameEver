@@ -2862,7 +2862,7 @@ impl SettingsWindow {
                                     svg()
                                         .path("icons/circle-check.svg")
                                         .size(px(14.))
-                                        .text_color(theme.primary),
+                                        .text_color(theme.link),
                                 ),
                         )
                     })

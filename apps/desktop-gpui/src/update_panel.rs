@@ -132,15 +132,18 @@ pub(crate) fn title_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::
             true,
         ),
     };
-    let ink: Hsla = if failed {
-        theme.danger_text.into()
-    } else {
-        theme.primary.into()
-    };
     Some(
-        pill_shell(theme, "update-pill", icon, label, ink)
+        pill_shell(theme, "update-pill", icon, label, failed)
             .on_click(|_, _, cx| updates::open_panel(cx)),
     )
+}
+
+fn pill_colors(theme: Theme, failed: bool) -> (Hsla, Hsla) {
+    if failed {
+        (theme.danger_text.into(), theme.danger_tint.into())
+    } else {
+        (theme.foreground.into(), theme.secondary.into())
+    }
 }
 
 fn whats_new_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
@@ -154,7 +157,7 @@ fn whats_new_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
                 version = updates::current_version_label()
             )
             .into(),
-            theme.primary.into(),
+            false,
         )
         .on_click(|_, _, cx| crate::whats_new_window::open(None, cx))
     })
@@ -165,8 +168,9 @@ fn pill_shell(
     id: &'static str,
     icon: Option<&'static str>,
     label: SharedString,
-    ink: Hsla,
+    failed: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let (ink, fill) = pill_colors(theme, failed);
     div()
         .id(id)
         .when(cfg!(target_os = "windows"), |this| this.occlude())
@@ -178,12 +182,14 @@ fn pill_shell(
         .h(px(22.))
         .px(px(8.))
         .rounded(px(11.))
-        .border_1()
-        .border_color(ink.opacity(0.4))
+        .bg(fill)
         .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(ink)
         .cursor_pointer()
-        .hover(move |style| style.bg(theme.accent))
+        .when(!failed, |this| {
+            this.hover(move |style| style.bg(theme.accent))
+        })
         .when_some(icon, |this, icon| {
             this.child(svg().path(icon).size(px(14.)).text_color(ink))
         })
@@ -670,7 +676,7 @@ impl UpdatePanel {
                 .gap(px(12.))
                 .child(self.message(
                     "icons/circle-check.svg",
-                    theme.primary.into(),
+                    theme.link.into(),
                     t!(
                         "FrameEver {version} is the newest version.",
                         version = updates::current_version_label()
@@ -784,5 +790,25 @@ impl Render for UpdatePanel {
                     ),
             )
             .child(self.body(&status, cx))
+    }
+}
+
+#[cfg(test)]
+mod pill_tests {
+    use super::*;
+
+    #[test]
+    fn the_title_bar_pill_text_reads_on_its_fill_in_both_themes() {
+        for theme in [Theme::light(), Theme::dark()] {
+            for failed in [false, true] {
+                let (ink, fill) = pill_colors(theme, failed);
+                let ratio = crate::theme::contrast(gpui::Rgba::from(ink), gpui::Rgba::from(fill));
+                assert!(
+                    ratio >= 4.5,
+                    "{:?} pill (failed: {failed}) is {ratio:.2}:1",
+                    theme.appearance
+                );
+            }
+        }
     }
 }

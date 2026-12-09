@@ -8,6 +8,9 @@ use crate::store::AppTheme;
 pub mod motion;
 mod tokens;
 
+#[cfg(test)]
+pub(crate) use tokens::tests::contrast;
+
 pub use tokens::{CONTROL_HEIGHT, Component, ROW_HEIGHT, Semantic};
 
 pub fn ui_font() -> &'static str {

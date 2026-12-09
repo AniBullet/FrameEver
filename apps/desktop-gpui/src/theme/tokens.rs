@@ -368,7 +368,7 @@ color_layer! {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::Value;
 
     use super::*;
@@ -447,7 +447,7 @@ mod tests {
         super::super::mix(under, Rgba { a: under.a, ..top }, top.a)
     }
 
-    fn contrast(foreground: Rgba, background: Rgba) -> f64 {
+    pub(crate) fn contrast(foreground: Rgba, background: Rgba) -> f64 {
         let (a, b) = (luminance(foreground), luminance(background));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
