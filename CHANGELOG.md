@@ -27,20 +27,20 @@ FrameEver · 帧刻（2.x 及以前名为 Cap - aniBullet Edition）各版本的
 对比轨能在主轨下方同时播放第二个片段，空白项目和风格让剪辑不必从录制开始，按键显示成三维键帽并带声音，光标和自动缩放更顺，AI agent 能直接用帧刻的命令行；录制更稳，卡住的停止和丢失的显卡会说清楚。
 
 ### 亮点
-- **对比轨**：主轨下方再放一个片段，左右、上下、画中画或擦除对比，每一半可以单独取景
-- **空白项目**：不用先录制就能新建，预设菜单顶部的 8 个风格悬停试看、一次应用
-- **键帽与音效**：按键显示成三维键帽，按键和点击带六套随附的音色
-- **光标与缩放**：光标带着弹簧拖尾落在每次点击上，自动缩放避开摄像头、跟着光标停留的地方走
-- **AI agent**：安装器和设置里一键装上 frameever skill，Claude Code、Codex、Cursor 直接用命令行录制和导出
+- **对比轨**：两段视频同屏，左右、上下、画中画或擦除
+- **空白项目**：不录制也能新建，8 个风格悬停试看
+- **键帽与音效**：三维键帽，按键和点击带六套音色
+- **光标与缩放**：光标带弹簧拖尾，自动缩放跟着光标走
+- **AI agent**：一键装上 skill，agent 直接录制和导出
 
 ### Highlights
 Compare two clips on one timeline, start from a blank project, and let your agent drive FrameEver from the command line.
 
-- **Comparison track**: play a second clip under the main track, side by side, stacked, picture in picture or wiped, each half framed on its own
-- **Blank projects**: start without a recording; the 8 Looks at the top of the presets menu preview on hover and apply in one click
-- **Keycaps and sounds**: keys show as 3D keycaps, and key presses and clicks come with six bundled sound sets
-- **Cursor and zoom**: the cursor trails on a spring and lands on every click; auto zoom keeps clear of the camera and follows where the cursor rests
-- **AI agents**: one click in the installer or Settings adds the frameever skill, so Claude Code, Codex and Cursor can record and export from the command line
+- **Comparison track**: two clips at once, side by side, stacked or wiped
+- **Blank projects**: start without a recording and try 8 Looks on hover
+- **Keycaps and sounds**: 3D keycaps, with sounds for keys and clicks
+- **Cursor and zoom**: a spring trail on the cursor; auto zoom follows it
+- **AI agents**: one click adds the skill so agents record and export
 
 ### 新增
 - 对比轨：在主轨下方同时播放第二个片段，来自录制或 MP4 文件，可拖动、修剪、删除、撤销；导出与预览一致

@@ -1212,55 +1212,55 @@ const LOG_HIGHLIGHTS = [
 		"icon": "columns-2",
 		"en": [
 			"Comparison track",
-			"Play a second clip under the main track, side by side, stacked, picture in picture or wiped, each half framed on its own"
+			"Two clips at once, side by side, stacked or wiped"
 		],
 		"zh": [
 			"对比轨",
-			"主轨下方再放一个片段，左右、上下、画中画或擦除对比，每一半可以单独取景"
+			"两段视频同屏，左右、上下、画中画或擦除"
 		]
 	},
 	{
 		"icon": "square-dashed",
 		"en": [
 			"Blank projects",
-			"Start without a recording; the 8 Looks at the top of the presets menu preview on hover and apply in one click"
+			"Start without a recording and try 8 Looks on hover"
 		],
 		"zh": [
 			"空白项目",
-			"不用先录制就能新建，预设菜单顶部的 8 个风格悬停试看、一次应用"
+			"不录制也能新建，8 个风格悬停试看"
 		]
 	},
 	{
 		"icon": "keyboard",
 		"en": [
 			"Keycaps and sounds",
-			"Keys show as 3D keycaps, and key presses and clicks come with six bundled sound sets"
+			"3D keycaps, with sounds for keys and clicks"
 		],
 		"zh": [
 			"键帽与音效",
-			"按键显示成三维键帽，按键和点击带六套随附的音色"
+			"三维键帽，按键和点击带六套音色"
 		]
 	},
 	{
 		"icon": "mouse-pointer-2",
 		"en": [
 			"Cursor and zoom",
-			"The cursor trails on a spring and lands on every click; auto zoom keeps clear of the camera and follows where the cursor rests"
+			"A spring trail on the cursor; auto zoom follows it"
 		],
 		"zh": [
 			"光标与缩放",
-			"光标带着弹簧拖尾落在每次点击上，自动缩放避开摄像头、跟着光标停留的地方走"
+			"光标带弹簧拖尾，自动缩放跟着光标走"
 		]
 	},
 	{
 		"icon": "workflow",
 		"en": [
 			"AI agents",
-			"One click in the installer or Settings adds the frameever skill, so Claude Code, Codex and Cursor can record and export from the command line"
+			"One click adds the skill so agents record and export"
 		],
 		"zh": [
 			"AI agent",
-			"安装器和设置里一键装上 frameever skill，Claude Code、Codex、Cursor 直接用命令行录制和导出"
+			"一键装上 skill，agent 直接录制和导出"
 		]
 	}
 ];
