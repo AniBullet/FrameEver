@@ -545,8 +545,6 @@ const wn = {
 };
 
 const LOOPS = [6000, 5000, 5000, 6000, 6000];
-const DESTINATION = [null, ["Library › New › Blank project", "资源库 › 新建 › 空白项目"], null, null, ["Settings › Advanced › Command line", "设置 › 高级 › 命令行"]];
-
 const HEADLINE = [
 	"Compare two clips on one timeline, start from a blank project, and let your agent drive FrameEver from the command line.",
 	"对比轨能在主轨下方同时播放第二个片段，空白项目和风格让剪辑不必从录制开始，按键显示成三维键帽并带声音，光标和自动缩放更顺，AI agent 能直接用帧刻的命令行；录制更稳，卡住的停止和丢失的显卡会说清楚。"
@@ -695,7 +693,7 @@ const tabButtons = () =>
 const mediaUrl = (index) => `whats-new-media.html#scene=${index + 1}&live=1`;
 
 const windowShell = () =>
-	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><div class="wn-top"><span class="badge klein tnum">${NEW}</span><span class="grow">${L(`Updated to ${NEW}`, `已更新到 ${NEW}`)}</span><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><h3 class="wn-headline">${L(...HEADLINE)}</h3><div class="wn-car" data-wn-car><div class="wn-tabs" role="tablist" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div><p class="wn-line" id="wn-line" aria-live="off"></p><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div></div><div class="wn-allhost" data-wn-allhost></div><div class="wn-foot">${moreButton("window", false)}<span class="grow"></span><button class="btn ghost" data-wn-try></button><button class="btn primary">${L("Continue", "继续")}</button></div></div>`;
+	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><div class="wn-top"><span class="badge klein tnum">${NEW}</span><span class="grow">${L(`Updated to ${NEW}`, `已更新到 ${NEW}`)}</span><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><h3 class="wn-headline">${L(...HEADLINE)}</h3><div class="wn-car" data-wn-car><div class="wn-tabs" role="tablist" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div><p class="wn-line" id="wn-line" aria-live="off"></p><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div></div><div class="wn-allhost" data-wn-allhost></div><div class="wn-foot">${moreButton("window", false)}<span class="grow"></span><button class="btn primary">${L("Continue", "继续")}</button></div></div>`;
 
 const panelBeforeInstall = () =>
 	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton("panel", wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
@@ -740,11 +738,6 @@ const syncWindow = () => {
 	strip.classList.toggle("calm", wn.motion === "off");
 	strip.style.transform = `translateX(${-wn.tab * 20}%)`;
 	document.querySelector("[data-wn-play]").hidden = !(wn.motion === "off" && !wn.once);
-	const destination = DESTINATION[wn.tab];
-	const tryIt = document.querySelector("[data-wn-try]");
-	tryIt.hidden = !destination;
-	tryIt.innerHTML = destination ? L("Try it", "试试") : "";
-	tryIt.title = destination ? pick(...destination) : "";
 };
 
 const enter = (index, manual) => {
@@ -848,8 +841,8 @@ const paintWhatsNew = () => {
 	if (!grid.firstChild)
 		grid.innerHTML = [
 			`<figure><div class="place wn-place" id="wn-window-host"></div>${caption(
-				"After Restart to update: the update window opens once as What's new. Up to five tabs, each named for a highlight. The underline of the active tab fills while its animation plays; after one loop the picture slides to the next tab. Hovering the picture pauses it; clicking a tab or pressing ← → switches and stops the auto-advance for good. Try it appears only for the tabs that have a clear destination. The five pictures are the clips that pnpm fe whats-new renders from whats-new-media.html, played live here",
-				"点了“重启以更新”之后：更新窗口以“新内容”打开一次。最多五个标签，每个用亮点的标题命名。当前标签的下划线随动画填满；播完一遍后画面横向滑到下一个标签。鼠标停在画面上会暂停；点标签或按 ← → 切换，并且从此不再自动切换。只有目标明确的标签才有“试试”。五个画面就是 pnpm fe whats-new 从 whats-new-media.html 渲染的短片，这里是实时播放",
+				"After Restart to update: the update window opens once as What's new. Up to five tabs, each named for a highlight. The underline of the active tab fills while its animation plays; after one loop the picture slides to the next tab. Hovering the picture pauses it; clicking a tab or pressing ← → switches and stops the auto-advance for good. The five pictures are the clips that pnpm fe whats-new renders from whats-new-media.html, played live here",
+				"点了“重启以更新”之后：更新窗口以“新内容”打开一次。最多五个标签，每个用亮点的标题命名。当前标签的下划线随动画填满；播完一遍后画面横向滑到下一个标签。鼠标停在画面上会暂停；点标签或按 ← → 切换，并且从此不再自动切换。五个画面就是 pnpm fe whats-new 从 whats-new-media.html 渲染的短片，这里是实时播放",
 			)}</figure>`,
 			`<figure><div class="place" id="wn-panel-host"></div>${caption(
 				"Before installing: the update panel stays text. The headline, the highlights as an icon, a bold title and one line each, and All changes with the 新增 / 改进 / 修复 headings kept, one click away. Nothing besides the manifest is downloaded before you choose to update",
@@ -950,8 +943,8 @@ const measure = [
 	[
 		["Foot", "底栏"],
 		[
-			"All changes · N on the left (link colour, chevron turns when open), then Try it (ghost, only on tabs with a destination), then Continue (primary)",
-			"左边“全部改动 · N”（链接色，展开时箭头翻转），然后是“试试”（幽灵按钮，只在有目标的标签上出现），最后是“继续”（主按钮）",
+			"All changes · N on the left (link colour, chevron turns when open), then Continue (primary)",
+			"左边“全部改动 · N”（链接色，展开时箭头翻转），右边是“继续”（主按钮）",
 		],
 	],
 ];
@@ -1047,8 +1040,8 @@ const copyWhatsNew = () => {
 				],
 				["None", "无"],
 				[
-					"Not as the main vehicle: many changes have no single control (export, fixes, several displays), and tips spread over sessions never say what changed as a whole. Apple, Fluent and Material advise using them sparingly. Its idea survives as Try it",
-					"不作为主要方式：很多改动没有一个对应的控件（导出、修复、多显示器），分散在多次使用里的提示说不清这一版整体改了什么。Apple、Fluent 和 Material 都建议少用。它的思路保留为“试试”按钮",
+					"Not as the main vehicle: many changes have no single control (export, fixes, several displays), and tips spread over sessions never say what changed as a whole. Apple, Fluent and Material advise using them sparingly. It is not used",
+					"不作为主要方式：很多改动没有一个对应的控件（导出、修复、多显示器），分散在多次使用里的提示说不清这一版整体改了什么。Apple、Fluent 和 Material 都建议少用。这一版不用",
 				],
 			],
 			[
@@ -1209,17 +1202,10 @@ const copyWhatsNew = () => {
 				],
 			],
 			[
-				["Try it", "试试"],
-				[
-					"Shown only for a tab with a clear destination: Blank projects opens Library › New, AI agents opens Settings › Advanced › Command line. The other three need an open project, so the button is left out",
-					"只在目标明确的标签上出现：“空白项目”打开资源库 › 新建，“AI agent”打开设置 › 高级 › 命令行。另外三个需要先打开项目，所以不放按钮",
-				],
-			],
-			[
 				["You skipped versions (1.1.4 to 1.2.0)", "跨了几个版本（1.1.4 到 1.2.0）"],
 				[
-					"The tabs are the newest version's highlights. All changes lists every version since the last one you saw, newest first",
-					"标签是最新版本的亮点。“全部改动”列出你上次看过之后的每个版本，最新的在前",
+					"The tabs are the newest version's highlights. All changes lists that version's changes; older versions are in Settings › Changelog",
+					"标签是最新版本的亮点。“全部改动”列出这一版的改动；更早的版本在设置 › 更新日志里",
 				],
 			],
 			[
@@ -1272,13 +1258,6 @@ const copyWhatsNew = () => {
 				[
 					"Yes, once, because it continues the restart you asked for; every other launch only lights the pill",
 					"打开，只一次，因为它接着你自己要的重启；其他启动只点亮标签",
-				],
-			],
-			[
-				["Try it targets", "“试试”打开哪里"],
-				[
-					"One place per highlight when it has a clear one (a library menu, a settings group); leave the button out when there is none",
-					"目标明确的亮点给一个位置（资源库菜单、某个设置组）；没有就不放按钮",
 				],
 			],
 			[

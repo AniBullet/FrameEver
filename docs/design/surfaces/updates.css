@@ -289,8 +289,7 @@
 	font-weight: 600;
 }
 
-.wn-play[hidden],
-[data-wn-try][hidden] {
+.wn-play[hidden] {
 	display: none;
 }
 
