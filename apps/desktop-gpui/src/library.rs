@@ -1457,50 +1457,59 @@ pub fn delete_screenshot(path: &Path) -> Result<(), String> {
 }
 
 fn delete_screenshot_in(path: &Path, known_dirs: &[PathBuf]) -> Result<(), String> {
-    let bundle = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| t!("Invalid path").to_string())?
+    let invalid = || t!("Invalid path").to_string();
+    let bundle = match path.extension().and_then(|ext| ext.to_str()) {
+        Some(frameever_utils::brand::PROJECT_EXTENSION) => path,
+        Some("png") => path.parent().ok_or_else(invalid)?,
+        _ => return Err(invalid()),
     };
-    let bundle = dunce::simplified(&bundle).to_path_buf();
-
-    if bundle
-        .components()
-        .any(|component| matches!(component, std::path::Component::ParentDir))
+    let bundle = dunce::simplified(bundle).to_path_buf();
+    if bundle.extension().and_then(|ext| ext.to_str())
+        != Some(frameever_utils::brand::PROJECT_EXTENSION)
     {
-        return Err(t!("Invalid path").to_string());
+        return Err(invalid());
     }
-
+    let outside = || t!("Path is not inside the screenshots directory").to_string();
+    let Some(parent) = bundle.parent() else {
+        return Err(outside());
+    };
     let holds_bundle = |dir: &&PathBuf| {
-        bundle.starts_with(dir.as_path())
+        parent == dir.as_path()
             || dir
                 .canonicalize()
-                .is_ok_and(|resolved| bundle.starts_with(dunce::simplified(&resolved)))
+                .is_ok_and(|resolved| parent == dunce::simplified(&resolved))
     };
     let Some(screenshots) = known_dirs.iter().find(holds_bundle) else {
-        return Err(t!("Path is not inside the screenshots directory").to_string());
+        return Err(outside());
     };
 
-    if bundle.exists() {
-        let canonical = bundle
-            .canonicalize()
-            .map_err(|error| t!("Failed to resolve screenshot path: {error}", error = error))?;
-        let canonical_root = screenshots.canonicalize().map_err(|error| {
-            t!(
-                "Failed to resolve screenshots directory: {error}",
-                error = error
-            )
-        })?;
-        if !canonical.starts_with(&canonical_root) {
-            return Err(t!("Path is not inside the screenshots directory").to_string());
+    match bundle.symlink_metadata() {
+        Ok(meta) if !meta.is_dir() => return Err(invalid()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(
+                t!("Failed to resolve screenshot path: {error}", error = error).to_string(),
+            );
         }
-        std::fs::remove_dir_all(&canonical)
-            .map_err(|error| t!("Failed to delete screenshot: {error}", error = error))?;
+        Ok(_) => {}
     }
-
-    Ok(())
+    let canonical = bundle
+        .canonicalize()
+        .map_err(|error| t!("Failed to resolve screenshot path: {error}", error = error))?;
+    let canonical_root = screenshots.canonicalize().map_err(|error| {
+        t!(
+            "Failed to resolve screenshots directory: {error}",
+            error = error
+        )
+    })?;
+    if canonical.parent() != Some(canonical_root.as_path()) {
+        return Err(outside());
+    }
+    match std::fs::remove_dir_all(&canonical) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(t!("Failed to delete screenshot: {error}", error = error).to_string()),
+    }
 }
 
 fn scan_screenshots(dirs: &[PathBuf], out: &mut Vec<RecentItem>) {
@@ -2113,6 +2122,29 @@ mod tests {
 
         assert!(!bundle.exists());
         assert!(screenshots.exists());
+    }
+
+    #[test]
+    fn deleting_a_missing_screenshot_never_deletes_its_library() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("Screenshots");
+        std::fs::create_dir_all(&root).unwrap();
+        let keep = write_screenshot_bundle(&root, "keep");
+        let gone = write_screenshot_bundle(&root, "gone");
+        let known = [root.clone()];
+
+        super::delete_screenshot_in(&gone.join("shot.png"), &known).unwrap();
+        assert!(!gone.exists());
+        super::delete_screenshot_in(&gone, &known).unwrap();
+        super::delete_screenshot_in(&gone.join("shot.png"), &known).unwrap();
+        assert!(super::delete_screenshot_in(&root, &known).is_err());
+        assert!(super::delete_screenshot_in(&root.join("loose.png"), &known).is_err());
+        assert!(super::delete_screenshot_in(&keep.join("../keep.ever"), &known).is_err());
+        assert!(keep.join("shot.png").is_file());
+
+        super::delete_screenshot_in(&keep.canonicalize().unwrap(), &known).unwrap();
+        assert!(!keep.exists());
+        assert!(root.is_dir());
     }
 
     #[test]
