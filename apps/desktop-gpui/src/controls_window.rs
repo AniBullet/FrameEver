@@ -52,6 +52,7 @@ pub struct ControlsWindow {
     over_bar: bool,
     over_cards: bool,
     input_rects: Rc<RefCell<(f32, Vec<Bounds<Pixels>>)>>,
+    bar_inset: Rc<std::cell::Cell<Option<f32>>>,
     confirmation: Option<DestructiveAction>,
     remember_position: bool,
     last_saved_position: Option<(f64, f64)>,
@@ -262,6 +263,7 @@ impl ControlsWindow {
             over_bar: false,
             over_cards: false,
             input_rects: Rc::default(),
+            bar_inset: Rc::default(),
             confirmation: None,
             remember_position: false,
             last_saved_position: None,
@@ -406,6 +408,21 @@ impl ControlsWindow {
         .size_full()
     }
 
+    fn render_resting_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let inset = self.bar_inset.clone();
+        div().relative().child(self.render_bar(cx)).child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, _, _| {
+                    if inset.get().is_none() {
+                        inset.set(Some(f32::from(bounds.origin.x)));
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+    }
     fn drawing(&self, cx: &gpui::App) -> bool {
         self.ink.as_ref().is_some_and(|ink| ink.read(cx).active())
     }
@@ -2180,11 +2197,15 @@ impl Render for ControlsWindow {
                     .h(px(bar_height))
                     .p(px(12.))
                     .flex()
+                    .map(|this| match self.bar_inset.get() {
+                        Some(inset) => this.pl(px(inset)),
+                        None => this.justify_center(),
+                    })
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         this.over_bar = *hovered;
                         cx.notify();
                     }))
-                    .child(self.render_bar(cx)),
+                    .child(self.render_resting_bar(cx)),
             )
     }
 }
@@ -2884,6 +2905,10 @@ mod bar_position_tests {
             assert!(
                 inside(bar, resting),
                 "bar drawn at {resting:?}, asked for {bar:?}"
+            );
+            assert!(
+                (resting.center().x - bar.center().x).abs() <= px(1.),
+                "bar resting at {resting:?} is not centred in {bar:?}"
             );
             for (card, open, close) in cards {
                 handle
