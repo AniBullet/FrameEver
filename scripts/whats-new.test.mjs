@@ -8,6 +8,7 @@ import {
 	browserCandidates,
 	checkBudget,
 	checkReleaseMedia,
+	checkReleaseNotes,
 	clipFiles,
 	clipPath,
 	findBrowser,
@@ -190,6 +191,27 @@ test("highlight blocks are read in both languages with the English headline", ()
 		en: [],
 		headlineEn: "",
 	});
+});
+
+test("release notes are one short line each", () => {
+	assert.deepEqual(
+		checkReleaseNotes("一句话说清这一版。\n\n### 新增\n- 视频轨不限条数\n\n### 修复\n- 标题栏图标被挤压\n"),
+		[],
+	);
+	const long = checkReleaseNotes(
+		"短。\n\n### 改进\n- 新内容窗口侧栏收窄，画面更大，说明和继续并成一行，看起来更舒服\n",
+	).join("\n");
+	assert.match(long, /新内容窗口侧栏收窄/);
+	const preamble = checkReleaseNotes(
+		"对比轨换成视频轨，想放几条放几条；Studio 录制中也能开关按键记录，关着的那段不记。\n\n### 新增\n- 一条\n",
+	).join("\n");
+	assert.match(preamble, /first line/);
+	assert.deepEqual(
+		checkReleaseNotes(
+			"短。\n\n### 亮点\n- **对比轨**：两段视频同屏，左右、上下、画中画或擦除\n\n### Highlights\nCompare two clips.\n\n- **Comparison track**: two clips at once, side by side, stacked or wiped\n",
+		),
+		[],
+	);
 });
 
 test("a version without highlights needs no media", () => {

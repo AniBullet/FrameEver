@@ -101,8 +101,9 @@ No paragraphs. What's new and the update panel show a title and one line per hig
 
 - Highlight title: at most 6 Chinese characters or 2–3 English words.
 - Highlight line: one sentence, at most 24 Chinese characters or 12 English words. It is the caption under the picture, so it fits one line.
-- Change list item: one line saying what the user sees now. No file names, function names or internals.
-- `pnpm fe release` refuses a highlight title or line over these limits.
+- Version summary (the line under the version heading): at most 30 Chinese characters.
+- Change list item: one line, at most 24 Chinese characters, saying what the user sees now. No file names, function names or internals. Leave out a detail the user would not miss.
+- `pnpm fe release` refuses a summary, change item, highlight title or line over these limits.
 
 | Before | After |
 |---|---|

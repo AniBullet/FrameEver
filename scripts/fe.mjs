@@ -21,7 +21,7 @@ import {
 	mainBinaryName,
 } from "./bundle-gpui.mjs";
 import { describe as describeFinding, privacyCheck } from "./privacy.mjs";
-import { checkReleaseMedia, whatsNew } from "./whats-new.mjs";
+import { checkReleaseMedia, checkReleaseNotes, whatsNew } from "./whats-new.mjs";
 
 export const root = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -1423,6 +1423,11 @@ function releaseNotes(version) {
 	if (!notes)
 		fail(
 			`CHANGELOG.md has no "## [${version}] — <date>" section. Write it first.`,
+		);
+	const wordy = checkReleaseNotes(notes);
+	if (wordy.length > 0)
+		fail(
+			`Release notes for ${version} are too long (docs/copy-style.md):\n  ${wordy.join("\n  ")}`,
 		);
 	const problems = checkReleaseMedia(notes, version);
 	if (problems.length > 0)

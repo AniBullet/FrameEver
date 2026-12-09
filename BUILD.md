@@ -80,7 +80,7 @@ pnpm fe package
 ```markdown
 ## [3.1.0] — 未发布
 
-一句话概括这个版本（可选）。
+一句话概括这个版本，不超过 30 个字。
 
 ### 新增
 - 用户看得到的新功能，一行一条
@@ -93,7 +93,12 @@ pnpm fe package
 
 ### 移除
 - 去掉的功能
+
+### 注意
+- 升级或回退时要知道的事
 ```
+
+每条一行，不超过 24 个字，只写用户看得到的变化。`pnpm fe release` 会拒绝超长的概括和条目。
 
 ### 新内容的亮点和短片
 
@@ -107,7 +112,9 @@ pnpm fe package
 - **Comparison track**: one line
 ```
 
-标题不超过 6 个汉字或 2–3 个英文词，说明一句话不超过 24 个汉字或 12 个英文词，写法见 `docs/copy-style.md` 的“Release notes, highlights and What's new”。每条亮点按顺序对应 `apps/desktop-gpui/assets/whats-new/<版本>/<序号>.webp`，短片由 `pnpm fe whats-new <版本>` 用无头 Edge/Chrome 从设计页的场景里逐帧截取、经 ffmpeg 合成动画 WebP，不拍屏幕也不开应用。单段不超过 600 KB，合计不超过 3 MB，只保留最新版本的文件夹。`pnpm fe release` 会检查条数、标题和说明的长度、命名、动画和大小，缺或超就拒绝发布。没有亮点的版本不弹窗。
+标题不超过 6 个汉字或 2–3 个英文词，说明一句话不超过 24 个汉字或 12 个英文词，写法见 `docs/copy-style.md` 的“Release notes, highlights and What's new”。每条亮点按顺序对应 `apps/desktop-gpui/assets/whats-new/<版本>/<序号>.webp`，短片由 `pnpm fe whats-new <版本>` 用无头 Edge/Chrome 从设计页的场景里逐帧截取、经 ffmpeg 合成动画 WebP，不拍屏幕也不开应用。单段不超过 600 KB，合计不超过 3 MB，只保留最新版本的文件夹。`pnpm fe release` 会检查条数、标题和说明的长度、命名、动画和大小，缺或超就拒绝发布。
+
+只有写了亮点和短片的版本才在更新后弹出新内容窗口，一般是次版本（如 1.3.0）。修订版（如 1.2.2）不写亮点、不做短片、不弹窗，设置里的更新记录仍显示上一个有短片的版本。
 
 标题里的日期先写“未发布”，发布时由 `pnpm fe release` 自动改成当天日期。没有内容的小节直接省略。写给用户看，不写文件名和代码细节。用 `pnpm fe notes 3.1.0` 可以预览截取出来的说明。然后：
 

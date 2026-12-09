@@ -451,6 +451,30 @@ export function parseHighlights(section) {
 	};
 }
 
+const MAX_ZH_SUMMARY = 30;
+const HIGHLIGHT_HEADINGS = new Set(["### 亮点", "### Highlights"]);
+
+export function checkReleaseNotes(section) {
+	const lines = section.replace(/\r\n/g, "\n").split("\n");
+	const problems = [];
+	const summary = lines.find((line) => line.trim() !== "");
+	if (summary && !summary.startsWith("#") && [...summary.trim()].length > MAX_ZH_SUMMARY) {
+		problems.push(
+			`The first line is over ${MAX_ZH_SUMMARY} characters: "${summary.trim()}"`,
+		);
+	}
+	let inHighlights = false;
+	for (const line of lines) {
+		if (line.startsWith("### ")) inHighlights = HIGHLIGHT_HEADINGS.has(line.trim());
+		if (inHighlights || !line.startsWith("- ")) continue;
+		const item = line.slice(2).trim();
+		if ([...item].length > MAX_ZH_LINE) {
+			problems.push(`Over ${MAX_ZH_LINE} characters: "${item}"`);
+		}
+	}
+	return problems;
+}
+
 export function checkReleaseMedia(section, version, dir = mediaRoot) {
 	const { zh, en } = parseHighlights(section);
 	if (zh.length === 0 && en.length === 0) return [];

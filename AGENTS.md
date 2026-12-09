@@ -16,6 +16,6 @@ Current state and the costs that showed up before: `docs/upstream-sync/HANDOFF.m
 - One ticket at a time. Ask the owner when a product decision or a missing requirement changes the scope. Prove a fix with a test that failed before the change. Anything visible is checked by the owner in the running app.
 - After an edit: `pnpm fe fmt` and `pnpm fe test <filter>` (`--crate <package>` for a root-workspace crate). `pnpm fe test --all` and `pnpm fe lint` run once for a change landing on `main`, after review, and not while those files are still being edited.
 
-Build, test, and package only with `pnpm fe` (`pnpm fe` lists the commands). When asked to build, package, or 打包, run `pnpm fe package`.
+Build, test, and package only with `pnpm fe` (`pnpm fe` lists the commands). When asked to build, package, or 打包, run `pnpm fe package`. When asked to release (发布), follow `BUILD.md` "发布新版本": write the CHANGELOG section first, then `pnpm fe release <version>`.
 
 UI copy: `docs/copy-style.md`. Translations: `docs/i18n.md`. Visual rules: `docs/design/README.md`. Terms: `GLOSSARY.md`. Debugging: `docs/agents/debugging.md`.
