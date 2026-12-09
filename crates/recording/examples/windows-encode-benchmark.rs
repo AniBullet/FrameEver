@@ -205,13 +205,13 @@ mod bench {
                 preset,
                 bpp,
                 output_size,
-                d3d11_hw_input: (args.path == "d3d11").then(|| source.device.clone()),
+                d3d11_hw_input: (args.path != "readback").then(|| source.device.clone()),
                 ..Default::default()
             },
             args.mode != "instant",
         )?;
-        let zero_copy = encoder.is_d3d11_hw_input();
-        if args.path == "d3d11" && !zero_copy {
+        let zero_copy = args.path == "d3d11";
+        if args.path != "readback" && !encoder.is_d3d11_hw_input() {
             anyhow::bail!("the encoder did not take D3D11 input");
         }
 

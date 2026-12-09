@@ -390,6 +390,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
         segment_tx: Option<std::sync::mpsc::Sender<SegmentCompletedEvent>>,
         overlays: FrameOverlays,
     ) -> anyhow::Result<OutputPipeline> {
+        let zero_copy_device = screen_capture.d3d_device.clone();
         OutputPipeline::builder(segments_dir)
             .with_video::<screen_capture::VideoSource>(screen_capture)
             .with_timestamps(start_time)
@@ -408,7 +409,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 finish_wait: None,
                 offload_segment_bookkeeping: false,
                 frame_accounting: None,
-                zero_copy_device: None,
+                zero_copy_device: Some(zero_copy_device),
             })
             .await
     }

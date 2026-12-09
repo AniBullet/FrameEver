@@ -24,7 +24,7 @@ use windows::{
         },
         Dxgi::Common::{
             DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-            DXGI_FORMAT, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+            DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
         },
     },
     core::Interface,
@@ -48,6 +48,11 @@ pub enum D3D11HwError {
     NoSurface(i32),
     #[error("The encoder was not built for D3D11 input")]
     NotZeroCopy,
+    #[error(
+        "The encoder takes {expected:?} pixels, not {0:?}",
+        expected = "RGBA or BGRA"
+    )]
+    PixelFormat(ffmpeg::format::Pixel),
     #[error("The capture texture belongs to another D3D11 device")]
     DeviceMismatch,
     #[error("The capture texture is {actual:?}, the encoder takes {expected:?}")]
@@ -76,6 +81,11 @@ struct D3D11FramesContextFields {
     texture_infos: *mut c_void,
 }
 
+enum Source<'a> {
+    Texture(&'a ID3D11Texture2D, D3D11_BOX),
+    Pixels(&'a [u8], u32),
+}
+
 struct Nv12Converter {
     context: ID3D11DeviceContext,
     video_device: ID3D11VideoDevice,
@@ -91,8 +101,8 @@ impl Nv12Converter {
     fn new(
         device: &ID3D11Device,
         input_format: DXGI_FORMAT,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        (output_width, output_height): (u32, u32),
         fps: u32,
     ) -> windows::core::Result<Self> {
         let context = unsafe { device.GetImmediateContext() }?;
@@ -108,8 +118,8 @@ impl Nv12Converter {
             InputWidth: width,
             InputHeight: height,
             OutputFrameRate: rate,
-            OutputWidth: width,
-            OutputHeight: height,
+            OutputWidth: output_width,
+            OutputHeight: output_height,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
         };
         let enumerator = unsafe { video_device.CreateVideoProcessorEnumerator(&content) }?;
@@ -219,23 +229,32 @@ impl Nv12Converter {
 
     fn convert(
         &mut self,
-        texture: &ID3D11Texture2D,
-        area: &D3D11_BOX,
+        source: Source<'_>,
         surface: &ID3D11Texture2D,
         index: u32,
     ) -> windows::core::Result<()> {
         let output = self.output_view(surface, index)?;
         unsafe {
-            self.context.CopySubresourceRegion(
-                &self.input_texture,
-                0,
-                0,
-                0,
-                0,
-                texture,
-                0,
-                Some(area),
-            );
+            match source {
+                Source::Texture(texture, area) => self.context.CopySubresourceRegion(
+                    &self.input_texture,
+                    0,
+                    0,
+                    0,
+                    0,
+                    texture,
+                    0,
+                    Some(&area),
+                ),
+                Source::Pixels(pixels, stride) => self.context.UpdateSubresource(
+                    &self.input_texture,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    stride,
+                    0,
+                ),
+            }
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 pInputSurface: ManuallyDrop::new(Some(self.input_view.clone())),
@@ -257,8 +276,8 @@ pub struct D3D11HwFrames {
     device_ctx: *mut AVBufferRef,
     frames_ctx: *mut AVBufferRef,
     converter: Mutex<Nv12Converter>,
-    width: u32,
-    height: u32,
+    input_size: (u32, u32),
+    input_pixel: ffmpeg::format::Pixel,
 }
 
 unsafe impl Send for D3D11HwFrames {}
@@ -268,11 +287,11 @@ impl D3D11HwFrames {
     pub fn new(
         device: &ID3D11Device,
         input_format: DXGI_FORMAT,
-        width: u32,
-        height: u32,
+        input_size: (u32, u32),
+        output_size: (u32, u32),
         fps: u32,
     ) -> Result<Self, D3D11HwError> {
-        let converter = Nv12Converter::new(device, input_format, width, height, fps)
+        let converter = Nv12Converter::new(device, input_format, input_size, output_size, fps)
             .map_err(D3D11HwError::VideoProcessor)?;
         unsafe {
             let mut device_ctx = av_hwdevice_ctx_alloc(AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA);
@@ -296,8 +315,8 @@ impl D3D11HwFrames {
             let frames = (*frames_ctx).data as *mut AVHWFramesContext;
             (*frames).format = AVPixelFormat::AV_PIX_FMT_D3D11;
             (*frames).sw_format = AVPixelFormat::AV_PIX_FMT_NV12;
-            (*frames).width = width as i32;
-            (*frames).height = height as i32;
+            (*frames).width = output_size.0 as i32;
+            (*frames).height = output_size.1 as i32;
             (*frames).initial_pool_size = POOL_SIZE;
             let frame_fields = (*frames).hwctx as *mut D3D11FramesContextFields;
             (*frame_fields).bind_flags = D3D11_BIND_RENDER_TARGET.0 as u32;
@@ -313,8 +332,12 @@ impl D3D11HwFrames {
                 device_ctx,
                 frames_ctx,
                 converter: Mutex::new(converter),
-                width,
-                height,
+                input_size,
+                input_pixel: if input_format == DXGI_FORMAT_B8G8R8A8_UNORM {
+                    ffmpeg::format::Pixel::BGRA
+                } else {
+                    ffmpeg::format::Pixel::RGBA
+                },
             })
         }
     }
@@ -331,10 +354,10 @@ impl D3D11HwFrames {
         width: u32,
         height: u32,
     ) -> Result<ffmpeg::frame::Video, D3D11HwError> {
-        if (width, height) != (self.width, self.height) {
+        if (width, height) != self.input_size {
             return Err(D3D11HwError::SizeMismatch {
                 actual: (width, height),
-                expected: (self.width, self.height),
+                expected: self.input_size,
             });
         }
         let same_device = unsafe { texture.GetDevice() }
@@ -342,6 +365,38 @@ impl D3D11HwFrames {
         if !same_device {
             return Err(D3D11HwError::DeviceMismatch);
         }
+        let area = D3D11_BOX {
+            left: 0,
+            top: 0,
+            front: 0,
+            right: width,
+            bottom: height,
+            back: 1,
+        };
+        self.encode_source(Source::Texture(texture, area))
+    }
+
+    pub fn frame_from_pixels(
+        &self,
+        frame: &ffmpeg::frame::Video,
+    ) -> Result<ffmpeg::frame::Video, D3D11HwError> {
+        let size = (frame.width(), frame.height());
+        if size != self.input_size {
+            return Err(D3D11HwError::SizeMismatch {
+                actual: size,
+                expected: self.input_size,
+            });
+        }
+        if frame.format() != self.input_pixel {
+            return Err(D3D11HwError::PixelFormat(frame.format()));
+        }
+        let mut hw_frame =
+            self.encode_source(Source::Pixels(frame.data(0), frame.stride(0) as u32))?;
+        hw_frame.set_pts(frame.pts());
+        Ok(hw_frame)
+    }
+
+    fn encode_source(&self, source: Source<'_>) -> Result<ffmpeg::frame::Video, D3D11HwError> {
         let mut frame = ffmpeg::frame::Video::empty();
         let result = unsafe { av_hwframe_get_buffer(self.frames_ctx, frame.as_mut_ptr(), 0) };
         if result < 0 {
@@ -357,18 +412,10 @@ impl D3D11HwFrames {
         let Some(surface) = (unsafe { ID3D11Texture2D::from_raw_borrowed(&surface) }) else {
             return Err(D3D11HwError::NoSurface(-1));
         };
-        let area = D3D11_BOX {
-            left: 0,
-            top: 0,
-            front: 0,
-            right: width,
-            bottom: height,
-            back: 1,
-        };
         self.converter
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .convert(texture, &area, surface, index)
+            .convert(source, surface, index)
             .map_err(D3D11HwError::VideoProcessor)?;
         Ok(frame)
     }
@@ -388,6 +435,7 @@ impl Drop for D3D11HwFrames {
 pub fn download(
     frame: &ffmpeg::frame::Video,
     format: ffmpeg::format::Pixel,
+    (width, height): (u32, u32),
 ) -> Result<ffmpeg::frame::Video, ffmpeg::Error> {
     let mut nv12 = ffmpeg::frame::Video::empty();
     let result =
@@ -395,22 +443,23 @@ pub fn download(
     if result < 0 {
         return Err(ffmpeg::Error::from(result));
     }
-    let mut converted = if nv12.format() == format {
-        nv12
-    } else {
-        let mut converter = ffmpeg::software::scaling::Context::get(
-            nv12.format(),
-            nv12.width(),
-            nv12.height(),
-            format,
-            nv12.width(),
-            nv12.height(),
-            ffmpeg::software::scaling::Flags::BILINEAR,
-        )?;
-        let mut converted = ffmpeg::frame::Video::empty();
-        converter.run(&nv12, &mut converted)?;
-        converted
-    };
+    let mut converted =
+        if nv12.format() == format && (nv12.width(), nv12.height()) == (width, height) {
+            nv12
+        } else {
+            let mut converter = ffmpeg::software::scaling::Context::get(
+                nv12.format(),
+                nv12.width(),
+                nv12.height(),
+                format,
+                width,
+                height,
+                ffmpeg::software::scaling::Flags::BILINEAR,
+            )?;
+            let mut converted = ffmpeg::frame::Video::empty();
+            converter.run(&nv12, &mut converted)?;
+            converted
+        };
     converted.set_pts(frame.pts());
     Ok(converted)
 }
@@ -538,8 +587,26 @@ mod tests {
         rgb
     }
 
-    #[test]
-    fn a_capture_texture_encodes_without_a_cpu_copy_and_keeps_its_colours() {
+    fn bars_frame() -> frame::Video {
+        let bar = (WIDTH / COLORS.len() as u32) as usize;
+        let mut frame = frame::Video::new(format::Pixel::RGBA, WIDTH, HEIGHT);
+        let stride = frame.stride(0);
+        let pixels = frame.data_mut(0);
+        for y in 0..HEIGHT as usize {
+            for x in 0..WIDTH as usize {
+                let [red, green, blue] = COLORS[x / bar];
+                let offset = y * stride + x * 4;
+                pixels[offset..offset + 4].copy_from_slice(&[red, green, blue, 255]);
+            }
+        }
+        frame
+    }
+
+    fn encode_bars(output_size: Option<(u32, u32)>) -> Option<frame::Video> {
+        encode_bars_from(output_size, false)
+    }
+
+    fn encode_bars_from(output_size: Option<(u32, u32)>, pixels: bool) -> Option<frame::Video> {
         ffmpeg::init().unwrap();
         let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
         let texture = bars_texture(&device);
@@ -547,22 +614,27 @@ mod tests {
         let path = directory.path().join("zero-copy.mp4");
         let mut output = format::output(&path).unwrap();
         let config = VideoInfo::from_raw_ffmpeg(format::Pixel::RGBA, WIDTH, HEIGHT, 30);
-        let mut encoder = match H264EncoderBuilder::new(config)
+        let mut builder = H264EncoderBuilder::new(config)
             .with_preset(H264Preset::Ultrafast)
-            .with_bpp(2.0)
-            .build_d3d11_hw_input(&mut output, &device)
-        {
+            .with_bpp(2.0);
+        if let Some((width, height)) = output_size {
+            builder = builder.with_output_size(width, height).unwrap();
+        }
+        let mut encoder = match builder.build_d3d11_hw_input(&mut output, &device) {
             Ok(encoder) => encoder,
             Err(error) => {
                 eprintln!("skipped: no NVENC zero-copy input on this machine ({error})");
-                return;
+                return None;
             }
         };
         assert!(encoder.is_d3d11_hw_input());
         output.write_header().unwrap();
         for index in 0..30u64 {
-            let frame = encoder.d3d11_frame(&texture, WIDTH, HEIGHT).unwrap();
-            assert_eq!(frame.format(), format::Pixel::D3D11);
+            let frame = if pixels {
+                bars_frame()
+            } else {
+                encoder.d3d11_frame(&texture, WIDTH, HEIGHT).unwrap()
+            };
             encoder
                 .queue_frame(frame, Duration::from_millis(index * 33), &mut output)
                 .unwrap();
@@ -570,8 +642,10 @@ mod tests {
         encoder.flush(&mut output).unwrap();
         output.write_trailer().unwrap();
         drop(output);
+        Some(last_frame_as_rgb(&path))
+    }
 
-        let decoded = last_frame_as_rgb(&path);
+    fn assert_bars(decoded: &frame::Video) {
         let bar = decoded.width() as usize / COLORS.len();
         for (index, expected) in COLORS.iter().enumerate() {
             let x = index * bar + bar / 2;
@@ -587,13 +661,44 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_texture_encodes_without_a_cpu_copy_and_keeps_its_colours() {
+        let Some(decoded) = encode_bars(None) else {
+            return;
+        };
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
+        assert_bars(&decoded);
+    }
+
+    #[test]
+    fn a_capture_texture_is_scaled_on_the_gpu_to_the_recording_size() {
+        let Some(decoded) = encode_bars(Some((WIDTH / 2, HEIGHT / 2))) else {
+            return;
+        };
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH / 2, HEIGHT / 2));
+        assert_bars(&decoded);
+    }
+
+    #[test]
+    fn a_baked_software_frame_is_uploaded_and_scaled_on_the_gpu() {
+        let Some(decoded) = encode_bars_from(Some((WIDTH / 2, HEIGHT / 2)), true) else {
+            return;
+        };
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH / 2, HEIGHT / 2));
+        assert_bars(&decoded);
+    }
+
+    #[test]
     fn a_texture_of_another_size_is_refused() {
         ffmpeg::init().unwrap();
         let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
         let texture = bars_texture(&device);
-        let Ok(frames) =
-            super::D3D11HwFrames::new(&device, DXGI_FORMAT_R8G8B8A8_UNORM, WIDTH * 2, HEIGHT, 30)
-        else {
+        let Ok(frames) = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH * 2, HEIGHT),
+            (WIDTH * 2, HEIGHT),
+            30,
+        ) else {
             eprintln!("skipped: no D3D11 video processor on this machine");
             return;
         };

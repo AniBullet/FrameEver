@@ -546,10 +546,7 @@ impl WindowsFragmentedM4SMuxer {
             video_bitrate: self.video_bitrate,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
-            d3d11_hw_input: self
-                .zero_copy_device
-                .clone()
-                .filter(|_| self.overlays.is_empty()),
+            d3d11_hw_input: self.zero_copy_device.clone(),
             ..Default::default()
         };
 
@@ -693,27 +690,29 @@ impl WindowsFragmentedM4SMuxer {
 
                     let (ffmpeg_frame, timestamp, repeat) = match pacer.next(&video_rx, &pause_flag)
                     {
-                        Paced::Frame(frame, ts) => match encoder_frame(&encoder_clone, &frame) {
-                            Ok(mut f) => {
-                                if let Some(baker) = &mut baker {
-                                    baker.captured(&mut f, std::time::Instant::now());
+                        Paced::Frame(frame, ts) => {
+                            match encoder_frame(&encoder_clone, &frame, baker.is_none()) {
+                                Ok(mut f) => {
+                                    if let Some(baker) = &mut baker {
+                                        baker.captured(&mut f, std::time::Instant::now());
+                                    }
+                                    last_ffmpeg_frame = Some(reference_video_frame(&f));
+                                    (Some(f), ts, false)
                                 }
-                                last_ffmpeg_frame = Some(reference_video_frame(&f));
-                                (Some(f), ts, false)
-                            }
-                            Err(e) => {
-                                warn!("Failed to convert D3D11 frame: {e:?}");
-                                if let Some(accounting) = &frame_accounting {
-                                    accounting.record_encoded(false, false, None);
+                                Err(e) => {
+                                    warn!("Failed to convert D3D11 frame: {e:?}");
+                                    if let Some(accounting) = &frame_accounting {
+                                        accounting.record_encoded(false, false, None);
+                                    }
+                                    duplicated_frames += 1;
+                                    (
+                                        last_ffmpeg_frame.as_ref().map(reference_video_frame),
+                                        ts,
+                                        true,
+                                    )
                                 }
-                                duplicated_frames += 1;
-                                (
-                                    last_ffmpeg_frame.as_ref().map(reference_video_frame),
-                                    ts,
-                                    true,
-                                )
                             }
-                        },
+                        }
                         Paced::Repeat(ts) => {
                             let Some(f) = &last_ffmpeg_frame else {
                                 continue;
@@ -738,7 +737,8 @@ impl WindowsFragmentedM4SMuxer {
                             loop {
                                 match video_rx.recv_timeout(Duration::from_millis(10)) {
                                     Ok(Some((frame, ts))) => {
-                                        match encoder_frame(&encoder_clone, &frame) {
+                                        match encoder_frame(&encoder_clone, &frame, baker.is_none())
+                                        {
                                             Ok(mut f) => {
                                                 if let Some(baker) = &mut baker {
                                                     baker.captured(
@@ -862,11 +862,12 @@ impl WindowsFragmentedM4SMuxer {
 fn encoder_frame(
     encoder: &Mutex<SegmentedVideoEncoder>,
     frame: &screen_capture::ScreenFrame,
+    pixels_untouched: bool,
 ) -> anyhow::Result<ffmpeg::frame::Video> {
     let mut encoder = encoder
         .lock()
         .map_err(|_| anyhow!("Encoder mutex poisoned"))?;
-    if encoder.is_d3d11_hw_input() {
+    if pixels_untouched && encoder.is_d3d11_hw_input() {
         match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
             Ok(hw_frame) => return Ok(hw_frame),
             Err(D3D11HwError::DeviceMismatch) => {

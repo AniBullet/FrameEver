@@ -546,16 +546,10 @@ impl H264EncoderBuilder {
             }
             other => return Err(unavailable(format!("input pixel format {other:?}"))),
         };
-        if let Some((width, height)) = self.output_size
-            && (width != input_config.width || height != input_config.height)
-        {
-            return Err(unavailable(format!(
-                "scaling {}x{} -> {}x{} needs the software input path",
-                input_config.width, input_config.height, width, height
-            )));
-        }
-        let (width, height) = (input_config.width, input_config.height);
-        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        let input_size = (input_config.width, input_config.height);
+        let (raw_width, raw_height) = self.output_size.unwrap_or(input_size);
+        let (width, height) = (ensure_even(raw_width), ensure_even(raw_height));
+        if width == 0 || height == 0 {
             return Err(H264EncoderError::InvalidOutputDimensions { width, height });
         }
         let Some((codec, encoder_options)) = get_codec_and_options(
@@ -591,8 +585,14 @@ impl H264EncoderBuilder {
         .map_err(H264EncoderError::SelfTest)?;
 
         let fps = input_config.frame_rate.0 / input_config.frame_rate.1.max(1);
-        let hw_frames = D3D11HwFrames::new(device, texture_format, width, height, fps as u32)
-            .map_err(|error| unavailable(error.to_string()))?;
+        let hw_frames = D3D11HwFrames::new(
+            device,
+            texture_format,
+            input_size,
+            (width, height),
+            fps as u32,
+        )
+        .map_err(|error| unavailable(error.to_string()))?;
         let software_fallback = self.clone();
 
         let encoder = {
@@ -644,8 +644,8 @@ impl H264EncoderBuilder {
             output_width: width,
             output_height: height,
             input_format: input_config.pixel_format,
-            input_width: width,
-            input_height: height,
+            input_width: input_size.0,
+            input_height: input_size.1,
             converted_frame_pool: None,
             d3d11_hw: Some(Arc::new(hw_frames)),
             software_fallback: Some(Box::new(software_fallback)),
@@ -1409,8 +1409,22 @@ impl H264Encoder {
 
         #[cfg(windows)]
         if frame.format() == format::Pixel::D3D11 && self.output_format != format::Pixel::D3D11 {
-            frame = d3d11_hw::download(&frame, self.input_format)
-                .map_err(QueueFrameError::Converter)?;
+            frame = d3d11_hw::download(
+                &frame,
+                self.input_format,
+                (self.input_width, self.input_height),
+            )
+            .map_err(QueueFrameError::Converter)?;
+        }
+
+        #[cfg(windows)]
+        if let Some(hw_frames) = &self.d3d11_hw
+            && frame.format() != format::Pixel::D3D11
+        {
+            frame = hw_frames.frame_from_pixels(&frame).map_err(|error| {
+                warn!(%error, "Could not upload a software frame to the D3D11 encoder");
+                QueueFrameError::Converter(ffmpeg::Error::InvalidData)
+            })?;
         }
 
         self.base
