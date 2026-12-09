@@ -42,7 +42,6 @@ use crate::{
     main_window::{
         HEADER_HEIGHT, focus_ring,
         shell::{self, LibraryEscLayers, LibraryEscStep},
-        title_icon,
     },
     onboarding_doodles,
     session::{Phase, RecordingSession},
@@ -502,12 +501,7 @@ impl LibraryWindow {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let settings = title_icon(theme, "settings", "icons/settings.svg", t!("Settings"))
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.defer(|cx: &mut gpui::App| {
-                    app_windows::open_settings(crate::settings_window::last_page(), cx)
-                });
-            }));
+        let settings = crate::main_window::surfaces::settings_icon(theme);
         let header = div()
             .when(cfg!(target_os = "windows"), |header| {
                 header.window_control_area(gpui::WindowControlArea::Drag)

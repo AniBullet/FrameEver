@@ -70,16 +70,36 @@ pub(crate) fn title_icon(
     )
 }
 
+pub(crate) fn settings_icon(theme: Theme) -> gpui::Stateful<gpui::Div> {
+    let attention = crate::agent_skills::attention();
+    title_icon(theme, "settings", "icons/settings.svg", t!("Settings"))
+        .relative()
+        .when(attention, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(4.))
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(theme.link),
+            )
+        })
+        .on_click(|_, _, cx| {
+            cx.defer(|cx: &mut gpui::App| {
+                let page = if crate::agent_skills::attention() {
+                    crate::settings_window::catalog::Page::Advanced
+                } else {
+                    crate::settings_window::last_page()
+                };
+                app_windows::open_settings(page, cx)
+            });
+        })
+}
+
 impl MainWindow {
-    fn settings_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let theme = self.theme;
-        title_icon(theme, "settings", "icons/settings.svg", t!("Settings")).on_click(cx.listener(
-            |_, _, _, cx| {
-                cx.defer(|cx: &mut gpui::App| {
-                    app_windows::open_settings(crate::settings_window::last_page(), cx)
-                });
-            },
-        ))
+    fn settings_button(&self, _cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        settings_icon(self.theme)
     }
 
     pub(super) fn render_compact_title(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -898,6 +898,7 @@ fn guide_json_is_parseable_and_self_describing() {
         "screenshot",
         "agents install",
         "agents remove",
+        "agents list",
         "recordings list",
         "project validate",
         "automations list",
@@ -993,6 +994,175 @@ fn agent_installer_emits_json_error_without_confirmation() {
         .unwrap();
     assert_eq!(installer_output.status.code(), Some(1));
     assert!(parse_json(&installer_output)["error"].is_string());
+}
+
+fn agents_in(home: &std::path::Path, args: &[&str]) -> std::process::Output {
+    frameever()
+        .arg("agents")
+        .args(args)
+        .env("FRAMEEVER_AGENT_HOME", home)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn agent_installer_puts_an_agent_target_in_the_folder_it_reads() {
+    let home = tempfile::tempdir().unwrap();
+    let output = agents_in(
+        home.path(),
+        &["install", "--target", "codex", "--yes", "--json"],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(parse_json(&output)["target"], "codex");
+    assert!(
+        home.path()
+            .join(".agents/skills/frameever/SKILL.md")
+            .exists()
+    );
+    assert!(!home.path().join(".codex").exists());
+}
+
+#[test]
+fn agent_installer_rejects_an_unknown_target_and_names_the_valid_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let output = agents_in(
+        home.path(),
+        &["install", "--target", "emacs", "--yes", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error = parse_json(&output)["error"].as_str().unwrap().to_string();
+    for id in ["shared", "claude", "antigravity", "codex", "cursor"] {
+        assert!(error.contains(id), "error missing {id}: {error}");
+    }
+    assert!(!home.path().join(".agents").exists());
+}
+
+#[test]
+fn agent_installer_needs_exactly_one_of_target_and_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let neither = agents_in(home.path(), &["install", "--yes"]);
+    assert_eq!(neither.status.code(), Some(2));
+    let both = agents_in(
+        home.path(),
+        &["install", "--target", "shared", "--folder", "x", "--yes"],
+    );
+    assert_eq!(both.status.code(), Some(2));
+}
+
+#[test]
+fn agent_installer_remembers_a_custom_folder_and_remove_forgets_it() {
+    let home = tempfile::tempdir().unwrap();
+    let custom = home.path().join("work/skills");
+    let custom_text = custom.to_str().unwrap();
+    let installed = agents_in(
+        home.path(),
+        &["install", "--folder", custom_text, "--yes", "--json"],
+    );
+    assert!(installed.status.success(), "stderr: {}", stderr(&installed));
+    assert_eq!(parse_json(&installed)["target"], "custom");
+    assert!(custom.join("frameever/SKILL.md").exists());
+
+    let listed = parse_json(&agents_in(home.path(), &["list", "--json"]));
+    let folders = listed["folders"].as_array().unwrap();
+    let entry = folders.iter().find(|f| f["id"] == "custom").unwrap();
+    assert_eq!(entry["installed"], true);
+    assert_eq!(entry["readers"].as_array().unwrap().len(), 0);
+
+    let removed = agents_in(
+        home.path(),
+        &["remove", "--folder", custom_text, "--yes", "--json"],
+    );
+    assert!(removed.status.success(), "stderr: {}", stderr(&removed));
+    assert!(!custom.join("frameever/SKILL.md").exists());
+    let listed = parse_json(&agents_in(home.path(), &["list", "--json"]));
+    assert!(
+        listed["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["id"] != "custom")
+    );
+}
+
+#[test]
+fn agent_remove_without_a_target_takes_every_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let custom = home.path().join("work/skills");
+    for args in [
+        vec!["install", "--target", "shared", "--yes"],
+        vec!["install", "--target", "claude", "--yes"],
+        vec!["install", "--folder", custom.to_str().unwrap(), "--yes"],
+    ] {
+        assert!(agents_in(home.path(), &args).status.success());
+    }
+    let legacy = home.path().join(".codex/skills/frameever/SKILL.md");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, "---\nname: frameever\n---\nold\n").unwrap();
+
+    let removed = agents_in(home.path(), &["remove", "--yes", "--json"]);
+    assert!(removed.status.success(), "stderr: {}", stderr(&removed));
+    assert_eq!(parse_json(&removed)["target"], "all");
+    for path in [
+        home.path().join(".agents/skills/frameever/SKILL.md"),
+        home.path().join(".claude/skills/frameever/SKILL.md"),
+        custom.join("frameever/SKILL.md"),
+        legacy,
+    ] {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    let listed = parse_json(&agents_in(home.path(), &["list", "--json"]));
+    assert!(
+        listed["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["id"] != "custom")
+    );
+}
+
+#[test]
+fn agent_list_reports_folders_and_agents_as_json() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".cursor")).unwrap();
+    assert!(
+        agents_in(home.path(), &["install", "--target", "cursor", "--yes"])
+            .status
+            .success()
+    );
+    let output = agents_in(home.path(), &["list", "--format", "json"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let json = parse_json(&output);
+
+    let folders = json["folders"].as_array().unwrap();
+    let ids: Vec<&str> = folders.iter().map(|f| f["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["shared", "claude", "antigravity"]);
+    let shared = &folders[0];
+    assert_eq!(shared["installed"], true);
+    assert!(
+        shared["path"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .ends_with(".agents/skills")
+    );
+    let readers: Vec<&str> = shared["readers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert!(readers.contains(&"codex") && readers.contains(&"cursor"));
+    assert_eq!(folders[1]["installed"], false);
+
+    let agents = json["agents"].as_array().unwrap();
+    let find = |id: &str| agents.iter().find(|a| a["id"] == id).unwrap();
+    assert_eq!(find("cursor")["detected"], true);
+    assert_eq!(find("cursor")["installedThrough"], "shared");
+    assert_eq!(find("codex")["detected"], false);
+    assert_eq!(find("codex")["installedThrough"], "shared");
+    assert_eq!(find("claude")["installedThrough"], serde_json::Value::Null);
+    assert_eq!(find("claude")["label"], "Claude Code");
 }
 
 #[test]

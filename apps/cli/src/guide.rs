@@ -109,8 +109,8 @@ fn build() -> Guide {
             EnvVar {
                 name: "FRAMEEVER_AGENT_HOME",
                 required: false,
-                used_by: "agents install, agents remove",
-                description: "Folder to use in place of the home folder when finding each agent's skills folder.",
+                used_by: "agents install, agents remove, agents list",
+                description: "Folder to use in place of the home folder when finding the skills folders.",
             },
         ],
         exit_codes: vec![
@@ -211,13 +211,19 @@ fn build() -> Guide {
             ),
             cmd(
                 "agents install",
-                "Install the FrameEver skill for one agent (claude, codex or cursor). --dry-run previews; --yes skips the prompt.",
+                "Install the FrameEver skill into a skills folder: --target <shared|claude|antigravity|agent id> or --folder <path>. --dry-run previews; --yes skips the prompt.",
                 OutputMode::SingleJson,
                 &[],
             ),
             cmd(
                 "agents remove",
-                "Remove the FrameEver skill from one agent, or from every agent when --target is left out.",
+                "Remove the FrameEver skill from one folder (--target or --folder), or from every folder when both are left out.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "agents list",
+                "List the skills folders and the agents, with which agent finds the skill through which folder.",
                 OutputMode::SingleJson,
                 &[],
             ),

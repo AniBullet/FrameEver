@@ -23,7 +23,7 @@ use std::{
 use crate::changelog;
 use frameever_cli_install::{
     self as cli_install,
-    agent_skill::{Agent, Home, Status},
+    agent_skill::{Folder, Home, Place},
 };
 use gpui::StyledImage as _;
 use gpui::{
@@ -154,8 +154,8 @@ pub(crate) struct PagesState {
     cli_error: Option<String>,
     cli_copied: bool,
     cli_copied_reset: Option<gpui::Task<()>>,
-    agents: Vec<(Agent, Status)>,
-    agent_busy: Option<Agent>,
+    agents: Vec<crate::agent_skills::FolderRow>,
+    agent_busy: Option<Folder>,
     agent_error: Option<String>,
 
     // Transcription (transcription.tsx)
@@ -265,6 +265,9 @@ impl SettingsWindow {
             Page::Advanced => {
                 self.cli_refresh(window, cx);
                 self.agents_refresh();
+                if crate::agent_skills::attended() {
+                    cx.refresh_windows();
+                }
                 self.diagnostic_load_selftest(window, cx);
             }
             Page::Editing => {
@@ -1532,13 +1535,35 @@ impl SettingsWindow {
 
     fn agents_refresh(&mut self) {
         self.pages.agents = Home::current()
-            .map(|home| crate::agent_skills::statuses(&home))
+            .map(|home| crate::agent_skills::rows(&home))
             .unwrap_or_default();
+    }
+
+    fn agent_pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.agent_run(Folder::Custom(dir), false, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn agent_run(
         &mut self,
-        agent: Agent,
+        folder: Folder,
         remove: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1546,7 +1571,7 @@ impl SettingsWindow {
         if self.pages.agent_busy.is_some() {
             return;
         }
-        self.pages.agent_busy = Some(agent);
+        self.pages.agent_busy = Some(folder.clone());
         self.pages.agent_error = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -1555,13 +1580,24 @@ impl SettingsWindow {
                 .spawn(async move {
                     let home = Home::current()?;
                     if remove {
-                        crate::agent_skills::remove(&home, agent)
-                    } else {
-                        let command_installed =
-                            cli_install::status().is_ok_and(|status| status.installed);
-                        crate::agent_skills::install(&home, agent, command_installed, || {
-                            cli_install::install().map(|_| ())
-                        })
+                        return crate::agent_skills::remove(&home, &folder);
+                    }
+                    let command_installed =
+                        cli_install::status().is_ok_and(|status| status.installed);
+                    let install_command = || cli_install::install().map(|_| ());
+                    match &folder {
+                        Folder::Custom(path) => crate::agent_skills::add_folder(
+                            &home,
+                            path,
+                            command_installed,
+                            install_command,
+                        ),
+                        Folder::Place(_) => crate::agent_skills::install(
+                            &home,
+                            &folder,
+                            command_installed,
+                            install_command,
+                        ),
                     }
                 })
                 .await;
@@ -1580,97 +1616,174 @@ impl SettingsWindow {
 
     pub(crate) fn render_agents(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme;
-        let busy = self.pages.agent_busy;
-        let rows = self.pages.agents.iter().map(|(agent, status)| {
-            let agent = *agent;
-            let name = crate::agent_skills::label(agent);
-            let (icon, color, tip) = match status {
-                Status::Installed => (
+        let busy = self.pages.agent_busy.clone();
+        let tip = move |id: SharedString, text: String, child: gpui::AnyElement| {
+            div()
+                .id(id)
+                .aria_label(SharedString::from(text.clone()))
+                .tooltip(move |_, cx| ui::Tooltip::new(&theme, text.clone()).view(cx))
+                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                .child(child)
+        };
+        let rows = self.pages.agents.iter().enumerate().map(|(index, row)| {
+            let folder = row.folder.clone();
+            let installed = row.installed;
+            let working = busy.as_ref() == Some(&row.folder);
+            let path = row.path.to_string_lossy().to_string();
+            let name: gpui::AnyElement = match &row.folder {
+                Folder::Place(Place::Shared) => div().child(t!("Shared folder")).into_any_element(),
+                Folder::Place(Place::Claude) => div().child("Claude Code").into_any_element(),
+                Folder::Place(Place::Antigravity) => div().child("Antigravity").into_any_element(),
+                Folder::Custom(_) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .child(
+                        svg()
+                            .path("icons/folder.svg")
+                            .size(px(14.))
+                            .flex_none()
+                            .text_color(theme.settings_muted()),
+                    )
+                    .child(div().min_w_0().truncate().child(path.clone()))
+                    .into_any_element(),
+            };
+            let separator = t!(", ").to_string();
+            let readers: Option<gpui::AnyElement> = match &row.folder {
+                Folder::Custom(_) => None,
+                Folder::Place(_) if row.found.is_empty() && row.others.len() <= 3 => Some(
+                    div()
+                        .text_color(theme.settings_muted())
+                        .child(row.others.join(&separator))
+                        .into_any_element(),
+                ),
+                Folder::Place(_) => {
+                    let more = (!row.others.is_empty()).then(|| {
+                        let label = if row.found.is_empty() {
+                            t!("{count} agents", count = row.others.len()).to_string()
+                        } else {
+                            format!("+{}", row.others.len())
+                        };
+                        tip(
+                            SharedString::from(format!("agent-readers-{index}")),
+                            row.others.join(&separator),
+                            div()
+                                .text_color(theme.settings_muted())
+                                .child(label)
+                                .into_any_element(),
+                        )
+                    });
+                    Some(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(10.))
+                            .text_color(theme.settings_text())
+                            .children(row.found.iter().map(|name| div().child(*name)))
+                            .children(more)
+                            .into_any_element(),
+                    )
+                }
+            };
+            let (icon, color, status) = if installed {
+                (
                     "icons/circle-check.svg",
                     Hsla::from(theme.success_text),
                     t!("Installed").to_string(),
-                ),
-                Status::Shared(owner) => (
-                    "icons/circle-check.svg",
-                    theme.settings_muted(),
-                    t!(
-                        "Installed through {agent}",
-                        agent = crate::agent_skills::label(*owner)
-                    )
-                    .to_string(),
-                ),
-                Status::NotInstalled => (
+                )
+            } else {
+                (
                     "icons/circle.svg",
                     theme.settings_muted(),
                     t!("Not installed").to_string(),
-                ),
+                )
             };
-            let installed = *status == Status::Installed;
-            let working = busy == Some(agent);
-            let action: Option<gpui::AnyElement> = match status {
-                Status::Shared(_) => None,
-                _ => Some(
-                    self.button(
-                        format!("agent-{}", agent.id()),
-                        (
-                            if installed {
-                                ui::ButtonVariant::Gray
-                            } else {
-                                ui::ButtonVariant::Dark
-                            },
-                            None,
-                        ),
-                        match (installed, working) {
-                            (true, true) => t!("Removing..."),
-                            (true, false) => t!("Remove"),
-                            (false, true) => t!("Installing..."),
-                            (false, false) => t!("Install"),
-                        },
-                        busy.is_some(),
-                        cx,
-                        move |this, window, cx| this.agent_run(agent, installed, window, cx),
-                    )
-                    .into_any_element(),
+            let button = self.button(
+                format!("agent-folder-{index}"),
+                (
+                    if installed {
+                        ui::ButtonVariant::Gray
+                    } else {
+                        ui::ButtonVariant::Dark
+                    },
+                    None,
                 ),
-            };
+                match (installed, working) {
+                    (true, true) => t!("Removing..."),
+                    (true, false) => t!("Remove"),
+                    (false, true) => t!("Installing..."),
+                    (false, false) => t!("Install"),
+                },
+                busy.is_some(),
+                cx,
+                move |this, window, cx| this.agent_run(folder.clone(), installed, window, cx),
+            );
             div()
                 .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
                 .justify_between()
                 .gap(px(12.))
+                .py(px(6.))
                 .child(
                     div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .min_w_0()
                         .text_size(px(13.))
                         .text_color(theme.settings_text())
-                        .child(name),
+                        .child(name)
+                        .when(matches!(row.folder, Folder::Place(_)), |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme.settings_muted())
+                                    .truncate()
+                                    .child(path.clone()),
+                            )
+                        })
+                        .children(
+                            readers
+                                .map(|readers| div().pt(px(2.)).text_size(px(12.)).child(readers)),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_none()
                         .items_center()
                         .gap(px(12.))
                         .child(
-                            div()
-                                .id(SharedString::from(format!("agent-status-{}", agent.id())))
-                                .role(gpui::Role::Image)
-                                .aria_label(tip.clone())
-                                .tooltip({
-                                    let tip = tip.clone();
-                                    move |_, cx| ui::Tooltip::new(&theme, tip.clone()).view(cx)
-                                })
-                                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
-                                .child(svg().path(icon).size(px(16.)).text_color(color)),
+                            tip(
+                                SharedString::from(format!("agent-status-{index}")),
+                                status,
+                                svg()
+                                    .path(icon)
+                                    .size(px(16.))
+                                    .text_color(color)
+                                    .into_any_element(),
+                            )
+                            .role(gpui::Role::Image),
                         )
-                        .children(action),
+                        .child(button),
                 )
         });
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(4.))
             .children(rows)
+            .child(div().pt(px(4.)).child(self.button(
+                "agent-add-folder",
+                (ui::ButtonVariant::Gray, Some("icons/plus.svg")),
+                t!("Add folder..."),
+                busy.is_some(),
+                cx,
+                |this, window, cx| this.agent_pick_folder(window, cx),
+            )))
             .when_some(self.pages.agent_error.clone(), |this, error| {
                 this.child(
                     div()

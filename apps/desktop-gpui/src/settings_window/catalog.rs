@@ -312,7 +312,11 @@ const AUTOMATIONS: &[Group] = &[Group {
 const ADVANCED: &[Group] = &[
     Group {
         title: n!("Command line"),
-        rows: &[Row::Cli, Row::Agents],
+        rows: &[Row::Cli],
+    },
+    Group {
+        title: n!("AI agent skill"),
+        rows: &[Row::Agents],
     },
     Group {
         title: n!("Reliability"),

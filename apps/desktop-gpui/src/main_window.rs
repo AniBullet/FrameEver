@@ -18,7 +18,7 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-pub(crate) use surfaces::{focus_ring, title_icon};
+pub(crate) use surfaces::focus_ring;
 
 use crate::{
     MAIN_WINDOW_WIDTH, app_windows, devices,

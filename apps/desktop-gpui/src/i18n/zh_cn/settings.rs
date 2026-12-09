@@ -305,7 +305,11 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "Installs the FrameEver skill so agents can use frameever.",
         "安装 frameever skill，agent 就能使用 frameever。",
     ),
-    ("Installed through {agent}", "已通过 {agent} 安装"),
+    ("AI agent skill", "AI agent skill"),
+    ("Shared folder", "通用目录"),
+    ("Add folder...", "添加文件夹…"),
+    ("{count} agents", "{count} 个 agent"),
+    (", ", "、"),
     ("Installed", "已安装"),
     ("Not installed", "未安装"),
     (

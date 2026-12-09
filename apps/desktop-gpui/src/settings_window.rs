@@ -474,7 +474,7 @@ fn theme_preview(theme: AppTheme) -> &'static str {
 fn hides_label(row: Row) -> bool {
     matches!(
         row,
-        Row::StorageFolder | Row::NameTemplate | Row::ExcludedWindows | Row::Licences
+        Row::StorageFolder | Row::NameTemplate | Row::ExcludedWindows | Row::Licences | Row::Agents
     )
 }
 

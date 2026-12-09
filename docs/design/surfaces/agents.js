@@ -218,8 +218,8 @@ const copy = () => {
 			[
 				["Installer", "安装器"],
 				[
-					"Checked by default on a fresh install, never asked again on an update. Checked also turns PATH on. On its next start the app installs into each folder that a found agent reads.",
-					"全新安装默认勾选，更新时不再询问。勾选同时打开 PATH。应用下次启动时，给找到的 agent 会读的每个文件夹安装。",
+					"Checked by default on a fresh install, never asked again on an update. Checked also turns PATH on. On its next start the app installs into the first folder each found agent reads, so a machine with only Cursor gets one copy in the shared folder.",
+					"全新安装默认勾选，更新时不再询问。勾选同时打开 PATH。应用下次启动时，装到每个找到的 agent 首先读取的文件夹，所以只装了 Cursor 的电脑只在通用目录放一份。",
 				],
 			],
 			[
