@@ -423,6 +423,13 @@
 			"rules": [
 				"cap-extension"
 			],
+			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
+			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
+		},
+		{
+			"rules": [
+				"cap-extension"
+			],
 			"files": "^apps/desktop-gpui/src/library\\.rs$",
 			"reason": "Tests that .cap folders from older versions are ignored by the library and storage scans or keep loading from metadata"
 		},
