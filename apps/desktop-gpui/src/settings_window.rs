@@ -542,7 +542,7 @@ pub struct SettingsWindow {
     _field_events: [gpui::Subscription; 2],
     placeholders: ui::CollapsibleState,
     placeholders_task: Option<gpui::Task<()>>,
-    changelog_all: bool,
+    pub(crate) changelog: crate::changelog::Expanded,
     slider_track: Rc<Cell<Option<Bounds<Pixels>>>>,
     bitrate_track: Rc<Cell<Option<Bounds<Pixels>>>>,
     input_size_track: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -626,7 +626,10 @@ impl SettingsWindow {
             _field_events: field_events,
             placeholders: ui::CollapsibleState::new(false),
             placeholders_task: None,
-            changelog_all: false,
+            changelog: crate::changelog::Expanded {
+                open: crate::changelog::newest_version().into_iter().collect(),
+                ..Default::default()
+            },
             slider_track: Rc::new(Cell::new(None)),
             bitrate_track: Rc::new(Cell::new(None)),
             input_size_track: Rc::new(Cell::new(None)),
@@ -3772,13 +3775,23 @@ impl SettingsWindow {
         )
     }
 
-    pub(crate) fn toggle_changelog(&mut self, cx: &mut Context<Self>) {
-        self.changelog_all = !self.changelog_all;
+    pub(crate) fn toggle_changelog_version(&mut self, version: &str, cx: &mut Context<Self>) {
+        if !self.changelog.open.remove(version) {
+            self.changelog.open.insert(version.to_string());
+        }
         cx.notify();
     }
 
-    pub(crate) fn changelog_all(&self) -> bool {
-        self.changelog_all
+    pub(crate) fn toggle_changelog_more(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.changelog.more.remove(key) {
+            self.changelog.more.insert(key.to_string());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn show_older_changelog(&mut self, cx: &mut Context<Self>) {
+        self.changelog.older = true;
+        cx.notify();
     }
 }
 

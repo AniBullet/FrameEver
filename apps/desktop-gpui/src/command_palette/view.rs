@@ -573,6 +573,7 @@ pub fn act(palette: &Entity<CommandPalette>, outcome: &Outcome, cx: &mut App) ->
                     cx.activate(true);
                 }),
                 Command::ShowOnboarding => cx.defer(app_windows::show_onboarding_again),
+                Command::ShowWhatsNew => cx.defer(|cx| crate::whats_new_window::open(None, cx)),
                 Command::OpenStorageFolder => {
                     library::open_with_system(&library::storage().storage_dir(), cx);
                 }

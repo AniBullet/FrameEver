@@ -136,6 +136,7 @@ mod unused_media;
 mod update_panel;
 mod updates;
 mod whats_new_clip;
+mod whats_new_window;
 mod window_arrange;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};

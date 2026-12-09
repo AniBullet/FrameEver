@@ -14,11 +14,12 @@ use crate::{
 mod offer;
 
 pub(crate) use offer::{Indicator, UpdateFailure, UpdateMemory, UpdateStatus};
-use offer::{Notice, indicator, notice, offered};
+use offer::{Notice, WhatsNewLaunch, indicator, notice, offered};
 
 const STABLE_FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const NIGHTLY_FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const WHATS_NEW_DELAY: Duration = Duration::from_millis(1500);
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
 const BUSY_MESSAGE: &str =
     n!("Finish your recording, export, import, or transcription task before updating.");
@@ -62,6 +63,7 @@ struct UpdateScheduler {
     dismissed: bool,
     notice_waiting: bool,
     memory: UpdateMemory,
+    whats_new_pill: bool,
 }
 
 impl Global for UpdateScheduler {}
@@ -200,6 +202,43 @@ fn remember(cx: &mut App, change: impl Fn(&mut UpdateMemory) + Send + 'static) {
     cx.background_executor()
         .spawn(async move { crate::store::update(|state| change(&mut state.updates)) })
         .detach();
+}
+
+pub(crate) fn whats_new_pill(cx: &App) -> bool {
+    cx.try_global::<UpdateScheduler>()
+        .is_some_and(|scheduler| scheduler.whats_new_pill)
+}
+
+pub(crate) fn whats_new_opened(cx: &mut App) {
+    let Ok(version) = current_version() else {
+        return;
+    };
+    if !cx.has_global::<UpdateScheduler>() {
+        return;
+    }
+    cx.global_mut::<UpdateScheduler>().whats_new_pill = false;
+    remember(cx, move |memory| memory.saw_whats_new(&version));
+    refresh_surfaces(cx);
+}
+
+fn launch_whats_new() -> WhatsNewLaunch {
+    let Ok(current) = current_version() else {
+        return WhatsNewLaunch::Nothing;
+    };
+    let available = crate::whats_new_clip::VERSION == current.to_string()
+        && crate::whats_new_window::newest().is_some();
+    let onboarded = crate::store::has_completed_onboarding();
+    let mut launch = WhatsNewLaunch::Nothing;
+    crate::store::update(|state| {
+        launch = state
+            .updates
+            .launch_whats_new(&current, available, onboarded);
+    });
+    #[cfg(debug_assertions)]
+    if std::env::var("FRAMEEVER_GPUI_WHATS_NEW_PREVIEW").is_ok_and(|value| value == "1") {
+        return WhatsNewLaunch::Open;
+    }
+    launch
 }
 
 pub(crate) fn current_version_label() -> &'static str {
@@ -421,6 +460,7 @@ fn shows_checking(manual: bool, status: &UpdateStatus) -> bool {
 pub(crate) fn schedule_startup_check(cx: &mut App) {
     let (wake, requests) = flume::bounded(1);
     let settings = GeneralSettings::load();
+    let whats_new = launch_whats_new();
     cx.set_global(UpdateScheduler {
         wake,
         pending: PendingUpdateRequests::default(),
@@ -434,7 +474,15 @@ pub(crate) fn schedule_startup_check(cx: &mut App) {
         dismissed: false,
         notice_waiting: false,
         memory: crate::store::load().updates,
+        whats_new_pill: whats_new == WhatsNewLaunch::Pill,
     });
+    if whats_new == WhatsNewLaunch::Open {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(WHATS_NEW_DELAY).await;
+            cx.update(|cx| crate::whats_new_window::open(None, cx));
+        })
+        .detach();
+    }
     #[cfg(debug_assertions)]
     preview_from_env(cx);
 
@@ -748,6 +796,7 @@ pub(crate) fn install_and_relaunch(cx: &mut App) {
             version,
             executable,
         } => {
+            expect_whats_new(&version);
             relaunch_into(&version, &executable, cx);
             return;
         }
@@ -764,6 +813,7 @@ pub(crate) fn install_and_relaunch(cx: &mut App) {
     };
 
     let version = release.version.clone();
+    expect_whats_new(&version);
     set_status(
         UpdateStatus::Installing {
             version: version.clone(),
@@ -783,6 +833,7 @@ pub(crate) fn install_and_relaunch(cx: &mut App) {
             }
             Err(error) => {
                 tracing::error!(%version, "update install failed: {error}");
+                crate::store::update(|state| state.updates.forget_expected_whats_new());
                 cx.global_mut::<UpdateScheduler>().staged = None;
                 let message = t!(
                     "Couldn't install version {version}: {error}",
@@ -794,6 +845,10 @@ pub(crate) fn install_and_relaunch(cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn expect_whats_new(version: &Version) {
+    crate::store::update(|state| state.updates.expect_whats_new(version));
 }
 
 fn restart_after_install(version: Version, executable: PathBuf, cx: &mut App) {

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 pub(crate) const BUNDLED: &str = include_str!("../../../CHANGELOG.md");
 pub(crate) const MAX_HIGHLIGHTS: usize = 5;
 
@@ -181,6 +183,132 @@ pub(crate) fn section_for<'a>(sections: &'a [Section], version: &str) -> Option<
     sections.iter().find(|section| section.version == version)
 }
 
+pub(crate) const FIRST_VISIBLE: usize = 4;
+pub(crate) const GROUP_PREVIEW: usize = 3;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Expanded {
+    pub open: HashSet<String>,
+    pub more: HashSet<String>,
+    pub older: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroupView {
+    pub key: String,
+    pub heading: String,
+    pub count: usize,
+    pub shown: Vec<String>,
+    pub hidden: usize,
+    pub expanded: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EntryView {
+    pub version: String,
+    pub date: String,
+    pub headline: String,
+    pub installed: bool,
+    pub open: bool,
+    pub highlights: Vec<Highlight>,
+    pub groups: Vec<GroupView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct View {
+    pub entries: Vec<EntryView>,
+    pub older_hidden: usize,
+}
+
+pub(crate) fn newest_version() -> Option<String> {
+    parse(BUNDLED)
+        .into_iter()
+        .next()
+        .map(|section| section.version)
+}
+
+pub(crate) fn display_date(date: &str, english: bool) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = date.split('-').map(|part| part.parse::<usize>().ok());
+    match (
+        english,
+        parts.next().flatten(),
+        parts.next().flatten(),
+        parts.next().flatten(),
+    ) {
+        (true, Some(year), Some(month @ 1..=12), Some(day)) => {
+            format!("{day} {} {year}", MONTHS[month - 1])
+        }
+        _ => date.to_string(),
+    }
+}
+
+pub(crate) fn view(
+    sections: &[Section],
+    installed: &str,
+    media_version: &str,
+    english: bool,
+    state: &Expanded,
+) -> View {
+    let visible = if state.older {
+        sections.len()
+    } else {
+        sections.len().min(FIRST_VISIBLE)
+    };
+    let entries = sections[..visible]
+        .iter()
+        .map(|section| {
+            let open = state.open.contains(&section.version);
+            let notes = &section.notes;
+            EntryView {
+                version: section.version.clone(),
+                date: section.date.clone(),
+                headline: notes.headline_for(english).to_string(),
+                installed: section.version == installed,
+                open,
+                highlights: if open && section.version == media_version {
+                    notes.highlights_for(english).to_vec()
+                } else {
+                    Vec::new()
+                },
+                groups: if open {
+                    notes
+                        .groups
+                        .iter()
+                        .map(|group| group_view(&section.version, group, state))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+            }
+        })
+        .collect();
+    View {
+        entries,
+        older_hidden: sections.len() - visible,
+    }
+}
+
+fn group_view(version: &str, group: &Group, state: &Expanded) -> GroupView {
+    let key = format!("{version}:{}", group.heading);
+    let expanded = state.more.contains(&key);
+    let shown = if expanded {
+        group.items.len()
+    } else {
+        group.items.len().min(GROUP_PREVIEW)
+    };
+    GroupView {
+        heading: group.heading.clone(),
+        count: group.items.len(),
+        shown: group.items[..shown].to_vec(),
+        hidden: group.items.len() - shown,
+        expanded,
+        key,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +461,157 @@ Compare two clips.
             Some("2026-12-01")
         );
         assert!(section_for(&sections, "9.9.9").is_none());
+    }
+
+    #[test]
+    fn dates_read_day_month_year_in_english_and_stay_iso_in_chinese() {
+        assert_eq!(display_date("2026-12-01", true), "1 Dec 2026");
+        assert_eq!(display_date("2026-12-01", false), "2026-12-01");
+        assert_eq!(display_date("2026-05-xx", true), "2026-05-xx");
+    }
+
+    fn many_versions() -> Vec<Section> {
+        (0..6)
+            .map(|index| Section {
+                version: format!("1.{}.0", 6 - index),
+                date: "2026-12-01".into(),
+                notes: parse_notes(&format!(
+                    "概括{index}。
+
+### 新增
+- 一
+- 二
+- 三
+- 四
+- 五
+
+### 修复
+- 甲
+"
+                )),
+            })
+            .collect()
+    }
+
+    fn opened(version: &str) -> Expanded {
+        Expanded {
+            open: HashSet::from([version.to_string()]),
+            ..Expanded::default()
+        }
+    }
+
+    #[test]
+    fn the_installed_version_is_the_only_one_marked() {
+        let sections = many_versions();
+        let built = view(&sections, "1.5.0", "", false, &Expanded::default());
+        let marked: Vec<_> = built
+            .entries
+            .iter()
+            .filter(|entry| entry.installed)
+            .map(|entry| entry.version.as_str())
+            .collect();
+        assert_eq!(marked, vec!["1.5.0"]);
+        let none = view(&sections, "9.9.9", "", false, &Expanded::default());
+        assert!(none.entries.iter().all(|entry| !entry.installed));
+    }
+
+    #[test]
+    fn four_versions_show_first_and_the_rest_wait_behind_older_versions() {
+        let sections = many_versions();
+        let built = view(&sections, "1.6.0", "", false, &Expanded::default());
+        assert_eq!(built.entries.len(), FIRST_VISIBLE);
+        assert_eq!(built.older_hidden, 2);
+        assert_eq!(built.entries[0].version, "1.6.0");
+        let all = view(
+            &sections,
+            "1.6.0",
+            "",
+            false,
+            &Expanded {
+                older: true,
+                ..Expanded::default()
+            },
+        );
+        assert_eq!(all.entries.len(), 6);
+        assert_eq!(all.older_hidden, 0);
+    }
+
+    #[test]
+    fn only_the_versions_in_the_open_set_show_their_groups() {
+        let sections = many_versions();
+        let built = view(&sections, "1.6.0", "", false, &opened("1.6.0"));
+        assert!(built.entries[0].open);
+        assert_eq!(built.entries[0].groups.len(), 2);
+        assert!(!built.entries[1].open);
+        assert!(built.entries[1].groups.is_empty());
+        assert_eq!(built.entries[1].headline, "概括1。");
+    }
+
+    #[test]
+    fn a_group_shows_three_lines_and_counts_the_rest() {
+        let sections = many_versions();
+        let built = view(&sections, "1.6.0", "", false, &opened("1.6.0"));
+        let group = &built.entries[0].groups[0];
+        assert_eq!(group.heading, "新增");
+        assert_eq!(group.count, 5);
+        assert_eq!(group.shown.len(), GROUP_PREVIEW);
+        assert_eq!(group.hidden, 2);
+        assert!(!group.expanded);
+        let short = &built.entries[0].groups[1];
+        assert_eq!((short.shown.len(), short.hidden), (1, 0));
+        let mut state = opened("1.6.0");
+        state.more.insert(group.key.clone());
+        let more = view(&sections, "1.6.0", "", false, &state);
+        let group = &more.entries[0].groups[0];
+        assert_eq!((group.shown.len(), group.hidden), (5, 0));
+        assert!(group.expanded);
+    }
+
+    #[test]
+    fn highlights_come_only_with_the_version_that_has_media() {
+        let mut sections = many_versions();
+        sections[0].notes = parse_notes(
+            "概括。
+
+### 亮点
+- **甲**：乙
+
+### Highlights
+- **A**: b
+",
+        );
+        sections[1].notes = parse_notes(
+            "概括。
+
+### 亮点
+- **丙**：丁
+",
+        );
+        let mut state = opened("1.6.0");
+        state.open.insert("1.5.0".into());
+        let built = view(&sections, "1.6.0", "1.6.0", true, &state);
+        assert_eq!(built.entries[0].highlights[0].title, "A");
+        assert!(built.entries[1].highlights.is_empty());
+        let chinese = view(&sections, "1.6.0", "1.6.0", false, &state);
+        assert_eq!(chinese.entries[0].highlights[0].title, "甲");
+    }
+
+    #[test]
+    fn the_english_headline_is_used_in_english() {
+        let mut sections = many_versions();
+        sections[0].notes = parse_notes(
+            "概括。
+
+### Highlights
+English headline.
+
+- **A**: b
+",
+        );
+        let english = view(&sections, "1.6.0", "", true, &Expanded::default());
+        assert_eq!(english.entries[0].headline, "English headline.");
+        let chinese = view(&sections, "1.6.0", "", false, &Expanded::default());
+        assert_eq!(chinese.entries[0].headline, "概括。");
     }
 
     #[test]

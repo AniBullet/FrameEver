@@ -16,7 +16,7 @@ use crate::{
 };
 
 const WIDTH: f32 = 440.;
-const HEIGHT: f32 = 360.;
+const HEIGHT: f32 = 500.;
 const BUSY_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Default)]
@@ -95,19 +95,6 @@ fn releases_url(release: Option<&Release>) -> String {
     }
 }
 
-pub(crate) fn note_lines(notes: &str) -> Vec<String> {
-    notes
-        .lines()
-        .map(|line| {
-            line.trim()
-                .trim_start_matches(['-', '*', '•'])
-                .trim()
-                .to_string()
-        })
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect()
-}
-
 fn channel_label(channel: UpdateChannel) -> &'static str {
     match channel {
         UpdateChannel::Stable => t!("Stable"),
@@ -116,7 +103,9 @@ fn channel_label(channel: UpdateChannel) -> &'static str {
 }
 
 pub(crate) fn title_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
-    let indicator = updates::current_indicator(cx)?;
+    let Some(indicator) = updates::current_indicator(cx) else {
+        return whats_new_pill(theme, cx);
+    };
     let (icon, label, failed): (Option<&str>, SharedString, bool) = match &indicator {
         Indicator::Available(version) => (
             Some("icons/download.svg"),
@@ -149,35 +138,63 @@ pub(crate) fn title_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::
         theme.primary.into()
     };
     Some(
-        div()
-            .id("update-pill")
-            .when(cfg!(target_os = "windows"), |this| this.occlude())
-            .tab_index(0)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .h(px(22.))
-            .px(px(8.))
-            .rounded(px(11.))
-            .border_1()
-            .border_color(ink.opacity(0.4))
-            .text_size(px(12.))
-            .text_color(ink)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.accent))
-            .when_some(icon, |this, icon| {
-                this.child(svg().path(icon).size(px(14.)).text_color(ink))
-            })
-            .child(label)
+        pill_shell(theme, "update-pill", icon, label, ink)
             .on_click(|_, _, cx| updates::open_panel(cx)),
     )
+}
+
+fn whats_new_pill(theme: Theme, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
+    updates::whats_new_pill(cx).then(|| {
+        pill_shell(
+            theme,
+            "whats-new-pill",
+            Some("icons/wand-sparkles.svg"),
+            t!(
+                "What's new in {version}",
+                version = updates::current_version_label()
+            )
+            .into(),
+            theme.primary.into(),
+        )
+        .on_click(|_, _, cx| crate::whats_new_window::open(None, cx))
+    })
+}
+
+fn pill_shell(
+    theme: Theme,
+    id: &'static str,
+    icon: Option<&'static str>,
+    label: SharedString,
+    ink: Hsla,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .when(cfg!(target_os = "windows"), |this| this.occlude())
+        .tab_index(0)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .h(px(22.))
+        .px(px(8.))
+        .rounded(px(11.))
+        .border_1()
+        .border_color(ink.opacity(0.4))
+        .text_size(px(12.))
+        .text_color(ink)
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.accent))
+        .when_some(icon, |this, icon| {
+            this.child(svg().path(icon).size(px(14.)).text_color(ink))
+        })
+        .child(label)
 }
 
 pub struct UpdatePanel {
     theme: Theme,
     focus: FocusHandle,
     busy_recheck: Option<gpui::Task<()>>,
+    changes_open: bool,
 }
 
 impl UpdatePanel {
@@ -193,6 +210,7 @@ impl UpdatePanel {
             theme: Theme::for_window(window, cx, true),
             focus,
             busy_recheck: None,
+            changes_open: false,
         }
     }
 
@@ -261,9 +279,18 @@ impl UpdatePanel {
             .on_click(move |_, _, cx| cx.open_url(&url))
     }
 
-    fn notes(&self, release: &Release) -> impl IntoElement {
+    fn notes(&self, release: &Release, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let lines = release.notes.as_deref().map(note_lines).unwrap_or_default();
+        let english = crate::i18n::current() == crate::i18n::Language::English;
+        let notes = release
+            .notes
+            .as_deref()
+            .map(crate::changelog::parse_notes)
+            .unwrap_or_default();
+        let headline = notes.headline_for(english).to_string();
+        let highlights = notes.highlights_for(english).to_vec();
+        let count = notes.change_count();
+        let open = self.changes_open;
         div()
             .id("update-notes")
             .flex()
@@ -271,30 +298,116 @@ impl UpdatePanel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(px(6.))
+            .gap(px(10.))
             .p(px(12.))
             .rounded(px(8.))
             .bg(theme.muted)
             .text_size(px(13.))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.foreground)
-                    .child(t!("What's new in {version}", version = release.version)),
-            )
-            .children(lines.into_iter().map(move |line| {
+            .when(!headline.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_size(px(15.))
+                        .line_height(px(21.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(headline),
+                )
+            })
+            .children(highlights.into_iter().map(move |item| {
                 div()
                     .flex()
-                    .gap(px(6.))
-                    .text_color(theme.muted_foreground)
-                    .child("•")
-                    .child(div().flex_1().min_w_0().child(line))
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(item.title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(theme.muted_foreground)
+                            .child(item.line),
+                    )
             }))
-            .child(self.link(
-                "update-changelog",
-                t!("Full changelog"),
-                releases_url(Some(release)),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .when(count > 0, |this| {
+                        this.child(
+                            div()
+                                .id("update-all-changes")
+                                .role(gpui::Role::Button)
+                                .aria_label(t!("All changes"))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(12.))
+                                .text_color(theme.link)
+                                .cursor_pointer()
+                                .hover(|style| style.underline())
+                                .child(t!("All changes"))
+                                .child(format!("· {count}"))
+                                .child(
+                                    svg()
+                                        .path(if open {
+                                            "icons/chevron-up.svg"
+                                        } else {
+                                            "icons/chevron-down.svg"
+                                        })
+                                        .size(px(12.))
+                                        .text_color(theme.link),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.changes_open = !this.changes_open;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(self.link(
+                        "update-changelog",
+                        t!("Full changelog"),
+                        releases_url(Some(release)),
+                    )),
+            )
+            .when(open, |this| {
+                this.children(notes.groups.into_iter().map(move |group| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .gap(px(6.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child(group.heading)
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(theme.muted_foreground)
+                                        .child(group.items.len().to_string()),
+                                ),
+                        )
+                        .children(group.items.into_iter().map(move |item| {
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .text_size(px(12.))
+                                .line_height(px(18.))
+                                .text_color(theme.muted_foreground)
+                                .child("•")
+                                .child(div().flex_1().min_w_0().child(item))
+                        }))
+                }))
+            })
     }
 
     fn progress(&self, fraction: Option<f32>) -> impl IntoElement {
@@ -340,7 +453,7 @@ impl UpdatePanel {
                     .flex_1()
                     .min_h_0()
                     .gap(px(12.))
-                    .child(self.notes(release))
+                    .child(self.notes(release, cx))
                     .child(
                         self.actions()
                             .map(|row| {
@@ -394,7 +507,7 @@ impl UpdatePanel {
                 .flex_1()
                 .min_h_0()
                 .gap(px(12.))
-                .child(self.notes(release))
+                .child(self.notes(release, cx))
                 .child(
                     div()
                         .flex()
@@ -436,7 +549,7 @@ impl UpdatePanel {
                 let busy = updates::work_in_flight(cx);
                 self.recheck_while_busy(busy, cx);
                 let notes = match status {
-                    UpdateStatus::Ready { release } => Some(self.notes(release)),
+                    UpdateStatus::Ready { release } => Some(self.notes(release, cx)),
                     _ => None,
                 };
                 let without_notes = notes.is_none();
@@ -671,24 +784,5 @@ impl Render for UpdatePanel {
                     ),
             )
             .child(self.body(&status, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn release_notes_become_plain_bullets_without_headings() {
-        assert_eq!(
-            note_lines(
-                "## 1.2.0\n\n- Library: open an export\n* Compression queue\n  • Fixed a hidden prompt\n"
-            ),
-            vec![
-                "Library: open an export".to_string(),
-                "Compression queue".to_string(),
-                "Fixed a hidden prompt".to_string(),
-            ]
-        );
     }
 }

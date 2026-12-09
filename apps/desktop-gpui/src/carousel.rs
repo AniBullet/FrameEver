@@ -40,6 +40,18 @@ impl Carousel {
         }
     }
 
+    pub(crate) fn open_on(mut self, index: usize) -> Self {
+        if index < self.loops.len() {
+            self.active = index;
+            self.mode = Mode::Pinned;
+        }
+        self
+    }
+
+    pub(crate) fn sliding(&self) -> bool {
+        self.slide.is_some()
+    }
+
     pub(crate) fn active(&self) -> usize {
         self.active
     }
@@ -177,6 +189,30 @@ mod tests {
 
     fn linear(progress: f32) -> f32 {
         progress
+    }
+
+    #[test]
+    fn it_can_open_on_a_tab_without_sliding_and_stays_there() {
+        let mut carousel = auto().open_on(2);
+        assert_eq!(carousel.active(), 2);
+        assert_eq!(carousel.mode(), Mode::Pinned);
+        assert!(!carousel.sliding());
+        assert_eq!(carousel.strip_position(linear), 2.);
+        carousel.tick(10_000);
+        assert_eq!(carousel.active(), 2);
+        assert_eq!(auto().open_on(9).active(), 0);
+    }
+
+    #[test]
+    fn sliding_lasts_until_the_slide_ends() {
+        let mut carousel = auto();
+        assert!(!carousel.sliding());
+        carousel.tick(1000);
+        assert!(carousel.sliding());
+        carousel.tick(SLIDE_MS - 1);
+        assert!(carousel.sliding());
+        carousel.tick(1);
+        assert!(!carousel.sliding());
     }
 
     #[test]

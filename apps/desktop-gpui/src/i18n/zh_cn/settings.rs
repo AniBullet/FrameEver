@@ -815,8 +815,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "已从“{shortcut}”移到这里，那一项现在没有快捷键。",
     ),
     ("Export logs", "导出日志"),
-    ("Latest only", "只看最新"),
-    ("All versions", "全部版本"),
     (
         "Rules are shared with the FrameEver CLI. FrameEver runs enabled rules automatically.",
         "规则与 FrameEver CLI 共用。帧刻会自动运行已启用的规则。",

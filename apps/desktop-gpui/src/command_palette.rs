@@ -70,13 +70,14 @@ pub enum Command {
     OpenStorageFolder,
     OpenSettings,
     ShowOnboarding,
+    ShowWhatsNew,
     StopRecording,
     PauseRecording,
     RestartRecording,
 }
 
 impl Command {
-    pub const ALL: [Command; 21] = [
+    pub const ALL: [Command; 22] = [
         Command::StartRecording,
         Command::TakeScreenshot,
         Command::ShowLibrary,
@@ -95,6 +96,7 @@ impl Command {
         Command::OpenStorageFolder,
         Command::OpenSettings,
         Command::ShowOnboarding,
+        Command::ShowWhatsNew,
         Command::StopRecording,
         Command::PauseRecording,
         Command::RestartRecording,
@@ -125,6 +127,7 @@ impl Command {
             Command::OpenStorageFolder => n!("Open storage folder"),
             Command::OpenSettings => n!("Open settings"),
             Command::ShowOnboarding => n!("Show onboarding again"),
+            Command::ShowWhatsNew => n!("What's new"),
             Command::StopRecording => n!("Stop recording"),
             Command::PauseRecording => n!("Pause"),
             Command::RestartRecording => n!("Restart"),
@@ -150,6 +153,7 @@ impl Command {
             Command::OpenStorageFolder => "icons/folder-open.svg",
             Command::OpenSettings => "icons/settings.svg",
             Command::ShowOnboarding => "icons/circle-question-mark.svg",
+            Command::ShowWhatsNew => "icons/wand-sparkles.svg",
             Command::StopRecording => "icons/square.svg",
             Command::PauseRecording => "icons/pause.svg",
             Command::RestartRecording => "icons/rotate-ccw.svg",
@@ -177,6 +181,9 @@ impl Command {
         match self {
             Command::StartRecording | Command::TakeScreenshot | Command::ShowOnboarding => {
                 matches!(surface, Recorder | Library)
+            }
+            Command::ShowWhatsNew => {
+                matches!(surface, Recorder | Library) && crate::whats_new_window::newest().is_some()
             }
             Command::ShowLibrary => surface != Library,
             Command::ShowRecordingWindow
@@ -772,6 +779,9 @@ mod tests {
         assert!(has(Surface::Recorder, Command::ShowOnboarding));
         assert!(has(Surface::Library, Command::ShowOnboarding));
         assert!(!has(Surface::Editor, Command::ShowOnboarding));
+        assert!(has(Surface::Recorder, Command::ShowWhatsNew));
+        assert!(has(Surface::Library, Command::ShowWhatsNew));
+        assert!(!has(Surface::Editor, Command::ShowWhatsNew));
         assert!(!has(Surface::ScreenshotEditor, Command::PlayPause));
         for surface in [
             Surface::Recorder,

@@ -20,10 +20,12 @@ use std::{
     time::Duration,
 };
 
+use crate::changelog;
 use frameever_cli_install::{
     self as cli_install,
     agent_skill::{Agent, Home, Status},
 };
+use gpui::StyledImage as _;
 use gpui::{
     AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -2705,177 +2707,346 @@ impl SettingsWindow {
     }
 }
 
-const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
-
-struct ChangelogEntry {
-    version: String,
-    date: String,
-    content: String,
-}
-
-fn parse_changelog(text: &str) -> Vec<ChangelogEntry> {
-    let mut entries: Vec<ChangelogEntry> = Vec::new();
-    for line in text.replace("\r\n", "\n").lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            let (version, date) = match heading.split_once('—') {
-                Some((version, date)) => (version, date),
-                None => (heading, ""),
-            };
-            entries.push(ChangelogEntry {
-                version: version.trim().trim_matches(['[', ']']).to_string(),
-                date: date.trim().to_string(),
-                content: String::new(),
-            });
-        } else if let Some(entry) = entries.last_mut()
-            && line.trim() != "---"
-        {
-            entry.content.push_str(line);
-            entry.content.push('\n');
-        }
-    }
-    entries
-}
-
-const CHANGELOG_PREVIEW_PARAGRAPHS: usize = 6;
-
-struct MarkdownParagraph {
-    text: String,
-    heading: bool,
-}
-
-fn markdown_paragraphs(content: &str) -> Vec<MarkdownParagraph> {
-    content
-        .replace("\r\n", "\n")
-        .split("\n\n")
-        .flat_map(|block| block.split('\n'))
-        .filter_map(|line| {
-            let line = line.trim();
-            if line.is_empty() {
-                return None;
-            }
-            let (line, heading) = match line.trim_start_matches('#') {
-                stripped if stripped.len() != line.len() => (stripped.trim_start(), true),
-                _ => (line, false),
-            };
-            if line.starts_with("![") {
-                return None;
-            }
-            let mut text = line.replace("**", "").replace('`', "");
-            while let (Some(open), Some(mid)) = (text.find('['), text.find("](")) {
-                let Some(close) = text[mid..].find(')').map(|offset| mid + offset) else {
-                    break;
-                };
-                if open < mid {
-                    let label = text[open + 1..mid].to_string();
-                    text.replace_range(open..=close, &label);
-                } else {
-                    break;
-                }
-            }
-            Some(MarkdownParagraph { text, heading })
-        })
-        .collect()
-}
-
-fn longer_than_preview(entry: Option<&ChangelogEntry>) -> bool {
-    entry.is_some_and(|entry| {
-        markdown_paragraphs(&entry.content).len() > CHANGELOG_PREVIEW_PARAGRAPHS
-    })
-}
+const TILE_GAP: f32 = 8.;
 
 impl SettingsWindow {
     pub(crate) fn render_changelog(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = self.theme;
-        let entries = parse_changelog(CHANGELOG);
-        let total = entries.len();
-        let all = self.changelog_all();
-        let shown = if all { total } else { 1 };
-        let paragraphs = if all {
-            usize::MAX
+        let sections = changelog::parse(changelog::BUNDLED);
+        let english = crate::i18n::current() == crate::i18n::Language::English;
+        let media_version = if crate::whats_new_window::newest().is_some() {
+            crate::whats_new_clip::VERSION
         } else {
-            CHANGELOG_PREVIEW_PARAGRAPHS
+            ""
         };
-        let longer = longer_than_preview(entries.first());
-        let entries = entries
+        let built = changelog::view(
+            &sections,
+            env!("CARGO_PKG_VERSION"),
+            media_version,
+            english,
+            &self.changelog,
+        );
+        let theme = self.theme;
+        let count = built.entries.len();
+        let older = built.older_hidden;
+        let entries: Vec<gpui::AnyElement> = built
+            .entries
             .into_iter()
-            .take(shown)
             .enumerate()
             .map(|(index, entry)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .p(px(12.))
-                    .when(index > 0, |this| {
-                        this.border_t_1().border_color(theme.settings_border())
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(entry.version.clone()),
-                            )
-                            .when(!entry.date.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(theme.settings_muted())
-                                        .child(entry.date.clone()),
-                                )
-                            }),
-                    )
-                    .children(
-                        markdown_paragraphs(&entry.content)
-                            .into_iter()
-                            .take(paragraphs)
-                            .map(|paragraph| {
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(18.))
-                                    .text_color(theme.settings_muted())
-                                    .when(paragraph.heading, |this| {
-                                        this.font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.settings_text())
-                                    })
-                                    .child(paragraph.text)
-                            }),
-                    )
-            });
+                self.changelog_entry(entry, index + 1 == count && older == 0, english, cx)
+            })
+            .collect();
         self.card(false)
             .flex()
             .flex_col()
+            .px(px(14.))
+            .py(px(6.))
             .children(entries)
-            .when(total > 1 || longer, |this| {
+            .when(older > 0, |this| {
                 this.child(
                     div()
-                        .p(px(8.))
+                        .flex()
+                        .py(px(6.))
                         .border_t_1()
                         .border_color(theme.settings_border())
                         .child(self.button(
-                            "changelog-all",
-                            (
-                                ui::ButtonVariant::Gray,
-                                Some(if self.changelog_all() {
+                            "changelog-older",
+                            (ui::ButtonVariant::Gray, Some("icons/chevron-down.svg")),
+                            t!("Older versions · {count}", count = older),
+                            false,
+                            cx,
+                            |this, _, cx| this.show_older_changelog(cx),
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn changelog_entry(
+        &self,
+        entry: changelog::EntryView,
+        last: bool,
+        english: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let version = entry.version.clone();
+        let date = if entry.date == "未发布" {
+            t!("Unreleased").to_string()
+        } else {
+            changelog::display_date(&entry.date, english)
+        };
+        let open = entry.open;
+        let installed = entry.installed;
+        let tip = t!("Installed");
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pl(px(24.))
+            .pt(px(6.))
+            .pb(px(10.))
+            .when(!last, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(6.))
+                        .top(px(22.))
+                        .bottom(px(-6.))
+                        .w(px(1.))
+                        .bg(theme.settings_border()),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(11.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(13.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if installed {
+                        Hsla::from(theme.primary)
+                    } else {
+                        theme.settings_border()
+                    })
+                    .bg(if installed {
+                        Hsla::from(theme.primary)
+                    } else {
+                        theme.settings_card_bg()
+                    })
+                    .when(installed, |this| {
+                        this.child(
+                            svg()
+                                .path("icons/check.svg")
+                                .size(px(8.))
+                                .text_color(theme.primary_foreground),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("changelog-head-{version}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(SharedString::from(version.clone()))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_h(px(28.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.settings_text())
+                            .child(entry.version.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.settings_muted())
+                            .child(date),
+                    )
+                    .when(installed, |this| {
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("changelog-installed-{version}")))
+                                .role(gpui::Role::Image)
+                                .aria_label(tip)
+                                .tooltip(move |_, cx| ui::Tooltip::new(&theme, tip).view(cx))
+                                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                                .child(
+                                    svg()
+                                        .path("icons/circle-check.svg")
+                                        .size(px(14.))
+                                        .text_color(theme.primary),
+                                ),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        svg()
+                            .path(if open {
+                                "icons/chevron-up.svg"
+                            } else {
+                                "icons/chevron-down.svg"
+                            })
+                            .size(px(14.))
+                            .text_color(theme.settings_muted()),
+                    )
+                    .on_click({
+                        let version = version.clone();
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_changelog_version(&version, cx)
+                        })
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(theme.settings_muted())
+                    .when(!open, |this| this.line_clamp(2))
+                    .child(entry.headline.clone()),
+            )
+            .when(!entry.highlights.is_empty(), |this| {
+                this.child(self.changelog_tiles(&entry.highlights, cx))
+            })
+            .children(
+                entry
+                    .groups
+                    .iter()
+                    .map(|group| self.changelog_group(group, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn changelog_tiles(
+        &self,
+        highlights: &[changelog::Highlight],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let stills = crate::whats_new_clip::stills();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .mt(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(TILE_GAP))
+                    .children(highlights.iter().enumerate().map(|(index, item)| {
+                        let tip = item.line.clone();
+                        div()
+                            .id(("changelog-tile", index))
+                            .role(gpui::Role::Button)
+                            .aria_label(SharedString::from(item.title.clone()))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .tooltip(move |_, cx| ui::Tooltip::new(&theme, tip.clone()).view(cx))
+                            .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .aspect_ratio(16. / 9.)
+                                    .overflow_hidden()
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(theme.settings_border())
+                                    .bg(theme.settings_fill())
+                                    .when_some(stills.get(index).cloned(), |this, still| {
+                                        this.child(
+                                            gpui::img(still)
+                                                .size_full()
+                                                .object_fit(gpui::ObjectFit::Cover),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.settings_text())
+                                    .line_clamp(2)
+                                    .child(item.title.clone()),
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::whats_new_window::open(Some(index), cx);
+                            }))
+                    })),
+            )
+            .child(div().flex().child(self.button(
+                "changelog-whats-new",
+                (ui::ButtonVariant::Gray, Some("icons/wand-sparkles.svg")),
+                t!("Open What's new"),
+                false,
+                cx,
+                |_, _, cx| crate::whats_new_window::open(None, cx),
+            )))
+    }
+
+    fn changelog_group(
+        &self,
+        group: &changelog::GroupView,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let key = group.key.clone();
+        let can_toggle = group.hidden > 0 || group.expanded;
+        let toggle_label = if group.expanded {
+            t!("Show fewer").to_string()
+        } else {
+            t!("Show {count} more", count = group.hidden)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .mt(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.settings_text())
+                    .child(group.heading.clone())
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(theme.settings_muted())
+                            .child(group.count.to_string()),
+                    ),
+            )
+            .children(group.shown.iter().map(|item| {
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(theme.settings_muted())
+                    .child("•")
+                    .child(div().flex_1().min_w_0().child(item.clone()))
+            }))
+            .when(can_toggle, |this| {
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("changelog-more-{key}")))
+                        .role(gpui::Role::Button)
+                        .aria_label(SharedString::from(toggle_label.clone()))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(12.))
+                        .text_color(theme.link)
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .child(toggle_label)
+                        .child(
+                            svg()
+                                .path(if group.expanded {
                                     "icons/chevron-up.svg"
                                 } else {
                                     "icons/chevron-down.svg"
-                                }),
-                            ),
-                            if self.changelog_all() {
-                                t!("Latest only")
-                            } else {
-                                t!("All versions")
-                            },
-                            false,
-                            cx,
-                            |this, _, cx| this.toggle_changelog(cx),
-                        )),
+                                })
+                                .size(px(12.))
+                                .text_color(theme.link),
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_changelog_more(&key, cx)),
+                        ),
                 )
             })
             .into_any_element()
@@ -5548,74 +5719,6 @@ mod tests {
         assert_eq!(format_secs(5.), "5");
         assert_eq!(format_secs(300.), "300");
         assert_eq!(format_secs(2.5), "2.5");
-    }
-
-    #[test]
-    fn an_entry_offers_more_only_when_it_is_longer_than_its_preview() {
-        let bullets = |count: usize| {
-            let lines: Vec<String> = (0..count)
-                .map(|index| format!("- change {index}"))
-                .collect();
-            format!(
-                "## [9.9.9] — 2026-01-01
-
-### 改进
-{}
-",
-                lines.join(
-                    "
-"
-                )
-            )
-        };
-        let short = parse_changelog(&bullets(2));
-        let long = parse_changelog(&bullets(CHANGELOG_PREVIEW_PARAGRAPHS + 1));
-        assert!(!longer_than_preview(short.first()));
-        assert!(longer_than_preview(long.first()));
-        assert!(!longer_than_preview(None));
-    }
-
-    #[test]
-    fn the_bundled_changelog_splits_into_versions() {
-        let entries = parse_changelog(
-            "# Changelog
-
-intro
-
----
-
-## [2.2.0] — 2026-06-01
-
-### Fixed
-- one
-
----
-
-## [2.1.0]
-- two
-",
-        );
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].version, "2.2.0");
-        assert_eq!(entries[0].date, "2026-06-01");
-        assert!(entries[0].content.contains("- one"));
-        assert!(!entries[0].content.contains("---"));
-        assert_eq!(entries[1].date, "");
-        assert!(!parse_changelog(CHANGELOG).is_empty());
-    }
-
-    #[test]
-    fn markdown_reduces_to_clean_paragraphs() {
-        let paragraphs = markdown_paragraphs(
-            "### Added
-- **Bold** `code` [link](https://x)
-![img](a.png)
-",
-        );
-        assert_eq!(paragraphs.len(), 2);
-        assert!(paragraphs[0].heading);
-        assert_eq!(paragraphs[0].text, "Added");
-        assert_eq!(paragraphs[1].text, "- Bold code link");
     }
 
     #[test]

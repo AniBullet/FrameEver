@@ -48,6 +48,16 @@ fn le24(bytes: &[u8]) -> u32 {
     u32::from(bytes[0]) | u32::from(bytes[1]) << 8 | u32::from(bytes[2]) << 16
 }
 
+pub(crate) fn stills() -> &'static [Arc<RenderImage>] {
+    static STILLS: std::sync::OnceLock<Vec<Arc<RenderImage>>> = std::sync::OnceLock::new();
+    STILLS.get_or_init(|| {
+        CLIPS
+            .iter()
+            .filter_map(|bytes| ClipPlayer::new(bytes)?.still())
+            .collect()
+    })
+}
+
 pub(crate) struct ClipPlayer {
     bytes: &'static [u8],
     timeline: Timeline,
@@ -228,6 +238,12 @@ mod tests {
         player.rewind();
         let again = player.frame_at(0).expect("frame");
         assert_eq!(again.size(0), player.still().unwrap().size(0));
+    }
+
+    #[test]
+    fn every_clip_has_a_still_for_reduced_motion_and_the_changelog() {
+        assert_eq!(stills().len(), CLIPS.len());
+        assert!(stills().iter().all(|still| still.size(0).width.0 == 800));
     }
 
     #[test]
