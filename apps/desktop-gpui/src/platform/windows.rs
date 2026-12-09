@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use gpui::{ForegroundExecutor, Window, WindowAppearance};
+use gpui::{Bounds, ForegroundExecutor, Pixels, Window, WindowAppearance};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::i18n::t;
@@ -539,6 +539,34 @@ pub fn set_window_logical_frame(native: &NativeWindow, x: f64, y: f64, width: f6
         .map(|display| logical_to_physical(logical, display))
         .unwrap_or(logical);
     set_physical_frame(native, physical);
+}
+
+pub fn set_window_input_rects(native: &NativeWindow, rects: &[Bounds<Pixels>], scale: f32) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+    };
+    let physical = |value: Pixels| (f32::from(value) * scale).round() as i32;
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_null() {
+            return;
+        }
+        for rect in rects {
+            let part = CreateRectRgn(
+                physical(rect.origin.x),
+                physical(rect.origin.y),
+                physical(rect.right()),
+                physical(rect.bottom()),
+            );
+            if !part.is_null() {
+                CombineRgn(region, region, part, RGN_OR);
+                DeleteObject(part);
+            }
+        }
+        if SetWindowRgn(native.hwnd(), region, 1) == 0 {
+            DeleteObject(region);
+        }
+    }
 }
 
 pub fn place_overlay_panel(
@@ -1117,6 +1145,65 @@ mod recording_panel_tests {
         };
         assert_eq!(result, MA_NOACTIVATE as isize);
         assert_eq!(unsafe { GetForegroundWindow() }, foreground);
+        assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
+    }
+}
+
+#[cfg(test)]
+mod input_rects_tests {
+    use super::*;
+    use gpui::{point, px, size};
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    };
+
+    #[test]
+    fn a_popup_taller_than_the_screen_passes_clicks_outside_its_input_rects() {
+        let class: Vec<u16> = "BUTTON\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                8000,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let native = NativeWindow(hwnd as isize);
+        let hit = |y| unsafe { WindowFromPoint(POINT { x: 100, y }) } == hwnd;
+
+        set_window_input_rects(
+            &native,
+            &[Bounds {
+                origin: point(px(0.), px(75.)),
+                size: size(px(100.), px(25.)),
+            }],
+            2.,
+        );
+        unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        assert_eq!(window_frame(&native).3, 8000.);
+        assert!(hit(175));
+        assert!(!hit(50));
+
+        set_window_input_rects(
+            &native,
+            &[Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(100.), px(100.)),
+            }],
+            2.,
+        );
+        assert!(hit(50));
         assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
     }
 }

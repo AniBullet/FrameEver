@@ -1,4 +1,6 @@
 use std::{
+    cell::RefCell,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -7,10 +9,10 @@ use std::{
 };
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, svg,
-    transparent_black,
+    AppContext as _, Bounds, Context, Entity, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, svg, transparent_black,
 };
 
 use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
@@ -47,6 +49,9 @@ pub struct ControlsWindow {
     dismissed_issue: Option<IssueKey>,
     issue_details_open: bool,
     window_height: f32,
+    over_bar: bool,
+    over_cards: bool,
+    input_rects: Rc<RefCell<(f32, Vec<Bounds<Pixels>>)>>,
     confirmation: Option<DestructiveAction>,
     remember_position: bool,
     last_saved_position: Option<(f64, f64)>,
@@ -77,6 +82,39 @@ fn chapter_mark_badge(count: usize) -> Option<String> {
 
 const OPTIONS_WIDTH: f32 = 300.;
 const CONFIRMATION_ROOM: f32 = 104.;
+const ISSUE_ROOM: f32 = 136.;
+const ISSUE_DETAILS_ROOM: f32 = 248.;
+
+pub(crate) const FIXED_CARD_ROOM: f32 = if cfg!(target_os = "macos") {
+    0.
+} else {
+    crate::app_windows::CONTROLS_OPTIONS_HEIGHT
+        + ISSUE_DETAILS_ROOM
+        + CONFIRMATION_ROOM
+        + DRAW_STRIP_ROOM
+};
+
+fn cards_go_below(bar: Bounds<Pixels>, card_room: f32, work: Bounds<Pixels>) -> bool {
+    let above = bar.origin.y - work.origin.y;
+    FIXED_CARD_ROOM > 0. && above < px(card_room) && work.bottom() - bar.bottom() > above
+}
+
+fn input_rects(
+    hovered: bool,
+    viewport: gpui::Size<Pixels>,
+    bar: Bounds<Pixels>,
+    cards: Bounds<Pixels>,
+) -> Vec<Bounds<Pixels>> {
+    if hovered {
+        return vec![Bounds {
+            origin: point(px(0.), px(0.)),
+            size: viewport,
+        }];
+    }
+    std::iter::once(bar)
+        .chain((cards.size.height > px(0.)).then_some(cards))
+        .collect()
+}
 
 fn tabular_numerals() -> gpui::FontFeatures {
     gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
@@ -221,6 +259,9 @@ impl ControlsWindow {
             dismissed_issue: None,
             issue_details_open: false,
             window_height: crate::app_windows::CONTROLS_BAR_HEIGHT,
+            over_bar: false,
+            over_cards: false,
+            input_rects: Rc::default(),
             confirmation: None,
             remember_position: false,
             last_saved_position: None,
@@ -293,7 +334,11 @@ impl ControlsWindow {
 
     fn fit_height(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let issue_room = if self.issue_card_shown(cx).is_some() {
-            if self.issue_details_open { 248. } else { 136. }
+            if self.issue_details_open {
+                ISSUE_DETAILS_ROOM
+            } else {
+                ISSUE_ROOM
+            }
         } else {
             0.
         };
@@ -313,14 +358,52 @@ impl ControlsWindow {
             return;
         }
         self.window_height = height;
-        let Some(native) = crate::platform::native_window(window) else {
-            return;
-        };
-        let available = window.display(cx).map(|display| display.visible_bounds());
-        cx.spawn(async move |_, _| {
-            crate::app_windows::fit_controls_height(&native, height, available);
-        })
-        .detach();
+        #[cfg(target_os = "macos")]
+        if let Some(native) = crate::platform::native_window(window) {
+            cx.spawn(async move |_, _| crate::app_windows::fit_controls_height(&native, height))
+                .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
+    }
+
+    fn cards_below(&self, window: &Window, cx: &gpui::App) -> bool {
+        let bar = crate::app_windows::controls_bar_bounds(window.bounds());
+        let card_room = self.window_height - crate::app_windows::CONTROLS_BAR_HEIGHT;
+        window
+            .display(cx)
+            .is_some_and(|display| cards_go_below(bar, card_room, display.visible_bounds()))
+    }
+
+    fn input_region(&self, window: &Window) -> impl IntoElement {
+        let applied = self.input_rects.clone();
+        let hovered = self.over_bar || self.over_cards;
+        let bar = crate::app_windows::controls_bar_bounds(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window.viewport_size(),
+        });
+        canvas(
+            |_, _, _| {},
+            move |cards, _, window, cx| {
+                let scale = window.scale_factor();
+                let rects = input_rects(hovered, window.viewport_size(), bar, cards);
+                let wanted = (scale, rects.clone());
+                if applied.replace(wanted.clone()) == wanted {
+                    return;
+                }
+                #[cfg(windows)]
+                if let Some(native) = crate::platform::native_window(window) {
+                    cx.spawn(async move |_| {
+                        crate::platform::set_window_input_rects(&native, &rects, scale)
+                    })
+                    .detach();
+                }
+                #[cfg(not(windows))]
+                let _ = cx;
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     fn drawing(&self, cx: &gpui::App) -> bool {
@@ -496,10 +579,10 @@ impl ControlsWindow {
     }
 
     fn queue_position_save(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let bounds = window.bounds();
+        let bar = crate::app_windows::controls_bar_bounds(window.bounds());
         let position = (
-            f64::from(f32::from(bounds.origin.x)),
-            f64::from(f32::from(bounds.bottom()) - crate::app_windows::CONTROLS_BAR_HEIGHT),
+            f64::from(f32::from(bar.origin.x)),
+            f64::from(f32::from(bar.origin.y)),
         );
         if self.last_saved_position == Some(position) {
             return;
@@ -1282,6 +1365,7 @@ impl ControlsWindow {
         };
         div()
             .id("recording-confirmation")
+            .debug_selector(|| "controls-confirmation".into())
             .max_h(px(CONFIRMATION_ROOM - 8.))
             .flex_shrink_0()
             .w_full()
@@ -1720,6 +1804,7 @@ impl ControlsWindow {
         let critical = issue.details.is_some();
         div()
             .id("recording-issue")
+            .debug_selector(|| "controls-issue".into())
             .w_full()
             .when(self.issue_details_open, |this| this.h(px(240.)))
             .max_h(px(if self.issue_details_open { 240. } else { 128. }))
@@ -1856,6 +1941,7 @@ impl ControlsWindow {
         };
 
         div()
+            .debug_selector(|| "controls-bar".into())
             .h(px(36.))
             .flex_shrink_0()
             .max_w_full()
@@ -2034,19 +2120,31 @@ impl Render for ControlsWindow {
             .filter(|_| window.is_window_active() && self.focus.is_focused(window));
         let key_down = cx.listener(Self::key_down);
         let issue = self.issue_card_shown(cx);
+        let bar_height = crate::app_windows::CONTROLS_BAR_HEIGHT;
+        let below = self.cards_below(window, cx);
+        let hover_cards = cx.listener(|this, hovered: &bool, _, cx| {
+            this.over_cards = *hovered;
+            cx.notify();
+        });
         let options = self.options_open.then(|| self.render_options(cx));
 
-        div()
-            .track_focus(&self.focus)
-            .on_key_down(key_down)
-            .size_full()
+        let cards = div()
+            .id("controls-cards")
+            .absolute()
+            .left_0()
+            .right_0()
+            .px(px(12.))
             .flex()
-            .flex_col()
-            .justify_end()
-            .p(px(12.))
-            .font_family(crate::theme::ui_font())
-            // `body { font-weight: 500 }` (`ui-solid/src/main.css:189-192`).
-            .font_weight(FontWeight::MEDIUM)
+            .map(|this| {
+                if below {
+                    this.flex_col_reverse()
+                        .top(px(FIXED_CARD_ROOM + bar_height - 4.))
+                } else {
+                    this.flex_col()
+                        .bottom(px(FIXED_CARD_ROOM + bar_height - 12.))
+                }
+            })
+            .on_hover(hover_cards)
             .when_some(options, |this, options| {
                 this.child(div().flex().justify_center().child(options))
             })
@@ -2059,7 +2157,35 @@ impl Render for ControlsWindow {
             .when(self.drawing(cx), |this| {
                 this.child(self.render_draw_strip(cx))
             })
-            .child(div().flex().justify_center().child(self.render_bar(cx)))
+            .when(FIXED_CARD_ROOM > 0., |this| {
+                this.child(self.input_region(window))
+            });
+
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(key_down)
+            .size_full()
+            .relative()
+            .font_family(crate::theme::ui_font())
+            // `body { font-weight: 500 }` (`ui-solid/src/main.css:189-192`).
+            .font_weight(FontWeight::MEDIUM)
+            .child(cards)
+            .child(
+                div()
+                    .id("controls-bar-band")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(FIXED_CARD_ROOM))
+                    .h(px(bar_height))
+                    .p(px(12.))
+                    .flex()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.over_bar = *hovered;
+                        cx.notify();
+                    }))
+                    .child(self.render_bar(cx)),
+            )
     }
 }
 
@@ -2667,5 +2793,130 @@ mod options_header_tests {
             format_options_header(RecordingMode::Instant, None, None, 30),
             "Instant · 30 FPS"
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod bar_position_tests {
+    use super::*;
+    use crate::app_windows::{CONTROLS_BAR_HEIGHT, CONTROLS_WIDTH};
+    use gpui::{Bounds, Pixels, VisualTestContext, WindowBounds, WindowOptions, point, size};
+
+    type Step = fn(&mut ControlsWindow, &mut Window, &mut Context<ControlsWindow>);
+
+    fn on_screen(visual: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+        let window = visual.update(|window, _| window.bounds());
+        visual.debug_bounds(selector).map(|bounds| Bounds {
+            origin: bounds.origin + window.origin,
+            size: bounds.size,
+        })
+    }
+
+    fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+        inner.origin.x >= outer.origin.x
+            && inner.origin.y >= outer.origin.y
+            && inner.right() <= outer.right()
+            && inner.bottom() <= outer.bottom()
+    }
+
+    fn set_low_storage(controls: &mut ControlsWindow, low: bool, cx: &mut Context<ControlsWindow>) {
+        controls.session.update(cx, |session, cx| {
+            session.storage_warning = low;
+            cx.notify();
+        });
+    }
+
+    #[gpui::test]
+    fn cards_open_and_close_without_moving_the_bar(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+        });
+        let work = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1920.), px(1080.)),
+        };
+        let cards: [(&'static str, Step, Step); 2] = [
+            (
+                "controls-confirmation",
+                |controls, window, cx| {
+                    controls.confirm_action(DestructiveAction::Delete, window, cx)
+                },
+                |controls, window, cx| controls.cancel_confirmation(window, cx),
+            ),
+            (
+                "controls-issue",
+                |controls, window, cx| {
+                    set_low_storage(controls, true, cx);
+                    controls.press(Control::IssueDetails, window, cx);
+                },
+                |controls, _, cx| set_low_storage(controls, false, cx),
+            ),
+        ];
+        for bar_top in [1080. - 120. - CONTROLS_BAR_HEIGHT, 4.] {
+            let bar = Bounds {
+                origin: point(px(768.), px(bar_top)),
+                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
+            };
+            let handle = cx
+                .update(|cx| {
+                    cx.open_window(
+                        WindowOptions {
+                            window_bounds: Some(WindowBounds::Windowed(
+                                crate::app_windows::controls_window_bounds(bar),
+                            )),
+                            ..Default::default()
+                        },
+                        |window, cx| {
+                            let session = RecordingSession::global(cx);
+                            session.update(cx, |session, _| {
+                                session.phase = Phase::Recording { paused: false }
+                            });
+                            cx.new(|cx| ControlsWindow::new(session, true, window, cx))
+                        },
+                    )
+                })
+                .unwrap();
+            cx.run_until_parked();
+            let mut visual = VisualTestContext::from_window(handle.into(), cx);
+            let window = visual.update(|window, _| window.bounds());
+            let resting = on_screen(&mut visual, "controls-bar").unwrap();
+            assert!(
+                inside(bar, resting),
+                "bar drawn at {resting:?}, asked for {bar:?}"
+            );
+            for (card, open, close) in cards {
+                handle
+                    .update(cx, |controls, window, cx| open(controls, window, cx))
+                    .unwrap();
+                cx.run_until_parked();
+                let drawn = on_screen(&mut visual, card).unwrap();
+                assert_eq!(
+                    on_screen(&mut visual, "controls-bar").map(|bar| bar.origin),
+                    Some(resting.origin),
+                    "{card} moved the bar resting at y {bar_top}"
+                );
+                assert_eq!(visual.update(|window, _| window.bounds()), window);
+                assert!(
+                    inside(window, drawn),
+                    "{card} drawn at {drawn:?}, outside its window {window:?}"
+                );
+                assert!(inside(work, drawn), "{card} drawn off screen at {drawn:?}");
+                handle
+                    .update(cx, |controls, window, cx| close(controls, window, cx))
+                    .unwrap();
+                cx.run_until_parked();
+                assert_eq!(on_screen(&mut visual, card), None);
+                assert_eq!(
+                    on_screen(&mut visual, "controls-bar").map(|bar| bar.origin),
+                    Some(resting.origin),
+                    "closing {card} moved the bar resting at y {bar_top}"
+                );
+                assert_eq!(visual.update(|window, _| window.bounds()), window);
+            }
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        }
     }
 }

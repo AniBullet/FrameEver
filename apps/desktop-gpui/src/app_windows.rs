@@ -6474,58 +6474,28 @@ fn remembered_controls_bounds(
     fit_window_bounds(preferred, inset_work_area(available))
 }
 
-fn resized_controls_bounds(
-    current: Bounds<Pixels>,
-    height: f32,
-    available: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let height = px(height).min(available.size.height);
+pub(crate) fn controls_window_bounds(bar: Bounds<Pixels>) -> Bounds<Pixels> {
+    let room = px(crate::controls_window::FIXED_CARD_ROOM);
     Bounds {
-        origin: point(
-            current.origin.x,
-            (current.bottom() - height).max(available.origin.y),
-        ),
-        size: size(current.size.width, height),
+        origin: point(bar.origin.x, bar.origin.y - room),
+        size: size(bar.size.width, bar.size.height + room * 2.),
     }
 }
 
-pub(crate) fn fit_controls_height(
-    native: &platform::NativeWindow,
-    height: f32,
-    available: Option<Bounds<Pixels>>,
-) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = available;
-        let (x, y, width, _) = platform::window_frame(native);
-        if width > 0. {
-            platform::set_window_frame(native, x, y, width, f64::from(height));
-        }
+pub(crate) fn controls_bar_bounds(window: Bounds<Pixels>) -> Bounds<Pixels> {
+    let room = px(crate::controls_window::FIXED_CARD_ROOM);
+    let bar = px(CONTROLS_BAR_HEIGHT);
+    Bounds {
+        origin: point(window.origin.x, window.bottom() - room - bar),
+        size: size(window.size.width, bar),
     }
-    #[cfg(windows)]
-    {
-        let (x, y, width, current) = platform::window_logical_frame(native);
-        if width <= 0. {
-            return;
-        }
-        let current = Bounds {
-            origin: point(px(x as f32), px(y as f32)),
-            size: size(px(width as f32), px(current as f32)),
-        };
-        let fallback = Bounds {
-            origin: point(current.origin.x, current.bottom() - px(height)),
-            size: size(current.size.width, px(height)),
-        };
-        let bounds = available
-            .map(|available| resized_controls_bounds(current, height, available))
-            .unwrap_or(fallback);
-        platform::set_window_logical_frame(
-            native,
-            f32::from(bounds.origin.x).into(),
-            f32::from(bounds.origin.y).into(),
-            f32::from(bounds.size.width).into(),
-            f32::from(bounds.size.height).into(),
-        );
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn fit_controls_height(native: &platform::NativeWindow, height: f32) {
+    let (x, y, width, _) = platform::window_frame(native);
+    if width > 0. {
+        platform::set_window_frame(native, x, y, width, f64::from(height));
     }
 }
 
@@ -6586,7 +6556,7 @@ fn open_controls(
 
     let handle = cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(WindowBounds::Windowed(controls_window_bounds(bounds))),
             display_id,
             // No titlebar at all: with one, the panel still draws standard
             // window buttons floating in the transparent top of the window.
@@ -7239,41 +7209,6 @@ mod tests {
             remembered_controls_bounds(Some((f64::NAN, 2.)), preferred, available),
             preferred
         );
-        let expanded = resized_controls_bounds(restored, 212., available);
-        assert_eq!(expanded.bottom(), restored.bottom());
-        assert_eq!(expanded.size.height, px(212.));
-    }
-
-    #[test]
-    fn a_card_opening_above_the_bar_never_moves_the_bar() {
-        let available = Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1920.), px(1040.)),
-        };
-        for bar in [
-            Bounds {
-                origin: point(px(768.), px(980.)),
-                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
-            },
-            Bounds {
-                origin: point(px(0.), px(600.)),
-                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
-            },
-            Bounds {
-                origin: point(px(1920. - CONTROLS_WIDTH), px(4.)),
-                size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
-            },
-        ] {
-            let grown = resized_controls_bounds(bar, 196., available);
-            assert_eq!(grown.size.height, px(196.));
-            assert_eq!(grown.origin.x, bar.origin.x);
-            if bar.bottom() - px(196.) >= available.origin.y {
-                assert_eq!(grown.bottom(), bar.bottom());
-            }
-            let shrunk = resized_controls_bounds(grown, CONTROLS_BAR_HEIGHT, available);
-            assert_eq!(shrunk.origin.x, bar.origin.x);
-            assert_eq!(shrunk.bottom(), grown.bottom());
-        }
     }
 
     #[test]
