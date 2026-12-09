@@ -694,7 +694,7 @@ const tabButtons = () =>
 const mediaUrl = (index) => `whats-new-media.html#scene=${index + 1}&live=1`;
 
 const windowShell = () =>
-	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><aside class="wn-side"><div class="wn-head"><b class="wn-title">${L("What's new", "新内容")}</b><span class="badge klein tnum">${NEW}</span></div><div class="wn-tabs" role="tablist" aria-orientation="vertical" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div></aside><div class="wn-main" data-wn-car><div class="wn-bar"><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><div class="wn-body"><div class="wn-view" data-wn-picture><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div><p class="wn-line" id="wn-line" aria-live="off"></p></div><div class="wn-view wn-changes" id="wn-changes" role="tabpanel" data-wn-changes-view hidden>${allChanges()}</div></div><div class="wn-foot"><span class="grow"></span><button class="btn primary">${L("Continue", "继续")}</button></div></div></div>`;
+	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><aside class="wn-side"><div class="wn-head"><b class="wn-title">${L("What's new", "新内容")}</b><span class="badge klein tnum">${NEW}</span></div><div class="wn-tabs" role="tablist" aria-orientation="vertical" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div></aside><div class="wn-main" data-wn-car><div class="wn-bar"><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><div class="wn-body"><div class="wn-view" data-wn-picture><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div></div><div class="wn-view wn-changes" id="wn-changes" role="tabpanel" data-wn-changes-view hidden>${allChanges()}</div></div><div class="wn-foot"><p class="wn-line" id="wn-line" aria-live="off"></p><button class="btn primary">${L("Continue", "继续")}</button></div></div></div>`;
 
 const panelBeforeInstall = () =>
 	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton(wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
@@ -740,7 +740,7 @@ const syncWindow = () => {
 	document.querySelector("[data-wn-picture]").hidden = wn.allWindow;
 	document.querySelector("[data-wn-changes-view]").hidden = !wn.allWindow;
 	const h = HIGHLIGHTS[wn.tab];
-	document.getElementById("wn-line").innerHTML = L(h.en[1], h.zh[1]);
+	document.getElementById("wn-line").innerHTML = wn.allWindow ? "" : L(h.en[1], h.zh[1]);
 	const strip = document.querySelector("[data-wn-strip]");
 	strip.classList.toggle("calm", wn.motion === "off");
 	strip.style.transform = `translateX(${-wn.tab * 20}%)`;
@@ -903,8 +903,8 @@ const measure = [
 	[
 		["Window", "窗口"],
 		[
-			"960 × 540 (16:9) logical px, radius-lg, popover background, 1 px border, clipped. Two columns: a 280 px sidebar and the rest. The size never changes, whichever row is selected",
-			"逻辑尺寸 960 × 540（16:9），radius-lg，popover 背景，1 px 边框，内容裁切。两列：280 px 的侧栏和其余部分。无论选中哪一行，窗口大小都不变",
+			"960 × 540 (16:9) logical px, radius-lg, popover background, 1 px border, clipped. Two columns: a 184 px sidebar and the rest. The size never changes, whichever row is selected",
+			"逻辑尺寸 960 × 540（16:9），radius-lg，popover 背景，1 px 边框，内容裁切。两列：184 px 的侧栏和其余部分。无论选中哪一行，窗口大小都不变",
 		],
 	],
 	[
@@ -945,8 +945,8 @@ const measure = [
 	[
 		["Picture", "画面"],
 		[
-			"640 × 360 px (16:9), 20 in from the right column's edges, radius-md, clipped. The clip is 800 × 450 and is drawn to fit the width. Its frames come from the dark theme whatever the app theme is",
-			"640 × 360 px（16:9），距右列边缘 20，radius-md，裁切。短片是 800 × 450，按宽度缩放绘制。无论应用主题如何，画面都是深色主题渲染的",
+			"734 × 413 px (16:9), 20 in from the right column's sides, under the 44 px close bar; the caption sits on one line beside Continue, radius-md, clipped. The clip is 800 × 450 and is drawn to fit the width. Its frames come from the dark theme whatever the app theme is",
+			"734 × 413 px（16:9），距右列两侧 20，在 44 px 的关闭栏下面；说明和“继续”在同一行，只占一行，radius-md，裁切。短片是 800 × 450，按宽度缩放绘制。无论应用主题如何，画面都是深色主题渲染的",
 		],
 	],
 	[

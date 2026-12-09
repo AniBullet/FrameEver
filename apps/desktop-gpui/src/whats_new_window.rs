@@ -22,10 +22,12 @@ use crate::{
 const WIDTH: f32 = 960.;
 const HEIGHT: f32 = 540.;
 const BORDER: f32 = 1.;
-const SIDEBAR_WIDTH: f32 = 280.;
+const SIDEBAR_WIDTH: f32 = 184.;
 const PADDING: f32 = 20.;
 const BAR_HEIGHT: f32 = 44.;
 const ROW_HEIGHT: f32 = 44.;
+const CAPTION_GAP: f32 = 16.;
+const CAPTION_ROW: f32 = 32.;
 const PICTURE_WIDTH: f32 = WIDTH - 2. * BORDER - SIDEBAR_WIDTH - 2. * PADDING;
 const PICTURE_HEIGHT: f32 = PICTURE_WIDTH * 9. / 16.;
 const TICK: Duration = Duration::from_millis(33);
@@ -654,43 +656,43 @@ impl Render for WhatsNewWindow {
                         .flex_1()
                         .min_h_0()
                         .px(px(PADDING))
-                        .when(self.showing_changes, |this| {
-                            this.pb(px(8.)).child(self.changes())
-                        })
-                        .when(!self.showing_changes, |this| {
-                            this.child(self.stage(cx)).child(
-                                div()
-                                    .mt(px(12.))
-                                    .h(px(40.))
-                                    .text_size(px(13.5))
-                                    .line_height(px(20.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(line),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .flex_none()
-                        .px(px(PADDING))
-                        .pt(px(12.))
-                        .pb(px(16.))
+                        .pb(px(PADDING))
+                        .when(self.showing_changes, |this| this.child(self.changes()))
+                        .when(!self.showing_changes, |this| this.child(self.stage(cx)))
                         .child(
-                            no_drag(div()).child(
-                                Button::plain(
-                                    &theme,
-                                    "whats-new-continue",
-                                    ButtonVariant::Primary,
-                                    ButtonSize::Sm,
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .flex_none()
+                                .mt(px(CAPTION_GAP))
+                                .h(px(CAPTION_ROW))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.5))
+                                        .line_height(px(20.))
+                                        .text_color(theme.muted_foreground)
+                                        .when(!self.showing_changes, |this| this.child(line)),
                                 )
-                                .label(t!("Continue"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.close(window, cx)),
+                                .child(
+                                    no_drag(div()).child(
+                                        Button::plain(
+                                            &theme,
+                                            "whats-new-continue",
+                                            ButtonVariant::Primary,
+                                            ButtonSize::Sm,
+                                        )
+                                        .label(t!("Continue"))
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.close(window, cx)
+                                            }),
+                                        ),
+                                    ),
                                 ),
-                            ),
                         ),
                 ),
         )
@@ -707,6 +709,17 @@ mod tests {
     ) -> (gpui::Entity<WhatsNewWindow>, &mut gpui::VisualTestContext) {
         let (version, notes) = newest().expect("the newest version has highlights and clips");
         cx.add_window_view(move |window, cx| WhatsNewWindow::new(version, notes, tab, window, cx))
+    }
+
+    #[test]
+    fn the_picture_takes_the_space_the_sidebar_and_one_caption_row_leave() {
+        assert!(SIDEBAR_WIDTH <= 200., "sidebar is {SIDEBAR_WIDTH} px");
+        let below_picture =
+            HEIGHT - 2. * BORDER - BAR_HEIGHT - PICTURE_HEIGHT - CAPTION_GAP - CAPTION_ROW;
+        assert!(
+            (0. ..=40.).contains(&below_picture),
+            "{below_picture} px left under the caption row"
+        );
     }
 
     #[gpui::test]
