@@ -678,9 +678,10 @@ mod tests {
 
     #[test]
     fn gradients_only_paint_what_the_user_chose() {
-        const USER_CONTENT: [&str; 4] = [
+        const USER_CONTENT: [&str; 5] = [
             "ui/color_picker.rs",
             "editor_sidebar.rs",
+            "editor_window.rs",
             "editor_sidebar/animated_gradient.rs",
             "screenshot_editor.rs",
         ];

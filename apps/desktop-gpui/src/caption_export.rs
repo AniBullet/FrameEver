@@ -269,11 +269,11 @@ mod tests {
         ];
         assert_eq!(
             format(&cues, CaptionFormat::Srt),
-            "1\n00:00:00,111 --> 00:00:00,445\nhello\n\n2\n01:02:03,004 --> 01:02:05,000\nCap <b> & fast --> captions\n"
+            "1\n00:00:00,111 --> 00:00:00,445\nhello\n\n2\n01:02:03,004 --> 01:02:05,000\nFrameEver <b> & fast --> captions\n"
         );
         assert_eq!(
             format(&cues, CaptionFormat::Vtt),
-            "WEBVTT\n\n1\n00:00:00.111 --> 00:00:00.445\nhello\n\n2\n01:02:03.004 --> 01:02:05.000\nCap &lt;b&gt; &amp; fast --&gt; captions\n"
+            "WEBVTT\n\n1\n00:00:00.111 --> 00:00:00.445\nhello\n\n2\n01:02:03.004 --> 01:02:05.000\nFrameEver &lt;b&gt; &amp; fast --&gt; captions\n"
         );
         assert_eq!(format(&[], CaptionFormat::Srt), "");
         assert_eq!(format(&[], CaptionFormat::Vtt), "WEBVTT\n");
