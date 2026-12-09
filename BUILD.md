@@ -95,6 +95,20 @@ pnpm fe package
 - 去掉的功能
 ```
 
+### 新内容的亮点和短片
+
+要让更新后弹出“新内容”窗口，在这一节的 `### 新增` 之前写亮点，中文和英文各一块，至多五条，条数相同：
+
+```markdown
+### 亮点
+- **对比轨**：一行说明
+
+### Highlights
+- **Comparison track**: one line
+```
+
+标题不超过 6 个汉字或 2–3 个英文词。每条亮点按顺序对应 `apps/desktop-gpui/assets/whats-new/<版本>/<序号>.webp`，短片由 `pnpm fe whats-new <版本>` 用无头 Edge/Chrome 从设计页的场景里逐帧截取、经 ffmpeg 合成动画 WebP，不拍屏幕也不开应用。单段不超过 600 KB，合计不超过 3 MB，只保留最新版本的文件夹。`pnpm fe release` 会检查条数、命名、动画和大小，缺或超就拒绝发布。没有亮点的版本不弹窗。
+
 标题里的日期先写“未发布”，发布时由 `pnpm fe release` 自动改成当天日期。没有内容的小节直接省略。写给用户看，不写文件名和代码细节。用 `pnpm fe notes 3.1.0` 可以预览截取出来的说明。然后：
 
 ```powershell
