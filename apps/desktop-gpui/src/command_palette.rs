@@ -183,7 +183,8 @@ impl Command {
                 matches!(surface, Recorder | Library)
             }
             Command::ShowWhatsNew => {
-                matches!(surface, Recorder | Library) && crate::whats_new_window::newest().is_some()
+                matches!(surface, Recorder | Library)
+                    && crate::whats_new_window::content(None).is_some()
             }
             Command::ShowLibrary => surface != Library,
             Command::ShowRecordingWindow

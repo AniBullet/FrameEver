@@ -152,18 +152,18 @@ impl UpdateMemory {
     pub(crate) fn launch_whats_new(
         &mut self,
         current: &Version,
-        has_highlights: bool,
+        has_notes: bool,
         onboarded: bool,
     ) -> WhatsNewLaunch {
         let expected = self.whats_new_pending.take();
-        if expected.as_deref() == Some(current.to_string().as_str()) {
+        if has_notes && expected.as_deref() == Some(current.to_string().as_str()) {
             self.saw_whats_new(current);
             return WhatsNewLaunch::Open;
         }
         if self.whats_new_seen_for(current) {
             return WhatsNewLaunch::Nothing;
         }
-        if !has_highlights || !onboarded {
+        if !has_notes || !onboarded {
             self.saw_whats_new(current);
             return WhatsNewLaunch::Nothing;
         }
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn a_first_install_and_a_version_without_highlights_show_nothing() {
+    fn a_first_install_and_a_version_without_notes_show_nothing() {
         let mut fresh = memory();
         assert_eq!(
             fresh.launch_whats_new(&v("1.2.0"), true, false),
@@ -278,6 +278,24 @@ mod tests {
             WhatsNewLaunch::Nothing
         );
         assert!(patch.whats_new_seen_for(&v("1.2.1")));
+    }
+
+    #[test]
+    fn restart_to_update_opens_a_patch_with_notes_and_skips_one_without() {
+        let mut patch = memory();
+        patch.expect_whats_new(&v("1.2.2"));
+        assert_eq!(
+            patch.launch_whats_new(&v("1.2.2"), true, true),
+            WhatsNewLaunch::Open
+        );
+        let mut bare = memory();
+        bare.expect_whats_new(&v("1.2.3"));
+        assert_eq!(
+            bare.launch_whats_new(&v("1.2.3"), false, true),
+            WhatsNewLaunch::Nothing
+        );
+        assert_eq!(bare.whats_new_pending, None);
+        assert!(bare.whats_new_seen_for(&v("1.2.3")));
     }
 
     #[test]

@@ -225,8 +225,7 @@ fn launch_whats_new() -> WhatsNewLaunch {
     let Ok(current) = current_version() else {
         return WhatsNewLaunch::Nothing;
     };
-    let available = crate::whats_new_clip::VERSION == current.to_string()
-        && crate::whats_new_window::newest().is_some();
+    let available = crate::whats_new_window::release(&current.to_string()).is_some();
     let onboarded = crate::store::has_completed_onboarding();
     let mut launch = WhatsNewLaunch::Nothing;
     crate::store::update(|state| {

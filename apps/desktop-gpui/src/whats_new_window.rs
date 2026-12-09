@@ -48,27 +48,46 @@ pub(crate) fn newest() -> Option<(String, Notes)> {
         .then(|| (section.version.clone(), section.notes.clone()))
 }
 
+pub(crate) fn release(version: &str) -> Option<(String, Notes)> {
+    let sections = changelog::parse(changelog::BUNDLED);
+    let section = changelog::section_for(&sections, version)?;
+    (section.notes.change_count() > 0 || !section.notes.highlights_for(false).is_empty())
+        .then(|| (section.version.clone(), section.notes.clone()))
+}
+
+pub(crate) fn content(tab: Option<usize>) -> Option<(String, Notes)> {
+    match tab {
+        Some(_) => newest(),
+        None => release(crate::updates::current_version_label()).or_else(newest),
+    }
+}
+
 pub(crate) fn open(tab: Option<usize>, cx: &mut App) {
+    let Some((version, notes)) = content(tab) else {
+        return;
+    };
     if let Some(handle) = cx
         .try_global::<WindowGlobal>()
         .and_then(|global| global.handle)
     {
         let reused = handle
             .update(cx, |this, window, cx| {
+                if this.version != version {
+                    window.remove_window();
+                    return false;
+                }
                 if let Some(tab) = tab {
                     this.show_tab(tab, window, cx);
                 }
                 window.activate_window();
+                true
             })
-            .is_ok();
+            .unwrap_or(false);
         if reused {
             cx.activate(true);
             return;
         }
     }
-    let Some((version, notes)) = newest() else {
-        return;
-    };
     crate::updates::whats_new_opened(cx);
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
     let opened = cx.open_window(
@@ -135,10 +154,14 @@ impl WhatsNewWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let english = i18n::current() == Language::English;
-        let count = notes
-            .highlights_for(english)
-            .len()
-            .min(whats_new_clip::CLIPS.len());
+        let count = if version == whats_new_clip::VERSION {
+            notes
+                .highlights_for(english)
+                .len()
+                .min(whats_new_clip::CLIPS.len())
+        } else {
+            0
+        };
         let clips: Vec<Option<ClipPlayer>> = (0..count)
             .map(|index| ClipPlayer::new(whats_new_clip::CLIPS[index]))
             .collect();
@@ -176,11 +199,13 @@ impl WhatsNewWindow {
             clips,
             frames,
             reduced_motion,
-            showing_changes: false,
+            showing_changes: count == 0,
             last_tick: Instant::now(),
             _ticker: ticker,
         };
-        this.show_frame(window);
+        if count > 0 {
+            this.show_frame(window);
+        }
         this
     }
 
@@ -850,6 +875,24 @@ mod tests {
         });
         view.update_in(cx, |this, window, cx| this.step_tab(1, window, cx));
         view.read_with(cx, |this, _| assert_eq!(this.carousel.active(), 1));
+    }
+
+    #[gpui::test]
+    fn a_patch_version_opens_on_its_own_changes_without_clips(cx: &mut gpui::TestAppContext) {
+        let sections = changelog::parse(changelog::BUNDLED);
+        let patch = changelog::section_for(&sections, "1.2.2").expect("1.2.2 is in the changelog");
+        let (version, notes) = (patch.version.clone(), patch.notes.clone());
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            WhatsNewWindow::new(version, notes, None, window, cx)
+        });
+        let problems = crate::accessibility::unnamed_controls_after_drawing(cx);
+        assert!(problems.is_empty(), "{problems:?}");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.version, "1.2.2");
+            assert_eq!(this.count(), 0);
+            assert!(this.showing_changes);
+            assert!(this.notes.change_count() > 0);
+        });
     }
 
     #[gpui::test]
