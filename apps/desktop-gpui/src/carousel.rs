@@ -105,6 +105,10 @@ impl Carousel {
         self.select(next);
     }
 
+    pub(crate) fn pin(&mut self) {
+        self.mode = Mode::Pinned;
+    }
+
     pub(crate) fn set_hover(&mut self, hover: bool) {
         self.hover = hover;
     }

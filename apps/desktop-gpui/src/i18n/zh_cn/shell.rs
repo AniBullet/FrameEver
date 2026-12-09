@@ -609,7 +609,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "{version} 版本已就绪，重启即可更新。",
     ),
     ("What's new in {version}", "{version} 新内容"),
-    ("Updated to {version}", "已更新到 {version}"),
     ("All changes", "全部改动"),
     ("Older versions · {count}", "更早的版本 · {count}"),
     ("Unreleased", "未发布"),

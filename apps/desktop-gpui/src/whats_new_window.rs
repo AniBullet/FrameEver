@@ -19,12 +19,15 @@ use crate::{
     whats_new_clip::{self, ClipPlayer},
 };
 
-const WIDTH: f32 = 560.;
+const WIDTH: f32 = 960.;
+const HEIGHT: f32 = 540.;
+const BORDER: f32 = 1.;
+const SIDEBAR_WIDTH: f32 = 280.;
 const PADDING: f32 = 20.;
-const PICTURE_WIDTH: f32 = WIDTH - 2. * PADDING;
+const BAR_HEIGHT: f32 = 44.;
+const ROW_HEIGHT: f32 = 44.;
+const PICTURE_WIDTH: f32 = WIDTH - 2. * BORDER - SIDEBAR_WIDTH - 2. * PADDING;
 const PICTURE_HEIGHT: f32 = PICTURE_WIDTH * 9. / 16.;
-const HEIGHT: f32 = 616.;
-const CHANGES_HEIGHT: f32 = 220.;
 const TICK: Duration = Duration::from_millis(33);
 const FALLBACK_LOOP_MS: u32 = 5000;
 
@@ -109,7 +112,7 @@ pub(crate) struct WhatsNewWindow {
     clips: Vec<Option<ClipPlayer>>,
     frames: Vec<Option<Arc<RenderImage>>>,
     reduced_motion: bool,
-    changes_open: bool,
+    showing_changes: bool,
     last_tick: Instant,
     _ticker: Task<()>,
 }
@@ -171,7 +174,7 @@ impl WhatsNewWindow {
             clips,
             frames,
             reduced_motion,
-            changes_open: false,
+            showing_changes: false,
             last_tick: Instant::now(),
             _ticker: ticker,
         };
@@ -204,7 +207,7 @@ impl WhatsNewWindow {
         if was_paused != self.carousel.paused() {
             cx.notify();
         }
-        if !self.carousel.animating() {
+        if self.showing_changes || !self.carousel.animating() {
             return;
         }
         self.carousel.tick(dt);
@@ -260,6 +263,7 @@ impl WhatsNewWindow {
     }
 
     fn show_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.showing_changes = false;
         self.carousel.select(index);
         self.last_tick = Instant::now();
         self.show_frame(window);
@@ -271,32 +275,31 @@ impl WhatsNewWindow {
         cx.defer(closed);
     }
 
-    fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.changes_open = !self.changes_open;
-        let height = if self.changes_open {
-            HEIGHT + CHANGES_HEIGHT
-        } else {
-            HEIGHT
-        };
-        window.resize(size(px(WIDTH), px(height)));
+    fn show_changes(&mut self, cx: &mut Context<Self>) {
+        self.showing_changes = true;
+        self.carousel.pin();
+        self.carousel.set_hover(false);
         cx.notify();
+    }
+
+    fn step_tab(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.count() as i32;
+        if count == 0 {
+            return;
+        }
+        let index = if self.showing_changes {
+            if delta > 0 { 0 } else { count - 1 }
+        } else {
+            (self.carousel.active() as i32 + delta).rem_euclid(count)
+        };
+        self.show_tab(index as usize, window, cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.close(window, cx),
-            "left" => {
-                self.carousel.step(-1);
-                self.last_tick = Instant::now();
-                self.show_frame(window);
-                cx.notify();
-            }
-            "right" => {
-                self.carousel.step(1);
-                self.last_tick = Instant::now();
-                self.show_frame(window);
-                cx.notify();
-            }
+            "up" | "left" => self.step_tab(-1, window, cx),
+            "down" | "right" => self.step_tab(1, window, cx),
             _ => {}
         }
     }
@@ -304,57 +307,59 @@ impl WhatsNewWindow {
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let active = self.carousel.active();
+        let showing_changes = self.showing_changes;
         let progress = if self.carousel.shows_play_button() {
             0.
         } else {
             self.carousel.progress().clamp(0., 1.)
         };
+        let change_count = self.notes.change_count();
         div()
             .id("whats-new-tabs")
+            .role(gpui::Role::TabList)
+            .aria_label(t!("What's new"))
             .track_focus(&self.tabs_focus)
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(36.))
-            .border_b_1()
-            .border_color(theme.border)
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(2.))
             .children(self.highlights().iter().enumerate().map(|(index, item)| {
-                let selected = index == active;
-                div()
-                    .id(("whats-new-tab", index))
-                    .role(gpui::Role::Tab)
+                let selected = index == active && !showing_changes;
+                no_drag(tab_row(&theme, ("whats-new-tab", index), selected))
                     .aria_label(SharedString::from(item.title.clone()))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .h_full()
-                    .px(px(4.))
-                    .whitespace_nowrap()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if selected {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    })
-                    .cursor_pointer()
-                    .hover(move |style| style.text_color(theme.foreground))
-                    .child(item.title.clone())
+                    .child(div().min_w_0().truncate().child(item.title.clone()))
                     .when(selected, |this| {
                         this.child(
                             div()
                                 .absolute()
-                                .left_0()
-                                .bottom(px(-1.))
+                                .left(px(12.))
+                                .right(px(12.))
+                                .bottom(px(6.))
                                 .h(px(2.))
-                                .w(relative(progress))
-                                .bg(theme.primary),
+                                .rounded_full()
+                                .bg(theme.border_strong)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(progress))
+                                        .rounded_full()
+                                        .bg(theme.primary),
+                                ),
                         )
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_tab(index, window, cx);
                     }))
             }))
+            .child(
+                no_drag(tab_row(&theme, "whats-new-all", showing_changes))
+                    .aria_label(t!("All changes"))
+                    .mt_auto()
+                    .child(t!("All changes"))
+                    .child(div().text_size(px(12.)).child(change_count.to_string()))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_changes(cx))),
+            )
     }
 
     fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -365,7 +370,7 @@ impl WhatsNewWindow {
             .strip_position(motion::ease_move)
             .clamp(0., count.saturating_sub(1) as f32);
         let play = self.carousel.shows_play_button();
-        div()
+        no_drag(div())
             .id("whats-new-stage")
             .relative()
             .flex_none()
@@ -441,12 +446,16 @@ impl WhatsNewWindow {
 
     fn changes(&self) -> impl IntoElement {
         let theme = self.theme;
-        div()
+        no_drag(div())
             .id("whats-new-changes")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap(px(10.))
-            .h(px(CHANGES_HEIGHT - 12.))
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(theme.secondary)
             .overflow_y_scroll()
             .children(self.notes.groups.iter().map(move |group| {
                 div()
@@ -481,43 +490,37 @@ impl WhatsNewWindow {
                     }))
             }))
     }
-}
 
-impl Render for WhatsNewWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.theme = Theme::for_window(window, cx, true);
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let active = self.carousel.active();
-        let line = self
-            .highlights()
-            .get(active)
-            .map(|item| item.line.clone())
-            .unwrap_or_default();
-        let headline = self.notes.headline_for(self.english).to_string();
-        let changes_open = self.changes_open;
-        let change_count = self.notes.change_count();
         div()
-            .id("whats-new")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .size_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .p(px(PADDING))
-            .rounded(px(12.))
-            .border_1()
+            .flex_none()
+            .gap(px(16.))
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .pt(px(PADDING))
+            .px(px(12.))
+            .pb(px(16.))
+            .border_r_1()
             .border_color(theme.border)
-            .bg(theme.popover)
-            .font_family(crate::theme::ui_font())
+            .bg(theme.sidebar)
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .justify_between()
                     .gap(px(8.))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
-                    })
+                    .px(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(t!("What's new")),
+                    )
                     .child(
                         div()
                             .flex()
@@ -530,104 +533,167 @@ impl Render for WhatsNewWindow {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.primary_foreground)
                             .child(self.version.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(theme.muted_foreground)
-                            .child(t!("Updated to {version}", version = self.version)),
-                    )
-                    .child(
-                        div()
-                            .id("whats-new-close")
-                            .role(gpui::Role::Button)
-                            .aria_label(t!("Close"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(24.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(theme.accent))
-                            .tooltip(move |_, cx| ui::Tooltip::new(&theme, t!("Close")).view(cx))
-                            .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
-                            .child(
-                                svg()
-                                    .path("icons/x.svg")
-                                    .size(px(14.))
-                                    .text_color(theme.muted_foreground),
-                            )
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
-            )
-            .child(
-                div()
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child(headline),
             )
             .child(self.tabs(cx))
+    }
+
+    fn close_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        no_drag(div())
+            .id("whats-new-close")
+            .role(gpui::Role::Button)
+            .aria_label(t!("Close"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.accent))
+            .tooltip(move |_, cx| ui::Tooltip::new(&theme, t!("Close")).view(cx))
+            .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
             .child(
-                div()
-                    .h(px(40.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(theme.muted_foreground)
-                    .child(line),
+                svg()
+                    .path("icons/x.svg")
+                    .size(px(14.))
+                    .text_color(theme.muted_foreground),
             )
-            .child(self.stage(cx))
-            .when(changes_open, |this| this.child(self.changes()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("whats-new-all")
-                            .role(gpui::Role::Button)
-                            .aria_label(t!("All changes"))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_size(px(12.))
-                            .text_color(theme.link)
-                            .cursor_pointer()
-                            .hover(|style| style.underline())
-                            .child(t!("All changes"))
-                            .child(format!("· {change_count}"))
-                            .child(
-                                svg()
-                                    .path(if changes_open {
-                                        "icons/chevron-up.svg"
-                                    } else {
-                                        "icons/chevron-down.svg"
-                                    })
-                                    .size(px(12.))
-                                    .text_color(theme.link),
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+    }
+}
+
+fn no_drag<E: InteractiveElement>(element: E) -> E {
+    element
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn tab_row(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    selected: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = *theme;
+    div()
+        .id(id)
+        .role(gpui::Role::Tab)
+        .aria_selected(selected)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .flex_none()
+        .h(px(ROW_HEIGHT))
+        .px(px(12.))
+        .rounded(px(8.))
+        .text_size(px(13.5))
+        .cursor_pointer()
+        .when(selected, |this| {
+            this.bg(theme.selection)
+                .text_color(theme.selection_foreground)
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .when(!selected, |this| {
+            this.text_color(theme.muted_foreground)
+                .hover(move |style| style.bg(theme.secondary).text_color(theme.foreground))
+        })
+}
+
+impl Render for WhatsNewWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::for_window(window, cx, true);
+        let theme = self.theme;
+        let active = self.carousel.active();
+        let line = self
+            .highlights()
+            .get(active)
+            .map(|item| item.line.clone())
+            .unwrap_or_default();
+        let root = div()
+            .id("whats-new")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .font_family(crate::theme::ui_font());
+        #[cfg(target_os = "windows")]
+        let root = root.window_control_area(gpui::WindowControlArea::Drag);
+        #[cfg(not(target_os = "windows"))]
+        let root = root.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.start_window_move();
+        });
+        root.child(self.sidebar(cx)).child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .flex_none()
+                        .h(px(BAR_HEIGHT))
+                        .px(px(12.))
+                        .child(self.close_button(cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(PADDING))
+                        .when(self.showing_changes, |this| {
+                            this.pb(px(8.)).child(self.changes())
+                        })
+                        .when(!self.showing_changes, |this| {
+                            this.child(self.stage(cx)).child(
+                                div()
+                                    .mt(px(12.))
+                                    .h(px(40.))
+                                    .text_size(px(13.5))
+                                    .line_height(px(20.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(line),
                             )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)),
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .flex_none()
+                        .px(px(PADDING))
+                        .pt(px(12.))
+                        .pb(px(16.))
+                        .child(
+                            no_drag(div()).child(
+                                Button::plain(
+                                    &theme,
+                                    "whats-new-continue",
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Sm,
+                                )
+                                .label(t!("Continue"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.close(window, cx)),
+                                ),
                             ),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        Button::plain(
-                            &theme,
-                            "whats-new-continue",
-                            ButtonVariant::Primary,
-                            ButtonSize::Sm,
-                        )
-                        .label(t!("Continue"))
-                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    ),
-            )
+                        ),
+                ),
+        )
     }
 }
 
@@ -719,6 +785,58 @@ mod tests {
             assert!(this.carousel.shows_play_button());
             assert_eq!(this.carousel.active(), 0);
         });
+    }
+
+    #[test]
+    fn the_window_is_sixteen_by_nine() {
+        assert_eq!(WIDTH * 9., HEIGHT * 16.);
+    }
+
+    #[gpui::test]
+    fn all_changes_replaces_the_picture_and_stops_the_auto_advance(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = window(cx, None);
+        view.update_in(cx, |this, window, cx| {
+            this.last_tick = Instant::now() - Duration::from_millis(100);
+            this.tick(window, cx);
+        });
+        let played = view.read_with(cx, |this, _| this.carousel.position_ms());
+        assert!(played > 0);
+        view.update_in(cx, |this, window, cx| {
+            this.show_changes(cx);
+            this.last_tick = Instant::now() - Duration::from_millis(100);
+            this.tick(window, cx);
+        });
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.carousel.position_ms(), played);
+        });
+        view.read_with(cx, |this, _| {
+            assert!(this.showing_changes);
+            assert_eq!(this.carousel.mode(), crate::carousel::Mode::Pinned);
+            assert_eq!(this.carousel.active(), 0);
+        });
+        let problems = crate::accessibility::unnamed_controls_after_drawing(cx);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[gpui::test]
+    fn arrow_keys_leave_all_changes_for_the_ends_of_the_list(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = window(cx, None);
+        view.update_in(cx, |this, _, cx| this.show_changes(cx));
+        view.update_in(cx, |this, window, cx| this.step_tab(-1, window, cx));
+        view.read_with(cx, |this, _| {
+            assert!(!this.showing_changes);
+            assert_eq!(this.carousel.active(), this.count() - 1);
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.show_changes(cx);
+            this.step_tab(1, window, cx);
+        });
+        view.read_with(cx, |this, _| {
+            assert!(!this.showing_changes);
+            assert_eq!(this.carousel.active(), 0);
+        });
+        view.update_in(cx, |this, window, cx| this.step_tab(1, window, cx));
+        view.read_with(cx, |this, _| assert_eq!(this.carousel.active(), 1));
     }
 
     #[gpui::test]
