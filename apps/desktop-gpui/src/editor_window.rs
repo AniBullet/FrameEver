@@ -42,12 +42,12 @@ use crate::{
 
 mod blank_start;
 mod chapter_marks;
-mod comparison;
 mod frame;
 mod loading;
 mod scenes;
 mod style_preset_ui;
 mod transitions;
+mod video_tracks;
 
 pub(crate) use blank_start::blank_canvas_untouched;
 
@@ -627,7 +627,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
             keyboard_segments: Vec::new(),
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
-            comparison: None,
+            video: Default::default(),
             style_segments: Vec::new(),
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
@@ -1982,8 +1982,9 @@ pub struct EditorWindow {
     pub(crate) hovered_canvas: Option<crate::editor_canvas::CanvasSelection>,
     /// The live display/camera drag.
     pub(crate) canvas_drag: Option<crate::editor_canvas::CanvasDrag>,
-    pub(crate) comparison_divider_drag: Option<usize>,
-    pub(crate) comparison_reframe: crate::editor_canvas::reframe::ReframeState,
+    pub(crate) video_divider_drag: Option<frameever_project::LayoutTarget>,
+    pub(crate) video_reframe: crate::editor_canvas::reframe::ReframeState,
+    pub(crate) video_header: Option<crate::editor_panels::VideoHeader>,
     /// `dragRects().display` -- the optimistic rect that follows the pointer
     /// at input rate while the rendered frame catches up.
     pub(crate) canvas_drag_rect: Option<crate::editor_canvas::NormRect>,
@@ -2619,8 +2620,9 @@ impl EditorWindow {
             blank_panel: blank_start::BlankPanel::default(),
             player_panel_hovered: false,
             canvas_drag: None,
-            comparison_divider_drag: None,
-            comparison_reframe: Default::default(),
+            video_divider_drag: None,
+            video_reframe: Default::default(),
+            video_header: None,
             canvas_drag_rect: None,
             canvas_drag_camera_rect: None,
             canvas_overlay_rect: None,
@@ -2782,11 +2784,19 @@ impl EditorWindow {
     fn rebuild_timeline(&mut self, cx: &mut Context<Self>) {
         dismiss_indexed_sidebar_menu(&mut self.sidebar.menu);
         self.close_stale_transition_popover();
-        self.tracks.comparison = self
+        self.tracks.video = self
             .project
             .timeline
             .as_ref()
-            .is_some_and(|timeline| timeline.comparison.is_some());
+            .map_or(0, |timeline| timeline.video.tracks.len() as u32);
+        if let Some(crate::editor_panels::VideoHeader::Track(track)) = self.video_header
+            && track >= self.tracks.video as usize
+        {
+            self.video_header = None;
+        }
+        if self.tracks.video == 0 {
+            self.video_header = None;
+        }
         let mic = std::mem::take(&mut self.timeline.mic_waveforms);
         let system = std::mem::take(&mut self.timeline.system_waveforms);
         let waveform_paths = self.timeline.waveform_paths.clone();
@@ -3357,7 +3367,7 @@ impl EditorWindow {
         self.project = config;
         self.preview_comparing = false;
         let restored = TrackLanes::from_project(&self.project, self.has_camera);
-        self.tracks.comparison = restored.comparison;
+        self.tracks.video = restored.video;
         self.tracks.caption = restored.caption;
         self.tracks.keyboard = restored.keyboard;
         self.synchronize_caption_track(false);
@@ -5188,6 +5198,9 @@ impl EditorWindow {
 
     /// `setEditorState("timeline", "selection", ...)`.
     pub(crate) fn set_selection(&mut self, selection: Option<Selection>, cx: &mut Context<Self>) {
+        if selection.is_some() {
+            self.video_header = None;
+        }
         if self.selection != selection {
             self.style_presets.close_menu();
             self.dismiss_frame_controls(cx);
@@ -5371,17 +5384,17 @@ impl EditorWindow {
                 } else if kind == TrackKind::Audio {
                     cx.stop_propagation();
                     self.open_audio_picker(lane, cx);
-                } else if kind == TrackKind::Comparison {
+                } else if kind == TrackKind::VideoTrack {
                     cx.stop_propagation();
-                    self.open_comparison_menu(event.position, press_time, false, cx);
-                } else if kind == TrackKind::ComparisonLayout {
+                    self.open_video_menu(event.position, lane as usize, press_time, false, cx);
+                } else if kind == TrackKind::VideoLayout {
                     cx.stop_propagation();
                     if let Some(time) = timeline::preview_time_from_x(
                         f32::from(event.position.x),
                         viewport_width,
                         self.view.transform,
                     ) {
-                        self.add_comparison_layout_at(time, window, cx);
+                        self.add_video_layout_at(time, window, cx);
                     }
                 } else if kind == TrackKind::Caption {
                     cx.stop_propagation();
@@ -5472,16 +5485,15 @@ impl EditorWindow {
         } else {
             None
         };
-        let comparison_clip = if kind == TrackKind::Comparison {
+        let video_clip_at = if kind == TrackKind::VideoTrack {
             self.project
                 .timeline
                 .as_ref()
-                .and_then(|timeline| timeline.comparison.as_ref())
-                .and_then(|track| track.clips.get(index))
+                .and_then(|timeline| timeline.video.clips.get(index))
         } else {
             None
         };
-        let comparison_source_duration = comparison_clip.and_then(|clip| {
+        let video_source_duration = video_clip_at.and_then(|clip| {
             self.clip_display_durations
                 .get(clip.recording_clip as usize)
                 .copied()
@@ -5504,8 +5516,8 @@ impl EditorWindow {
                 let bounds = edits::trim_start_bounds(segments, lane, index, min, total);
                 Some(DragKind::TrimStart {
                     start,
-                    bounds: if let Some(clip) = comparison_clip {
-                        edits::comparison_trim_start_bounds(clip, bounds)
+                    bounds: if let Some(clip) = video_clip_at {
+                        edits::video_clip_trim_start_bounds(clip, bounds)
                     } else {
                         audio_segment.map_or(bounds, |segment| {
                             edits::audio_trim_start_bounds(segment, bounds)
@@ -5518,8 +5530,8 @@ impl EditorWindow {
                 let bounds = edits::trim_end_bounds(segments, lane, index, min, total);
                 Some(DragKind::TrimEnd {
                     end,
-                    bounds: if let Some(clip) = comparison_clip {
-                        edits::comparison_trim_end_bounds(clip, comparison_source_duration, bounds)
+                    bounds: if let Some(clip) = video_clip_at {
+                        edits::video_clip_trim_end_bounds(clip, video_source_duration, bounds)
                     } else {
                         audio_segment.map_or(bounds, |segment| {
                             edits::audio_trim_end_bounds(segment, bounds)
@@ -8143,9 +8155,12 @@ impl EditorWindow {
         let overlay_live = self.player_panel_hovered || self.canvas_drag.is_some();
         let layout_changed = self
             .frame_layout
+            .clone()
             .map(|layout| canvas_hit_layout(layout, overlay_live))
-            != Some(canvas_hit_layout(frame.layout, overlay_live));
-        if self.frame_layout.map(|layout| layout.output_size) != Some(frame.layout.output_size) {
+            != Some(canvas_hit_layout(frame.layout.clone(), overlay_live));
+        if self.frame_layout.as_ref().map(|layout| layout.output_size)
+            != Some(frame.layout.output_size)
+        {
             tracing::info!(
                 output_size = ?frame.layout.output_size,
                 display = ?frame.layout.display,
@@ -8155,7 +8170,7 @@ impl EditorWindow {
             );
         }
         tracing::debug!(number = frame.number, "editor frame");
-        self.frame_layout = Some(frame.layout);
+        self.frame_layout = Some(frame.layout.clone());
         // `createEffect(on(latestFrameLayout, () => { if (!dragging)
         // setDragRects(null) }))` (`CanvasElementsOverlay.tsx:214-222`): the
         // optimistic rect is dropped the moment the renderer agrees with it.
@@ -9378,9 +9393,9 @@ impl EditorWindow {
                 self.tracks.keyboard = next;
             }
             TrackKind::Scene => self.tracks.scene = next,
-            TrackKind::Comparison => {
+            TrackKind::VideoTrack => {
                 if next {
-                    self.add_comparison_track(window, cx);
+                    self.add_video_track(window, cx);
                 }
                 return;
             }
@@ -9442,7 +9457,7 @@ impl EditorWindow {
                 self.add_overlay_segment(kind, window, cx);
             }
             TrackKind::Shape => self.add_shape_at_playhead(window, cx),
-            TrackKind::Comparison => self.add_comparison_track(window, cx),
+            TrackKind::VideoTrack => self.add_video_track(window, cx),
             _ => {}
         }
         cx.notify();
@@ -9795,6 +9810,7 @@ impl EditorWindow {
         };
         let output = self
             .frame_layout
+            .as_ref()
             .map_or([1920, 1080], |layout| layout.output_size);
         let ratio = f64::from(imported.width) / f64::from(imported.height) * f64::from(output[1])
             / f64::from(output[0]);
@@ -13052,6 +13068,16 @@ impl EditorWindow {
             scene_preview_time: self.scene_preview_time,
             camera3d_preview: &camera3d_preview,
             camera3d_editing_end: self.sidebar.editing_end_pose,
+            selected_row: self.video_header.map(|header| match header {
+                crate::editor_panels::VideoHeader::ProjectLayout => timeline::TrackRow {
+                    kind: TrackKind::VideoLayout,
+                    lane: 0,
+                },
+                crate::editor_panels::VideoHeader::Track(track) => timeline::TrackRow {
+                    kind: TrackKind::VideoTrack,
+                    lane: track as u32,
+                },
+            }),
         };
         let mut rows = div()
             .flex()
@@ -13142,8 +13168,8 @@ impl EditorWindow {
                 TrackKind::Zoom | TrackKind::ThreeD | TrackKind::Scene => {
                     (!model.segments(kind).is_empty()).then_some(t!("Clear all"))
                 }
-                TrackKind::Comparison => Some(t!("Remove track")),
-                TrackKind::ComparisonLayout => {
+                TrackKind::VideoTrack => Some(t!("Remove track")),
+                TrackKind::VideoLayout => {
                     (!model.segments(kind).is_empty()).then_some(t!("Clear all"))
                 }
             };
@@ -13190,9 +13216,18 @@ impl EditorWindow {
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             if f32::from(event.position.x) < timeline::content_left() {
-                                if kind == TrackKind::Comparison {
-                                    let start = this.playhead;
-                                    this.open_comparison_menu(event.position, start, true, cx);
+                                if kind == TrackKind::VideoTrack {
+                                    this.set_video_header(
+                                        Some(crate::editor_panels::VideoHeader::Track(
+                                            lane as usize,
+                                        )),
+                                        cx,
+                                    );
+                                } else if kind == TrackKind::VideoLayout {
+                                    this.set_video_header(
+                                        Some(crate::editor_panels::VideoHeader::ProjectLayout),
+                                        cx,
+                                    );
                                 } else if can_reorder {
                                     this.begin_lane_reorder(track_row, event.position, window, cx);
                                 } else {
@@ -13630,11 +13665,15 @@ impl EditorWindow {
                                                 TrackKind::Zoom
                                                 | TrackKind::ThreeD
                                                 | TrackKind::Scene
-                                                | TrackKind::ComparisonLayout => {
+                                                | TrackKind::VideoLayout => {
                                                     this.clear_track_segments(kind, window, cx);
                                                 }
-                                                TrackKind::Comparison => {
-                                                    this.remove_comparison_track(window, cx);
+                                                TrackKind::VideoTrack => {
+                                                    this.remove_video_track(
+                                                        lane as usize,
+                                                        window,
+                                                        cx,
+                                                    );
                                                 }
                                                 TrackKind::Clip => {}
                                             }
@@ -14550,26 +14589,26 @@ impl Render for EditorWindow {
                 )
                 .cursor(cursor)
             }))
-            .children(self.comparison_divider_drag.map(|_| {
+            .children(self.video_divider_drag.map(|_| {
                 ui::Slider::drag_layer(
-                    "comparison-divider-drag",
+                    "video-divider-drag",
                     cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.comparison_divider_move(event, window, cx);
+                        this.video_divider_move(event, window, cx);
                     }),
                     cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                        this.comparison_divider_up(window, cx);
+                        this.video_divider_up(window, cx);
                     }),
                 )
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
             }))
-            .children(self.comparison_reframe.dragging().then(|| {
+            .children(self.video_reframe.dragging().then(|| {
                 ui::Slider::drag_layer(
-                    "comparison-reframe-drag",
+                    "video-reframe-drag",
                     cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.comparison_reframe_move(event, window, cx);
+                        this.video_reframe_move(event, window, cx);
                     }),
                     cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                        this.comparison_reframe_up(window, cx);
+                        this.video_reframe_up(window, cx);
                     }),
                 )
                 .cursor(gpui::CursorStyle::ClosedHand)
@@ -15341,7 +15380,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
                 style_segments: Vec::new(),
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
@@ -15460,7 +15499,7 @@ mod tests {
                 keyboard_segments: Vec::new(),
                 audio_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
                 style_segments: Vec::new(),
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
@@ -15753,7 +15792,7 @@ mod tests {
                     edits::default_camera3d_segment(0.0, 2.0),
                     edits::default_camera3d_segment(2.0, 4.0),
                 ],
-                comparison: None,
+                video: Default::default(),
             }),
             ..Default::default()
         };
@@ -16110,21 +16149,24 @@ mod tests {
             camera: None,
             output_size: [1920, 1080],
             caption: None,
-            comparison_content: None,
-            comparison_panes: None,
+            video_content: None,
+            video_pictures: None,
         };
         let preset = |bounds| FrameLayout {
             caption: Some(frameever_rendering::CaptionFrameBox::new(
                 bounds,
                 "bottom-center",
             )),
-            ..base
+            ..base.clone()
         };
         let manual = |bounds| FrameLayout {
             caption: Some(frameever_rendering::CaptionFrameBox::new(bounds, "manual")),
-            ..base
+            ..base.clone()
         };
-        assert_eq!(canvas_hit_layout(preset([0., 0., 10., 10.]), true), base);
+        assert_eq!(
+            canvas_hit_layout(preset([0., 0., 10., 10.]), true),
+            base.clone()
+        );
         assert_eq!(
             canvas_hit_layout(preset([0., 0., 10., 10.]), true),
             canvas_hit_layout(preset([5., 5., 50., 20.]), true)
@@ -16649,7 +16691,7 @@ mod tests {
             ],
             audio_segments: Vec::new(),
             camera3d_segments: Vec::new(),
-            comparison: None,
+            video: Default::default(),
         }
     }
 

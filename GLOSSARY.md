@@ -66,16 +66,16 @@ _Avoid_: Theme, template, filter
 A Studio project made without a recording, opened on a slate to add clips, text, music and images. Its placeholder screen is never drawn; the first clip added replaces it. 空白项目 in Chinese.
 _Avoid_: Empty project, new project (alone)
 
-**Comparison track**:
-The second video track of a project: clips placed on it play at the same time as the main clip track, drawn by the comparison layout. A project has at most one. 对比轨 in Chinese.
-_Avoid_: Second track, overlay video, B-roll
+**Video track**:
+A track of extra clips that play at the same time as the main clip track, each in its own picture over or beside the main one. A project can have any number, listed in order under the clip track; a higher track draws on top of a lower one. Each has its own framing, mute and volume. Projects saved with a comparison track open with it as one video track. 视频轨 in Chinese.
+_Avoid_: Comparison track (the old name), second track, overlay video, B-roll
 
-**Comparison layout**:
-How the main clip track and the comparison track share the frame at a point in time: side by side, top and bottom, picture in picture or wipe, with an adjustable divider. 对比布局 in Chinese.
-_Avoid_: Split screen (that is the camera scene mode), compare mode
+**Video layout**:
+Where each picture sits in the frame at a point in time. A preset places main and one video track side by side, top and bottom, picture in picture or wipe; with three or more pictures, grid and one large two small place them all. Moving or resizing a picture on the preview makes the layout free. The project layout applies wherever no layout segment does. 布局 in Chinese.
+_Avoid_: Comparison layout (the old name), split screen (that is the camera scene mode), compare mode
 
 **Framing**:
-How one picture sits in its half of a comparison layout: fill or fit, zoom and pan. Main and Comparison each have their own. 取景 in Chinese.
+How one picture fills its place in a video layout: fill or fit, zoom and pan. Main and every video track each have their own. 取景 in Chinese.
 _Avoid_: Crop (that is the screen crop), camera move
 
 **Filler word**:

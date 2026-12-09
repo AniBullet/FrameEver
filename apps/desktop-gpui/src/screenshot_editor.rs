@@ -347,7 +347,7 @@ async fn render_still(
         recording_time: 0.0,
         segment_has_camera: false,
         display_placeholder: false,
-        comparison: None,
+        videos: Vec::new(),
     };
 
     let resolution_base = resolution_base.unwrap_or_else(|| {

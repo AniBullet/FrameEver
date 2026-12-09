@@ -8,8 +8,8 @@ use ffmpeg::util::rational::Rational;
 use frameever_enc_ffmpeg::h264::H264Encoder;
 use frameever_media_info::{Pixel, VideoInfo};
 use frameever_project::{
-    BackgroundSource, ComparisonClip, ComparisonCorner, ComparisonLayoutKind,
-    ComparisonLayoutSegment, ComparisonTrack, ProjectConfiguration, XY,
+    BackgroundSource, LayoutCorner, ProjectConfiguration, VideoClip, VideoLayout, VideoLayoutKind,
+    VideoLayoutSegment, VideoTracks, XY,
 };
 
 use crate::{
@@ -224,8 +224,9 @@ pub(crate) fn comparison_clip(
     start: f64,
     trim_start: f64,
     trim_end: f64,
-) -> ComparisonClip {
-    ComparisonClip {
+) -> VideoClip {
+    VideoClip {
+        track: 0,
         recording_clip,
         start,
         trim_start,
@@ -236,27 +237,35 @@ pub(crate) fn comparison_clip(
     }
 }
 
-pub(crate) fn with_comparison(config: &mut ProjectConfiguration, clips: Vec<ComparisonClip>) {
-    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack {
-        clips,
+pub(crate) fn side_by_side(clips: Vec<VideoClip>) -> VideoTracks {
+    let mut video = VideoTracks {
+        layout: VideoLayout::preset(VideoLayoutKind::SideBySide),
         ..Default::default()
-    });
+    };
+    video.push_track(clips);
+    video
 }
 
-pub(crate) fn with_track(config: &mut ProjectConfiguration, track: ComparisonTrack) {
-    config.timeline.as_mut().unwrap().comparison = Some(track);
+pub(crate) fn with_comparison(config: &mut ProjectConfiguration, clips: Vec<VideoClip>) {
+    with_track(config, side_by_side(clips));
+}
+
+pub(crate) fn with_track(config: &mut ProjectConfiguration, video: VideoTracks) {
+    config.timeline.as_mut().unwrap().video = video;
 }
 
 pub(crate) fn with_layouts(
     config: &mut ProjectConfiguration,
-    clips: Vec<ComparisonClip>,
-    layouts: Vec<ComparisonLayoutSegment>,
+    clips: Vec<VideoClip>,
+    layouts: Vec<VideoLayoutSegment>,
 ) {
-    config.timeline.as_mut().unwrap().comparison = Some(ComparisonTrack {
-        clips,
-        layouts,
-        ..Default::default()
-    });
+    with_track(
+        config,
+        VideoTracks {
+            layouts,
+            ..side_by_side(clips)
+        },
+    );
 }
 
 pub(crate) async fn export(fixture: &Fixture, name: &str) -> PathBuf {
@@ -541,7 +550,7 @@ fn wipe_splits_one_frame_at_the_divider() {
     run(async {
         let fixture = Fixture::new();
         fixture.write_config(|config| {
-            let mut wipe = ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::Wipe);
+            let mut wipe = VideoLayoutSegment::new(0.0, 3.0, VideoLayoutKind::Wipe);
             wipe.divider = 30.0;
             with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![wipe]);
         });
@@ -579,11 +588,7 @@ fn wipe_keeps_the_two_sides_square_where_they_meet() {
             with_layouts(
                 config,
                 vec![comparison_clip(1, 0.0, 0.0, 1.0)],
-                vec![ComparisonLayoutSegment::new(
-                    0.0,
-                    3.0,
-                    ComparisonLayoutKind::Wipe,
-                )],
+                vec![VideoLayoutSegment::new(0.0, 3.0, VideoLayoutKind::Wipe)],
             );
         });
         let video = decode_video(&export(&fixture, "wipe-rounded.mp4").await);
@@ -636,9 +641,8 @@ fn picture_in_picture_puts_the_comparison_in_the_chosen_corner_over_main() {
     run(async {
         let fixture = Fixture::new();
         fixture.write_config(|config| {
-            let mut inset =
-                ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::PictureInPicture);
-            inset.corner = ComparisonCorner::TopRight;
+            let mut inset = VideoLayoutSegment::new(0.0, 3.0, VideoLayoutKind::PictureInPicture);
+            inset.corner = LayoutCorner::TopRight;
             with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![inset]);
         });
         let video = decode_video(&export(&fixture, "pip.mp4").await);
@@ -664,9 +668,8 @@ fn picture_in_picture_follows_the_corner_and_the_inset_size() {
     run(async {
         let fixture = Fixture::new();
         fixture.write_config(|config| {
-            let mut inset =
-                ComparisonLayoutSegment::new(0.0, 3.0, ComparisonLayoutKind::PictureInPicture);
-            inset.corner = ComparisonCorner::BottomLeft;
+            let mut inset = VideoLayoutSegment::new(0.0, 3.0, VideoLayoutKind::PictureInPicture);
+            inset.corner = LayoutCorner::BottomLeft;
             inset.inset = 50.0;
             with_layouts(config, vec![comparison_clip(1, 0.0, 0.0, 1.0)], vec![inset]);
         });
@@ -694,10 +697,10 @@ fn top_and_bottom_stack_the_two_videos() {
             with_layouts(
                 config,
                 vec![comparison_clip(1, 0.0, 0.0, 1.0)],
-                vec![ComparisonLayoutSegment::new(
+                vec![VideoLayoutSegment::new(
                     0.0,
                     3.0,
-                    ComparisonLayoutKind::TopBottom,
+                    VideoLayoutKind::TopBottom,
                 )],
             );
         });
@@ -738,8 +741,7 @@ fn a_layout_segment_takes_over_from_the_default_when_it_starts() {
     run(async {
         let fixture = Fixture::new();
         fixture.write_config(|config| {
-            let mut main_only =
-                ComparisonLayoutSegment::new(1.5, 3.0, ComparisonLayoutKind::MainOnly);
+            let mut main_only = VideoLayoutSegment::new(1.5, 3.0, VideoLayoutKind::MainOnly);
             main_only.transition_in = 0.0;
             with_layouts(
                 config,
@@ -776,19 +778,10 @@ fn a_layout_segment_takes_over_from_the_default_when_it_starts() {
     });
 }
 
-fn halves_track(framing: frameever_project::ComparisonFraming) -> ComparisonTrack {
-    ComparisonTrack {
-        clips: vec![comparison_clip(2, 0.0, 0.0, 2.0)],
-        framing,
-        ..Default::default()
-    }
-}
-
-fn framing(comparison: frameever_project::Framing) -> frameever_project::ComparisonFraming {
-    frameever_project::ComparisonFraming {
-        comparison,
-        ..Default::default()
-    }
+fn halves_track(framing: frameever_project::Framing) -> VideoTracks {
+    let mut video = side_by_side(vec![comparison_clip(2, 0.0, 0.0, 2.0)]);
+    video.tracks[0].framing = framing;
+    video
 }
 
 #[test]
@@ -828,7 +821,7 @@ fn panning_a_zoomed_half_reaches_each_edge_of_its_picture() {
             ..Default::default()
         };
         fixture.write_config(|config| {
-            with_track(config, halves_track(framing(zoomed(1.0))));
+            with_track(config, halves_track(zoomed(1.0)));
         });
         let video = decode_video(&export(&fixture, "pan-left-edge.mp4").await);
         for x in [0.55, 0.75, 0.95] {
@@ -836,7 +829,7 @@ fn panning_a_zoomed_half_reaches_each_edge_of_its_picture() {
         }
         assert_colour(&video, 1.0, 0.25, 0.5, RED, "the other half is untouched");
         fixture.write_config(|config| {
-            with_track(config, halves_track(framing(zoomed(-1.0))));
+            with_track(config, halves_track(zoomed(-1.0)));
         });
         let video = decode_video(&export(&fixture, "pan-right-edge.mp4").await);
         for x in [0.55, 0.75, 0.95] {
@@ -858,10 +851,10 @@ fn fit_keeps_the_whole_picture_inside_its_half() {
     run(async {
         let fixture = Fixture::new();
         let fit = frameever_project::Framing {
-            fit: frameever_project::ComparisonFit::Fit,
+            fit: frameever_project::FramingFit::Fit,
             ..Default::default()
         };
-        fixture.write_config(|config| with_track(config, halves_track(framing(fit))));
+        fixture.write_config(|config| with_track(config, halves_track(fit)));
         let video = decode_video(&export(&fixture, "fit.mp4").await);
         assert_colour(&video, 1.0, 0.55, 0.5, GREEN, "the picture's left side");
         assert_colour(&video, 1.0, 0.95, 0.5, MAGENTA, "the picture's right side");
@@ -898,13 +891,10 @@ fn a_comparison_clip_without_cursor_data_draws_no_cursor() {
     });
 }
 
-fn sounding(configure: impl FnOnce(&mut frameever_project::ComparisonAudio)) -> ComparisonTrack {
-    let mut track = ComparisonTrack {
-        clips: vec![comparison_clip(1, 0.0, 0.0, 2.0)],
-        ..Default::default()
-    };
-    configure(&mut track.audio);
-    track
+fn sounding(configure: impl FnOnce(&mut VideoTracks)) -> VideoTracks {
+    let mut video = side_by_side(vec![comparison_clip(1, 0.0, 0.0, 2.0)]);
+    configure(&mut video);
+    video
 }
 
 #[test]
@@ -913,7 +903,7 @@ fn an_unmuted_comparison_is_heard_with_the_first_video() {
     run(async {
         let fixture = Fixture::new();
         fixture.write_config(|config| {
-            with_track(config, sounding(|audio| audio.comparison_muted = false));
+            with_track(config, sounding(|audio| audio.tracks[0].muted = false));
         });
         let (rate, samples) = decode_audio(&export(&fixture, "both.mp4").await);
         let first = tone_level(rate, &samples, 0.5, 1.5, 440.0);
@@ -937,8 +927,8 @@ fn muting_the_clip_track_leaves_only_the_comparison_audible() {
             with_track(
                 config,
                 sounding(|audio| {
-                    audio.comparison_muted = false;
-                    audio.main_muted = true;
+                    audio.tracks[0].muted = false;
+                    audio.main_audio.muted = true;
                 }),
             );
         });
@@ -947,5 +937,327 @@ fn muting_the_clip_track_leaves_only_the_comparison_audible() {
         let second = tone_level(rate, &samples, 0.5, 1.5, 1760.0);
         assert!(first < 0.02, "the first video's tone is {first}");
         assert!(second > 0.1, "the comparison's tone is {second}");
+    });
+}
+
+fn write_timeline_key(fixture: &Fixture, key: &str, value: serde_json::Value) {
+    let path = fixture.path().join("project-config.json");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["timeline"][key] = value;
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+}
+
+fn clips_json(recordings: &[u32]) -> serde_json::Value {
+    recordings
+        .iter()
+        .enumerate()
+        .map(|(track, recording_clip)| {
+            serde_json::json!({
+                "track": track,
+                "recordingSegment": recording_clip,
+                "start": 0.0,
+                "trimStart": 0.0,
+                "trimEnd": 3.0
+            })
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn every_video_track_shows_in_the_export_and_a_higher_track_covers_a_lower_one() {
+    run(async {
+        let fixture = Fixture::new();
+        write_timeline_key(
+            &fixture,
+            "videoTracks",
+            serde_json::json!({
+                "tracks": [{}, {}],
+                "clips": clips_json(&[1, 2]),
+                "layout": {
+                    "placements": [null, { "rect": [0.1, 0.1, 0.6, 0.6] }, { "rect": [0.4, 0.4, 0.9, 0.9] }]
+                }
+            }),
+        );
+        let video = decode_video(&export(&fixture, "stacked.mp4").await);
+        assert_colour(&video, 0.5, 0.05, 0.95, RED, "main under every track");
+        assert_colour(&video, 0.5, 0.2, 0.2, BLUE, "the first video track");
+        assert_colour(
+            &video,
+            0.5,
+            0.5,
+            0.75,
+            GREEN,
+            "the second track's left half",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.8,
+            0.8,
+            MAGENTA,
+            "the second track's right half",
+        );
+        assert_colour(
+            &video,
+            0.5,
+            0.5,
+            0.5,
+            BLUE,
+            "the first track over the second",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn the_grid_preset_gives_four_pictures_a_quarter_each() {
+    run(async {
+        let fixture = Fixture::new();
+        write_timeline_key(
+            &fixture,
+            "videoTracks",
+            serde_json::json!({
+                "tracks": [{}, {}, {}],
+                "clips": clips_json(&[1, 2, 1]),
+                "layout": { "kind": "grid" }
+            }),
+        );
+        let video = decode_video(&export(&fixture, "grid.mp4").await);
+        assert_colour(&video, 0.5, 0.25, 0.25, RED, "main, top left");
+        assert_colour(&video, 0.5, 0.75, 0.25, BLUE, "first track, top right");
+        assert_colour(&video, 0.5, 0.15, 0.75, GREEN, "second track, bottom left");
+        assert_colour(
+            &video,
+            0.5,
+            0.35,
+            0.75,
+            MAGENTA,
+            "second track, bottom left",
+        );
+        assert_colour(&video, 0.5, 0.75, 0.75, BLUE, "third track, bottom right");
+    });
+}
+
+pub(crate) fn saved_comparison_track() -> serde_json::Value {
+    serde_json::json!({
+        "clips": [
+            { "recordingSegment": 2, "start": 0.0, "trimStart": 0.0, "trimEnd": 3.0 }
+        ],
+        "layouts": [
+            { "start": 0.8, "end": 1.6, "kind": "wipe", "divider": 35.0, "transitionIn": 0.3, "transitionOut": 0.3 },
+            { "start": 1.6, "end": 2.4, "kind": "pictureInPicture", "inset": 40.0, "corner": "bottomLeft", "transitionIn": 0.3, "transitionOut": 0.4 }
+        ],
+        "framing": {
+            "main": { "fit": "fit" },
+            "comparison": { "zoom": 1.8, "panX": 0.6, "panY": -0.4 }
+        }
+    })
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_saved_comparison_track_exports_frame_for_frame_like_the_same_video_track() {
+    run(async {
+        let saved = Fixture::new();
+        write_timeline_key(&saved, "comparison", saved_comparison_track());
+        let migrated = decode_video(&export(&saved, "saved.mp4").await);
+
+        let written = Fixture::new();
+        write_timeline_key(
+            &written,
+            "videoTracks",
+            serde_json::json!({
+                "tracks": [{ "framing": { "zoom": 1.8, "panX": 0.6, "panY": -0.4 } }],
+                "clips": [{ "recordingSegment": 2, "start": 0.0, "trimStart": 0.0, "trimEnd": 3.0 }],
+                "mainFraming": { "fit": "fit" },
+                "layout": { "kind": "sideBySide" },
+                "layouts": saved_comparison_track()["layouts"].clone()
+            }),
+        );
+        let video_track = decode_video(&export(&written, "video-track.mp4").await);
+
+        assert_eq!(migrated.frames.len(), video_track.frames.len());
+        assert!(migrated.frames.len() >= 80);
+        for ((time, saved), (_, written)) in migrated.frames.iter().zip(&video_track.frames) {
+            assert!(saved == written, "frame at {time:.3}s differs");
+        }
+        assert_colour(
+            &migrated,
+            0.4,
+            0.75,
+            0.5,
+            GREEN,
+            "the zoomed comparison half",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn pictures_from_the_same_recording_at_different_times_each_show_their_own_frame() {
+    run(async {
+        let fixture = Fixture::new();
+        fixture.write_config(|config| {
+            config.timeline.as_mut().unwrap().segments[0].recording_clip = 1;
+        });
+        write_timeline_key(
+            &fixture,
+            "videoTracks",
+            serde_json::json!({
+                "tracks": [{}, {}],
+                "clips": [
+                    { "track": 0, "recordingSegment": 1, "start": 0.0, "trimStart": 1.5, "trimEnd": 3.0 },
+                    { "track": 1, "recordingSegment": 1, "start": 0.0, "trimStart": 0.2, "trimEnd": 3.0 }
+                ],
+                "layout": { "kind": "grid" }
+            }),
+        );
+        let video = decode_video(&export(&fixture, "same-recording.mp4").await);
+        for time in [0.3, 0.5, 0.7] {
+            assert_colour(
+                &video,
+                time,
+                0.25,
+                0.25,
+                BLUE,
+                "main, before the change at 1 s",
+            );
+            assert_colour(
+                &video,
+                time,
+                0.75,
+                0.25,
+                YELLOW,
+                "first track, 1.5 s further in",
+            );
+            assert_colour(
+                &video,
+                time,
+                0.25,
+                0.75,
+                BLUE,
+                "second track, 0.2 s further in",
+            );
+        }
+    });
+}
+
+fn write_moving_clip(path: &Path, width: u32, height: u32, fps: u32, seconds: u32, shade: u8) {
+    let info = VideoInfo {
+        pixel_format: Pixel::YUV420P,
+        width,
+        height,
+        time_base: Rational(1, 1_000_000),
+        frame_rate: Rational(fps as i32, 1),
+    };
+    let mut output = ffmpeg::format::output_as(path, "mp4").unwrap();
+    let mut encoder = H264Encoder::builder(info)
+        .with_encoder_priority_override(&["libx264"])
+        .build(&mut output)
+        .unwrap();
+    output.write_header().unwrap();
+    for index in 0..fps * seconds {
+        let time = f64::from(index) / f64::from(fps);
+        let mut frame = ffmpeg::frame::Video::new(info.pixel_format, width, height);
+        for plane in 0..3 {
+            let rows = if plane == 0 { height } else { height / 2 } as usize;
+            let stride = frame.stride(plane);
+            let data = frame.data_mut(plane);
+            for row in 0..rows {
+                let value = if plane == 0 {
+                    ((row as u32 + index * 4) % 220 + 16) as u8
+                } else {
+                    shade.wrapping_add((row as u32 / 8 + index) as u8 % 32)
+                };
+                data[row * stride..row * stride + stride].fill(value);
+            }
+        }
+        encoder
+            .queue_frame(frame, Duration::from_secs_f64(time), &mut output)
+            .unwrap();
+    }
+    encoder.flush(&mut output).unwrap();
+    output.write_trailer().unwrap();
+}
+
+#[test]
+#[ignore = "measures exporting main and four 1080p60 video tracks; needs a wgpu adapter"]
+fn four_1080p60_video_tracks_export_speed() {
+    run(async {
+        const MEASURE_FPS: u32 = 60;
+        const SECONDS: u32 = 4;
+        ffmpeg::init().unwrap();
+        let fixture = Fixture::new();
+        let shades = [40u8, 80, 120, 160, 200];
+        let segments: Vec<_> = shades
+            .iter()
+            .enumerate()
+            .map(|(index, shade)| {
+                let name = format!("hd{index}.mp4");
+                write_moving_clip(
+                    &fixture.path().join(&name),
+                    1920,
+                    1080,
+                    MEASURE_FPS,
+                    SECONDS,
+                    *shade,
+                );
+                serde_json::json!({ "display": { "path": name, "fps": MEASURE_FPS } })
+            })
+            .collect();
+        std::fs::write(
+            fixture.path().join("recording-meta.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "pretty_name": "Four video tracks",
+                "segments": segments,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let seconds = f64::from(SECONDS);
+        for tracks in [0usize, 1, 4] {
+            fixture.write_config(|config| {
+                config.timeline.as_mut().unwrap().segments[0].end = seconds;
+                let mut video = VideoTracks {
+                    layout: VideoLayout::preset(if tracks >= 3 {
+                        VideoLayoutKind::Grid
+                    } else {
+                        VideoLayoutKind::SideBySide
+                    }),
+                    ..Default::default()
+                };
+                for track in 0..tracks {
+                    video.push_track(vec![comparison_clip(track as u32 + 1, 0.0, 0.0, seconds)]);
+                }
+                config.timeline.as_mut().unwrap().video = video;
+            });
+            let started = std::time::Instant::now();
+            let output = fixture.dir.path().join(format!("speed-{tracks}.mp4"));
+            let base = ExporterBase::builder(fixture.path())
+                .with_output_path(output)
+                .build_for_mp4(Arc::new(AtomicBool::new(false)))
+                .await
+                .unwrap();
+            Mp4ExportSettings {
+                fps: MEASURE_FPS,
+                resolution_base: XY::new(1920, 1080),
+                compression: ExportCompression::Maximum,
+                custom_bpp: None,
+                force_ffmpeg_decoder: false,
+                optimize_filesize: false,
+                codec: ExportCodec::H264,
+            }
+            .export_prepared(base, |_| true)
+            .await
+            .unwrap();
+            let elapsed = started.elapsed().as_secs_f64();
+            let frames = f64::from(MEASURE_FPS * SECONDS);
+            println!(
+                "1080p60 export, main + {tracks} video tracks: {frames} frames in {elapsed:.2} s = {:.1} fps",
+                frames / elapsed
+            );
+        }
     });
 }

@@ -2761,21 +2761,21 @@ input.zoomer {
 	transform: translateX(-50%);
 }
 
-.cmp-go {
+.vt-go {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
 	margin-bottom: 8px;
 }
 
-.cmp-sub {
+.vt-sub {
 	margin: 32px 0 8px;
 	font-size: var(--text-title);
 	line-height: var(--line-title);
 	font-weight: 600;
 }
 
-.cmp-gal {
+.vt-gal {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 16px;
@@ -2806,12 +2806,12 @@ input.zoomer {
 }
 
 @media (max-width: 980px) {
-	.cmp-gal {
+	.vt-gal {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
 
-.cmp {
+.vt {
 	position: absolute;
 	inset: var(--pad, 8%);
 }
@@ -2907,7 +2907,7 @@ input.zoomer {
 	left: auto;
 }
 
-.cmp-mini .cp-chip {
+.vt-mini .cp-chip {
 	top: 3%;
 	left: 3%;
 	padding: 1px 4px;
@@ -2916,12 +2916,12 @@ input.zoomer {
 	opacity: 1;
 }
 
-.cmp-mini .cp.cover .cp-chip {
+.vt-mini .cp.cover .cp-chip {
 	right: 3%;
 	left: auto;
 }
 
-.cmp-mini .cp-chip .i {
+.vt-mini .cp-chip .i {
 	display: none;
 }
 
@@ -2942,48 +2942,48 @@ input.zoomer {
 	width: auto;
 }
 
-.cmp-div {
+.vt-div {
 	position: absolute;
 	z-index: 4;
 	pointer-events: none;
 }
 
-.cmp-div:not(.v):not(.h) {
+.vt-div:not(.v):not(.h) {
 	display: none;
 }
 
-.cmp-div.v {
+.vt-div.v {
 	width: 0;
 	height: 100%;
 }
 
-.cmp-div.h {
+.vt-div.h {
 	width: 100%;
 	height: 0;
 }
 
-.cmp-div::before {
+.vt-div::before {
 	content: "";
 	position: absolute;
 	background: #fff;
 	box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
 }
 
-.cmp-div.v::before {
+.vt-div.v::before {
 	top: 0;
 	bottom: 0;
 	left: -0.2cqh;
 	width: 0.4cqh;
 }
 
-.cmp-div.h::before {
+.vt-div.h::before {
 	top: -0.2cqh;
 	right: 0;
 	left: 0;
 	height: 0.4cqh;
 }
 
-.cmp-div b {
+.vt-div b {
 	position: absolute;
 	display: flex;
 	align-items: center;
@@ -2999,29 +2999,29 @@ input.zoomer {
 	transform: translate(-50%, -50%);
 }
 
-.cmp-div.v b {
+.vt-div.v b {
 	top: 50%;
 	left: 0;
 	cursor: ew-resize;
 }
 
-.cmp-div.h b {
+.vt-div.h b {
 	top: 0;
 	left: 50%;
 	cursor: ns-resize;
 }
 
-.cmp-div b .i {
+.vt-div b .i {
 	width: 3.4cqh;
 	height: 3.4cqh;
 }
 
-.cmp-div.h b .i {
+.vt-div.h b .i {
 	transform: rotate(90deg);
 }
 
-.cmp.dragging .cp,
-.cmp.dragging .cp-in {
+.vt.dragging .cp,
+.vt.dragging .cp-in {
 	transition: none;
 }
 
@@ -3203,4 +3203,135 @@ input.zoomer {
 
 .lay-row .lane-empty {
 	pointer-events: none;
+}
+
+.vt.live .cp-chip {
+	pointer-events: auto;
+	cursor: move;
+	touch-action: none;
+}
+
+.vt.live .cp.empty .cp-chip {
+	display: inline-flex;
+}
+
+.vt.live .cp.empty:hover .cp-in,
+.vt.live .cp.empty.hov .cp-in {
+	outline: 1.5px dashed rgb(255 255 255 / 0.75);
+	outline-offset: -1.5px;
+}
+
+.cp-h {
+	position: absolute;
+	z-index: 4;
+	width: max(8px, 2.4cqh);
+	height: max(8px, 2.4cqh);
+	border: 1px solid rgb(0 0 0 / 0.4);
+	border-radius: 2px;
+	background: #fff;
+	opacity: 0;
+	pointer-events: none;
+	touch-action: none;
+	transform: translate(-50%, -50%);
+	transition: opacity var(--duration-fast) var(--ease-effects);
+}
+
+.cp-h.tl {
+	top: 0;
+	left: 0;
+	cursor: nwse-resize;
+}
+
+.cp-h.tr {
+	top: 0;
+	left: 100%;
+	cursor: nesw-resize;
+}
+
+.cp-h.bl {
+	top: 100%;
+	left: 0;
+	cursor: nesw-resize;
+}
+
+.cp-h.br {
+	top: 100%;
+	left: 100%;
+	cursor: nwse-resize;
+}
+
+.cp:hover .cp-h,
+.cp.hov .cp-h {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.cp.wiped .cp-h {
+	display: none;
+}
+
+.lay-free {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	align-self: flex-start;
+	margin: 0 0 6px;
+	padding: 2px 8px;
+	border-radius: var(--radius-sm);
+	background: var(--muted);
+	color: var(--foreground);
+	font-size: var(--text-caption);
+	line-height: 16px;
+}
+
+.lay-free .i {
+	width: 12px;
+	height: 12px;
+}
+
+.gutter.gbtn .gchev {
+	display: contents;
+	cursor: pointer;
+}
+
+.gutter.gbtn.on {
+	box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.tile .lg.k6 i,
+.tile .lg.k7 i {
+	background: var(--primary);
+}
+
+.tile .lg.k6 i:first-child,
+.tile .lg.k7 i:first-child {
+	background: var(--muted-foreground);
+}
+
+.tile .lg.k6 i:nth-child(1) {
+	inset: 0 52% 54% 0;
+}
+
+.tile .lg.k6 i:nth-child(2) {
+	inset: 0 0 54% 52%;
+}
+
+.tile .lg.k6 i:nth-child(3) {
+	inset: 54% 52% 0 0;
+}
+
+.tile .lg.k6 i:nth-child(4) {
+	inset: 54% 0 0 52%;
+}
+
+.tile .lg.k7 i:nth-child(1) {
+	inset: 0 35% 0 0;
+}
+
+.tile .lg.k7 i:nth-child(2) {
+	inset: 0 0 54% 67%;
+}
+
+.tile .lg.k7 i:nth-child(3) {
+	inset: 54% 0 0 67%;
 }

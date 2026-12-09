@@ -1055,6 +1055,7 @@ impl EditorWindow {
         if self.sidebar_selection().is_some() {
             self.set_selection(None, cx);
         }
+        self.set_video_header(None, cx);
         // A tab switch also dismisses whatever the previous tab had open: the
         // `KSelect` menu, and a field's history bracket.
         self.dismiss_frame_controls(cx);
@@ -2648,11 +2649,17 @@ impl EditorWindow {
         let selection = self.sidebar_selection().cloned();
         let selected_tab = self.shown_sidebar_tab();
         let audio_only = self.is_audio_only();
-        let title = selection
-            .as_ref()
-            .map_or(tr(selected_tab.label()), |selection| {
-                selection.track.label()
-            });
+        let video_header = self.video_header.filter(|_| selection.is_none());
+        let title = match (&selection, video_header) {
+            (Some(selection), _) => SharedString::from(selection.track.label()),
+            (None, Some(crate::editor_panels::VideoHeader::ProjectLayout)) => {
+                SharedString::from(t!("Project layout"))
+            }
+            (None, Some(crate::editor_panels::VideoHeader::Track(track))) => {
+                crate::editor_timeline::video_track_name(track)
+            }
+            (None, None) => SharedString::from(tr(selected_tab.label())),
+        };
         let items: Vec<_> = SidebarTab::ALL
             .into_iter()
             .enumerate()
@@ -2672,6 +2679,7 @@ impl EditorWindow {
                     tab.icon(),
                     tr(tab.label()).into(),
                     selection.is_none()
+                        && video_header.is_none()
                         && self.sidebar.style_target.is_none()
                         && tab == selected_tab,
                     disabled,
@@ -2687,9 +2695,10 @@ impl EditorWindow {
         } else if self.audio_picker.is_some() {
             self.render_audio_library(cx)
         } else {
-            match selection {
-                Some(selection) => self.render_selection_panel(&selection, cx),
-                None => self.render_tab_body(cx),
+            match (selection, video_header) {
+                (Some(selection), _) => self.render_selection_panel(&selection, cx),
+                (None, Some(header)) => self.render_video_header_panel(header, cx),
+                (None, None) => self.render_tab_body(cx),
             }
         };
         let mut panel =

@@ -1165,7 +1165,7 @@ impl EditorWindow {
                 let Some((value, _)) = CAPTION_POSITIONS.get(index) else {
                     return;
                 };
-                let on_screen = self.frame_layout.and_then(|layout| {
+                let on_screen = self.frame_layout.as_ref().and_then(|layout| {
                     let caption = layout.caption?;
                     let rect = crate::editor_canvas::norm_rect(caption.bounds, &layout);
                     Some((
@@ -2076,7 +2076,7 @@ impl EditorWindow {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(self.render_comparison_audio_groups(cx))
+            .children(self.render_video_audio_groups(cx))
             .child(
                 ui::Field::section(&theme, t!("Audio Controls")).child(
                     div()

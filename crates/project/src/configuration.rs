@@ -16,9 +16,9 @@ use crate::DisplayNotch;
 #[cfg(test)]
 mod clip_transition_tests;
 #[cfg(test)]
-mod saved_before_comparison_tests;
-#[cfg(test)]
 mod saved_before_input_display_tests;
+#[cfg(test)]
+mod saved_before_video_tracks_tests;
 
 #[derive(Type, Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1314,11 +1314,7 @@ pub fn clamp_timeline_to_sources(project: &mut ProjectConfiguration, recording_d
             segment.end = duration.max(segment.start);
         }
     }
-    for clip in timeline
-        .comparison
-        .iter_mut()
-        .flat_map(|track| track.clips.iter_mut())
-    {
+    for clip in timeline.video.clips_mut() {
         let Some(&duration) = recording_durations.get(clip.recording_clip as usize) else {
             continue;
         };
@@ -2340,8 +2336,13 @@ pub struct TimelineConfiguration {
     // easy to second-guess, and the editor TypeScript hardcodes this name.
     #[serde(default, rename = "camera3dSegments")]
     pub camera3d_segments: Vec<Camera3DSegment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comparison: Option<crate::ComparisonTrack>,
+    #[serde(
+        default,
+        rename = "videoTracks",
+        alias = "comparison",
+        skip_serializing_if = "crate::VideoTracks::is_empty"
+    )]
+    pub video: crate::VideoTracks,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4431,7 +4432,7 @@ mod tests {
             image_segments: Vec::new(),
             shape_segments: Vec::new(),
             camera3d_segments: Vec::new(),
-            comparison: None,
+            video: Default::default(),
         }
     }
 
@@ -5937,7 +5938,7 @@ mod tests {
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             ..Default::default()
         };
@@ -6048,7 +6049,7 @@ mod tests {
                 image_segments: Vec::new(),
                 shape_segments: Vec::new(),
                 camera3d_segments: Vec::new(),
-                comparison: None,
+                video: Default::default(),
             }),
             ..Default::default()
         };

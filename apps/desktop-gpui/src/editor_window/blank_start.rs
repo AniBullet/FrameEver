@@ -39,7 +39,7 @@ enum Action {
 impl Action {
     fn track(self) -> TrackKind {
         match self {
-            Self::Compare => TrackKind::Comparison,
+            Self::Compare => TrackKind::VideoTrack,
             Self::Text => TrackKind::Text,
             Self::Music => TrackKind::Audio,
             Self::Image => TrackKind::Image,
@@ -57,7 +57,7 @@ impl Action {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Compare => t!("Compare clips"),
+            Self::Compare => t!("Video track"),
             Self::Text => t!("Add text"),
             Self::Music => t!("Add music"),
             Self::Image => t!("Add an image"),
@@ -66,7 +66,7 @@ impl Action {
 
     fn detail(self) -> &'static str {
         match self {
-            Self::Compare => t!("Two clips side by side"),
+            Self::Compare => t!("Play another clip over your recording"),
             Self::Text => t!("Titles and callouts"),
             Self::Music => t!("From the library or a file"),
             Self::Image => t!("Logos, screenshots, overlays"),
@@ -107,7 +107,7 @@ pub(crate) fn blank_canvas_untouched(
             && timeline.image_segments.is_empty()
             && timeline.shape_segments.is_empty()
             && timeline.camera3d_segments.is_empty()
-            && timeline.comparison.is_none()
+            && timeline.video.is_empty()
     })
 }
 
@@ -616,10 +616,10 @@ mod tests {
                 }),
             ),
             (
-                "comparison track",
+                "video track",
                 Box::new(|config| {
                     let timeline = config.timeline.as_mut().unwrap();
-                    timeline.comparison = Some(Default::default());
+                    timeline.video.add_track();
                 }),
             ),
             (

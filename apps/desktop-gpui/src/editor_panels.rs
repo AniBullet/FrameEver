@@ -46,7 +46,8 @@ use crate::{
     ui,
 };
 
-mod comparison;
+mod video_tracks;
+pub(crate) use video_tracks::{VideoHeader, picture_name};
 
 // ---------------------------------------------------------------------------
 // Catalogues
@@ -90,7 +91,7 @@ fn segment_noun(noun: &'static str) -> &'static str {
         "text" => tc!("segment noun", "text"),
         "scene" => tc!("segment noun", "scene"),
         "3D" => tc!("segment noun", "3D"),
-        "comparison" => tc!("segment noun", "comparison clip"),
+        "video clip" => tc!("segment noun", "video track clip"),
         "layout" => tc!("segment noun", "layout"),
         other => other,
     }
@@ -2553,13 +2554,13 @@ pub enum PanelSlider {
     SceneScreenZoom,
     SceneCameraZoom,
 
-    ComparisonDivider,
-    ComparisonInset,
-    ComparisonTransitionIn,
-    ComparisonTransitionOut,
-    ComparisonZoom(frameever_project::ComparisonHalf),
-    ComparisonVolume(frameever_project::ComparisonHalf),
-    ComparisonClipVolume,
+    VideoDivider(frameever_project::LayoutTarget),
+    VideoInset(frameever_project::LayoutTarget),
+    VideoTransitionIn,
+    VideoTransitionOut,
+    VideoZoom(frameever_project::Picture),
+    VideoVolume(frameever_project::Picture),
+    VideoClipVolume,
 
     Camera3DPose(Camera3DProperty),
     Camera3DBlur(Camera3DBlurKey),
@@ -3252,13 +3253,11 @@ impl EditorWindow {
             PanelSlider::MaskAmount => (4., 80., 1.),
             PanelSlider::MaskDarkness | PanelSlider::MaskFade => (0., 1., 0.01),
             PanelSlider::SceneTransitionIn | PanelSlider::SceneTransitionOut => (0., 2., 0.05),
-            PanelSlider::ComparisonTransitionIn | PanelSlider::ComparisonTransitionOut => {
-                (0., 2., 0.05)
-            }
-            PanelSlider::ComparisonDivider => (10., 90., 1.),
-            PanelSlider::ComparisonInset => (15., 50., 1.),
-            PanelSlider::ComparisonZoom(_) => (100., 300., 1.),
-            PanelSlider::ComparisonVolume(_) | PanelSlider::ComparisonClipVolume => (0., 200., 1.),
+            PanelSlider::VideoTransitionIn | PanelSlider::VideoTransitionOut => (0., 2., 0.05),
+            PanelSlider::VideoDivider(_) => (10., 90., 1.),
+            PanelSlider::VideoInset(_) => (15., 50., 1.),
+            PanelSlider::VideoZoom(_) => (100., 300., 1.),
+            PanelSlider::VideoVolume(_) | PanelSlider::VideoClipVolume => (0., 200., 1.),
             PanelSlider::SceneScreenZoom | PanelSlider::SceneCameraZoom => (100., 300., 1.),
             PanelSlider::Camera3DTransitionIn | PanelSlider::Camera3DTransitionOut => {
                 let (min, max, step) = CAMERA3D_TRANSITION_LIMITS;
@@ -3375,36 +3374,31 @@ impl EditorWindow {
                 .mask_segments
                 .get(index)
                 .map_or(0.15, |segment| segment.fade_duration as f32),
-            PanelSlider::ComparisonZoom(half) => timeline
-                .comparison
-                .as_ref()
-                .map_or(100., |track| track.framing.half(half).zoom() * 100.),
-            PanelSlider::ComparisonVolume(half) => {
-                timeline.comparison.as_ref().map_or(100., |track| {
-                    let audio = &track.audio;
-                    let volume = match half {
-                        frameever_project::ComparisonHalf::Main => audio.main_volume,
-                        frameever_project::ComparisonHalf::Comparison => audio.comparison_volume,
-                    };
-                    (volume.clamp(0., 2.) * 100.) as f32
-                })
+            PanelSlider::VideoZoom(picture) => timeline
+                .video
+                .framing(picture)
+                .map_or(100., |framing| framing.zoom() * 100.),
+            PanelSlider::VideoVolume(picture) => {
+                (self.picture_volume(picture).clamp(0., 2.) * 100.) as f32
             }
-            PanelSlider::ComparisonClipVolume => timeline
-                .comparison
-                .as_ref()
-                .and_then(|track| track.clips.get(index))
+            PanelSlider::VideoClipVolume => timeline
+                .video
+                .clips
+                .get(index)
                 .map_or(100., |clip| (clip.volume.clamp(0., 2.) * 100.) as f32),
-            PanelSlider::ComparisonDivider
-            | PanelSlider::ComparisonInset
-            | PanelSlider::ComparisonTransitionIn
-            | PanelSlider::ComparisonTransitionOut => timeline
-                .comparison
-                .as_ref()
-                .and_then(|track| track.layouts.get(index))
+            PanelSlider::VideoDivider(target) | PanelSlider::VideoInset(target) => timeline
+                .video
+                .layout_of(target)
+                .map_or(0., |layout| match slider {
+                    PanelSlider::VideoDivider(_) => layout.divider as f32,
+                    _ => layout.inset as f32,
+                }),
+            PanelSlider::VideoTransitionIn | PanelSlider::VideoTransitionOut => timeline
+                .video
+                .layouts
+                .get(index)
                 .map_or(0., |segment| match slider {
-                    PanelSlider::ComparisonDivider => segment.divider as f32,
-                    PanelSlider::ComparisonInset => segment.inset as f32,
-                    PanelSlider::ComparisonTransitionIn => segment.transition_in as f32,
+                    PanelSlider::VideoTransitionIn => segment.transition_in as f32,
                     _ => segment.transition_out as f32,
                 }),
             PanelSlider::SceneTransitionIn => timeline
@@ -3604,54 +3598,46 @@ impl EditorWindow {
                     true
                 })
             }
-            PanelSlider::ComparisonZoom(half) => {
-                self.edit_comparison_track("comparison-zoom", window, cx, move |track| {
-                    let framing = track.framing.half_mut(half);
+            PanelSlider::VideoZoom(picture) => {
+                self.edit_framing("video-zoom", picture, window, cx, move |framing| {
                     framing.zoom = f64::from(value) / 100.;
                     true
                 })
             }
-            PanelSlider::ComparisonVolume(half) => {
-                self.edit_comparison_track("comparison-volume", window, cx, move |track| {
-                    let volume = f64::from(value) / 100.;
-                    match half {
-                        frameever_project::ComparisonHalf::Main => track.audio.main_volume = volume,
-                        frameever_project::ComparisonHalf::Comparison => {
-                            track.audio.comparison_volume = volume;
-                        }
-                    }
+            PanelSlider::VideoVolume(picture) => {
+                self.set_picture_volume(picture, f64::from(value) / 100., window, cx)
+            }
+            PanelSlider::VideoClipVolume => {
+                self.edit_video_clip("video-clip-volume", index, window, cx, move |clip| {
+                    clip.volume = f64::from(value) / 100.;
                     true
                 })
             }
-            PanelSlider::ComparisonClipVolume => self.edit_comparison_clip(
-                "comparison-clip-volume",
-                index,
-                window,
-                cx,
-                move |clip| {
-                    clip.volume = f64::from(value) / 100.;
-                    true
-                },
-            ),
-            PanelSlider::ComparisonDivider
-            | PanelSlider::ComparisonInset
-            | PanelSlider::ComparisonTransitionIn
-            | PanelSlider::ComparisonTransitionOut => self.edit_layout_segment(
-                "comparison-layout-slider",
-                index,
-                window,
-                cx,
-                move |segment| {
+            PanelSlider::VideoDivider(target) | PanelSlider::VideoInset(target) => self
+                .edit_video_layout("video-layout-slider", target, window, cx, move |layout| {
                     let value = f64::from(value);
                     match slider {
-                        PanelSlider::ComparisonDivider => segment.divider = value,
-                        PanelSlider::ComparisonInset => segment.inset = value,
-                        PanelSlider::ComparisonTransitionIn => segment.transition_in = value,
-                        _ => segment.transition_out = value,
+                        PanelSlider::VideoDivider(_) => layout.divider = value,
+                        _ => layout.inset = value,
                     }
                     true
-                },
-            ),
+                }),
+            PanelSlider::VideoTransitionIn | PanelSlider::VideoTransitionOut => self
+                .edit_layout_segment(
+                    "video-layout-transition",
+                    index,
+                    window,
+                    cx,
+                    move |segment| {
+                        let value = f64::from(value);
+                        if slider == PanelSlider::VideoTransitionIn {
+                            segment.transition_in = value;
+                        } else {
+                            segment.transition_out = value;
+                        }
+                        true
+                    },
+                ),
             PanelSlider::SceneTransitionIn | PanelSlider::SceneTransitionOut => self
                 .edit_scene_segment("scene-transition", index, window, cx, move |segment| {
                     if slider == PanelSlider::SceneTransitionIn {
@@ -4233,15 +4219,10 @@ impl EditorWindow {
                         .into_any_element()
                 }
             }
-            TrackKind::ComparisonLayout => {
-                let indices = count(
-                    timeline
-                        .comparison
-                        .as_ref()
-                        .map_or(0, |track| track.layouts.len()),
-                );
+            TrackKind::VideoLayout => {
+                let indices = count(timeline.video.layouts.len());
                 if indices.len() == 1 {
-                    self.render_comparison_layout_panel(indices[0], cx)
+                    self.render_video_layout_panel(indices[0], cx)
                 } else {
                     div()
                         .flex()
@@ -4251,19 +4232,14 @@ impl EditorWindow {
                         .into_any_element()
                 }
             }
-            TrackKind::Comparison => {
-                let indices = count(
-                    timeline
-                        .comparison
-                        .as_ref()
-                        .map_or(0, |track| track.clips.len()),
-                );
+            TrackKind::VideoTrack => {
+                let indices = count(timeline.video.clips.len());
                 self.stacked_panel(
-                    "comparison",
-                    "comparison",
+                    "video-clip",
+                    "video clip",
                     indices,
                     cx,
-                    |this, index, cx| this.render_comparison_clip_panel(index, cx),
+                    |this, index, cx| this.render_video_clip_panel(index, cx),
                 )
             }
             // A clip selection never reaches here -- `sidebarSelection()`

@@ -4,36 +4,36 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, Styled, Window, div, px,
 };
 
+use frameever_project::{LayoutTarget, VideoLayout};
+
 use crate::{editor_edits::Selection, editor_timeline::TrackKind, editor_window::EditorWindow};
 
 const HANDLE_SIZE: f32 = 24.;
 const LINE_WIDTH: f32 = 2.;
 
 impl EditorWindow {
-    fn divider_layout(&self) -> Option<(usize, frameever_project::ComparisonLayoutSegment)> {
+    fn divider_layout(&self) -> Option<(LayoutTarget, VideoLayout)> {
         let time = self.preview_or_playhead();
-        self.project
-            .timeline
-            .as_ref()?
-            .comparison
-            .as_ref()?
-            .layouts
-            .iter()
-            .enumerate()
-            .find(|(_, segment)| time >= segment.start && time < segment.end)
-            .filter(|(_, segment)| segment.kind.has_divider())
-            .map(|(index, segment)| (index, segment.clone()))
+        let video = &self.project.timeline.as_ref()?.video;
+        let target = match frameever_project::layout_segment_at(&video.layouts, time) {
+            Some(index) => LayoutTarget::Segment(index),
+            None => LayoutTarget::Project,
+        };
+        video
+            .layout_of(target)
+            .filter(|layout| layout.kind.has_divider())
+            .map(|layout| (target, layout))
     }
 
-    pub(super) fn render_comparison_divider(
+    pub(super) fn render_video_divider(
         &self,
         canvas_width: f32,
         canvas_height: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let layout = self.frame_layout?;
-        let content = layout.comparison_content?;
-        let (index, segment) = self.divider_layout()?;
+        let layout = self.frame_layout.as_ref()?;
+        let content = layout.video_content?;
+        let (target, segment) = self.divider_layout()?;
         let line = divider_line(segment.kind, segment.divider, content)?;
         let scale_x = canvas_width / layout.output_size[0].max(1) as f32;
         let scale_y = canvas_height / layout.output_size[1].max(1) as f32;
@@ -52,7 +52,7 @@ impl EditorWindow {
 
         let mut guide = div().absolute().bg(ink.opacity(0.7));
         let mut handle = div()
-            .id("comparison-divider-handle")
+            .id("video-divider-handle")
             .absolute()
             .size(px(HANDLE_SIZE))
             .rounded_full()
@@ -68,7 +68,7 @@ impl EditorWindow {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.begin_comparison_divider_drag(index, event, window, cx);
+                    this.begin_video_divider_drag(target, event, window, cx);
                 }),
             );
         if vertical {
@@ -100,67 +100,70 @@ impl EditorWindow {
         )
     }
 
-    fn begin_comparison_divider_drag(
+    fn begin_video_divider_drag(
         &mut self,
-        index: usize,
+        target: LayoutTarget,
         _event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_selection(
-            Some(Selection::single(TrackKind::ComparisonLayout, index)),
-            cx,
-        );
+        match target {
+            LayoutTarget::Segment(index) => {
+                self.set_selection(Some(Selection::single(TrackKind::VideoLayout, index)), cx)
+            }
+            LayoutTarget::Project => {
+                self.set_video_header(Some(crate::editor_panels::VideoHeader::ProjectLayout), cx)
+            }
+        }
         self.history.pause();
-        self.comparison_divider_drag = Some(index);
+        self.video_divider_drag = Some(target);
         cx.notify();
         window.refresh();
     }
 
-    pub(crate) fn comparison_divider_move(
+    pub(crate) fn video_divider_move(
         &mut self,
         event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.comparison_divider_drag else {
+        let Some(target) = self.video_divider_drag else {
             return;
         };
-        let (Some(canvas), Some(layout)) = (self.canvas_bounds(), self.frame_layout) else {
+        let (Some(canvas), Some(layout)) = (self.canvas_bounds(), self.frame_layout.as_ref())
+        else {
             return;
         };
-        let Some(content) = layout.comparison_content else {
+        let Some(content) = layout.video_content else {
             return;
         };
+        let output_size = layout.output_size;
         let Some(kind) = self
             .project
             .timeline
             .as_ref()
-            .and_then(|timeline| timeline.comparison.as_ref())
-            .and_then(|track| track.layouts.get(index))
-            .map(|segment| segment.kind)
+            .and_then(|timeline| timeline.video.layout_of(target))
+            .map(|layout| layout.kind)
         else {
             return;
         };
         let width = f32::from(canvas.size.width).max(1.);
         let height = f32::from(canvas.size.height).max(1.);
-        let x =
-            f32::from(event.position.x - canvas.origin.x) / width * layout.output_size[0] as f32;
-        let y =
-            f32::from(event.position.y - canvas.origin.y) / height * layout.output_size[1] as f32;
+        let x = f32::from(event.position.x - canvas.origin.x) / width * output_size[0] as f32;
+        let y = f32::from(event.position.y - canvas.origin.y) / height * output_size[1] as f32;
         let Some(percent) = divider_percent_at(kind, content, x, y) else {
             return;
         };
         let percent = (percent * 10.).round() / 10.;
-        self.edit_layout_segment("comparison-divider", index, window, cx, move |segment| {
-            let changed = (segment.divider - percent).abs() > 1e-6;
-            segment.divider = percent;
+        self.edit_video_layout("video-divider", target, window, cx, move |layout| {
+            let changed = (layout.divider - percent).abs() > 1e-6;
+            layout.divider = percent;
             changed
         });
     }
 
-    pub(crate) fn comparison_divider_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.comparison_divider_drag.take().is_none() {
+    pub(crate) fn video_divider_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.video_divider_drag.take().is_none() {
             return;
         }
         let config = self.project.clone();

@@ -376,7 +376,7 @@ pub fn min_segment_duration(kind: TrackKind, secs_per_pixel: f64) -> f64 {
     let (seconds, pixels): (f64, f64) = match kind {
         TrackKind::Clip => (1., 100.),
         TrackKind::Zoom => (1., 40.),
-        TrackKind::Scene | TrackKind::Comparison | TrackKind::ComparisonLayout => (1., 80.),
+        TrackKind::Scene | TrackKind::VideoTrack | TrackKind::VideoLayout => (1., 80.),
         TrackKind::ThreeD => (1., 40.),
         TrackKind::Text | TrackKind::Style | TrackKind::Image => (1., 80.),
         TrackKind::Mask => (1., 80.),
@@ -519,8 +519,8 @@ pub fn audio_trim_start_bounds(segment: &AudioTrackSegment, bounds: DragBounds) 
     }
 }
 
-pub fn comparison_trim_start_bounds(
-    clip: &frameever_project::ComparisonClip,
+pub fn video_clip_trim_start_bounds(
+    clip: &frameever_project::VideoClip,
     bounds: DragBounds,
 ) -> DragBounds {
     let min = bounds.min.max(clip.start - clip.trim_start);
@@ -530,8 +530,8 @@ pub fn comparison_trim_start_bounds(
     }
 }
 
-pub fn comparison_trim_end_bounds(
-    clip: &frameever_project::ComparisonClip,
+pub fn video_clip_trim_end_bounds(
+    clip: &frameever_project::VideoClip,
     source_duration: Option<f64>,
     bounds: DragBounds,
 ) -> DragBounds {
@@ -650,7 +650,7 @@ macro_rules! impl_track_segment {
 
 impl_track_segment!(ZoomSegment);
 impl_track_segment!(SceneSegment);
-impl_track_segment!(frameever_project::ComparisonLayoutSegment);
+impl_track_segment!(frameever_project::VideoLayoutSegment);
 /// The 3D shot is the one segment whose *contents* are timed: its pose tracks
 /// hold keyframes measured from the shot's own start, so an edge that moves
 /// without them leaves a lengthened shot finishing its move early and a
@@ -809,7 +809,7 @@ fn uuid_like() -> u64 {
         .finish()
 }
 
-impl TrackSegmentOps for frameever_project::ComparisonClip {
+impl TrackSegmentOps for frameever_project::VideoClip {
     fn trim_start_to(&mut self, value: f64) {
         let moved = (value - self.start).min(self.duration());
         let trim_start = (self.trim_start + moved).max(0.);
@@ -820,7 +820,10 @@ impl TrackSegmentOps for frameever_project::ComparisonClip {
         self.start
     }
     fn end(&self) -> f64 {
-        frameever_project::ComparisonClip::end(self)
+        frameever_project::VideoClip::end(self)
+    }
+    fn lane(&self) -> u32 {
+        self.track
     }
     fn set_start(&mut self, value: f64) {
         self.start = value;
@@ -931,20 +934,12 @@ macro_rules! with_track {
                 let $segments = &mut $timeline.scene_segments;
                 $body
             }
-            TrackKind::Comparison => {
-                let mut none = Vec::new();
-                let $segments = match &mut $timeline.comparison {
-                    Some(track) => &mut track.clips,
-                    None => &mut none,
-                };
+            TrackKind::VideoTrack => {
+                let $segments = &mut $timeline.video.clips;
                 $body
             }
-            TrackKind::ComparisonLayout => {
-                let mut none = Vec::new();
-                let $segments = match &mut $timeline.comparison {
-                    Some(track) => &mut track.layouts,
-                    None => &mut none,
-                };
+            TrackKind::VideoLayout => {
+                let $segments = &mut $timeline.video.layouts;
                 $body
             }
             TrackKind::ThreeD => {
@@ -1002,14 +997,8 @@ pub fn segment_count(timeline: &TimelineConfiguration, kind: TrackKind) -> usize
         TrackKind::Clip => timeline.segments.len(),
         TrackKind::Zoom => timeline.zoom_segments.len(),
         TrackKind::Scene => timeline.scene_segments.len(),
-        TrackKind::Comparison => timeline
-            .comparison
-            .as_ref()
-            .map_or(0, |track| track.clips.len()),
-        TrackKind::ComparisonLayout => timeline
-            .comparison
-            .as_ref()
-            .map_or(0, |track| track.layouts.len()),
+        TrackKind::VideoTrack => timeline.video.clips.len(),
+        TrackKind::VideoLayout => timeline.video.layouts.len(),
         TrackKind::ThreeD => timeline.camera3d_segments.len(),
         TrackKind::Style => timeline.style_segments.len(),
         TrackKind::Image => timeline.image_segments.len(),
@@ -1187,6 +1176,7 @@ pub fn delete_track_lane(timeline: &mut TimelineConfiguration, kind: TrackKind, 
             |segment| segment.track,
             |segment, value| segment.track = value,
         ),
+        TrackKind::VideoTrack => timeline.video.remove_track(lane as usize).is_some(),
         _ => false,
     }
 }
@@ -1983,9 +1973,12 @@ pub fn insert_scene_segment(timeline: &mut TimelineConfiguration, segment: Scene
 
 pub fn insert_layout_segment(
     timeline: &mut TimelineConfiguration,
-    segment: frameever_project::ComparisonLayoutSegment,
+    segment: frameever_project::VideoLayoutSegment,
 ) -> Option<usize> {
-    let track = timeline.comparison.as_mut()?;
+    let track = &mut timeline.video;
+    if track.tracks.is_empty() {
+        return None;
+    }
     let start = segment.start;
     let index = track
         .layouts
@@ -2144,7 +2137,7 @@ pub fn ensure_timeline(project: &mut ProjectConfiguration, clip_display_duration
         keyboard_segments: Vec::new(),
         audio_segments: Vec::new(),
         camera3d_segments: Vec::new(),
-        comparison: None,
+        video: Default::default(),
         style_segments: Vec::new(),
         image_segments: Vec::new(),
         shape_segments: Vec::new(),

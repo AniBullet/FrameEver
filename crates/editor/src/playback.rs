@@ -2,9 +2,9 @@ use frameever_project::{
     ClipOffsets, ClipTransitionType, ProjectConfiguration, TimelineFrameMapping, XY,
 };
 use frameever_rendering::{
-    ComparisonFetch, ComparisonTarget, DecodedFrame, DecodedSegmentFrames,
-    PrecomputedCursorTimeline, ProjectUniforms, RecordingSegmentDecoders, RenderVideoConstants,
-    ZoomTransformTimeline, comparison_target, fetch_comparison,
+    DecodedFrame, DecodedSegmentFrames, PrecomputedCursorTimeline, ProjectUniforms,
+    RecordingSegmentDecoders, RenderVideoConstants, VideoFetch, VideoTarget, ZoomTransformTimeline,
+    fetch_video, video_targets,
 };
 use frameever_utils::operation_diagnostics::{Field, Operation};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -465,12 +465,12 @@ struct PrefetchDecodeRequest {
     hide_camera: bool,
     is_initial: bool,
     transition: Option<TransitionDecodeRequest>,
-    comparison: Option<ComparisonDecodeRequest>,
+    videos: Vec<VideoDecodeRequest>,
 }
 
-struct ComparisonDecodeRequest {
+struct VideoDecodeRequest {
     decoders: RecordingSegmentDecoders,
-    target: ComparisonTarget,
+    target: VideoTarget,
 }
 
 type PrefetchDecodeResult = (
@@ -492,7 +492,7 @@ async fn decode_prefetched_frame(request: PrefetchDecodeRequest) -> PrefetchDeco
         hide_camera,
         is_initial,
         transition,
-        comparison,
+        videos,
     } = request;
     let primary = async {
         let mut frames = if is_initial {
@@ -504,15 +504,20 @@ async fn decode_prefetched_frame(request: PrefetchDecodeRequest) -> PrefetchDeco
                 .get_frames(segment_time as f32, !hide_camera, true, offsets)
                 .await
         }?;
-        if let Some(comparison) = comparison {
-            let how = if is_initial {
-                ComparisonFetch::Initial
-            } else {
-                ComparisonFetch::Playback
-            };
-            frames.comparison =
-                fetch_comparison(comparison.target, &comparison.decoders, how).await;
-        }
+        let how = if is_initial {
+            VideoFetch::Initial
+        } else {
+            VideoFetch::Playback
+        };
+        frames.videos = futures::future::join_all(
+            videos
+                .iter()
+                .map(|video| fetch_video(video.target, &video.decoders, how)),
+        )
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
         Some(frames)
     };
     let transition = async {
@@ -878,15 +883,17 @@ impl Playback {
                             &prefetch_segment_medias,
                             prefetch_time,
                         );
-                        let comparison = comparison_target(&cached_project, prefetch_time)
-                            .and_then(|target| {
+                        let videos = video_targets(&cached_project, prefetch_time)
+                            .into_iter()
+                            .filter_map(|target| {
                                 prefetch_segment_medias
                                     .get(target.recording_clip as usize)
-                                    .map(|media| ComparisonDecodeRequest {
+                                    .map(|media| VideoDecodeRequest {
                                         decoders: media.decoders.clone(),
                                         target,
                                     })
-                            });
+                            })
+                            .collect();
 
                         if let Ok(mut in_flight_guard) = prefetch_in_flight.write() {
                             in_flight_guard.insert(frame_num);
@@ -902,7 +909,7 @@ impl Playback {
                             hide_camera,
                             is_initial,
                             transition,
-                            comparison,
+                            videos,
                         })));
                     }
 
@@ -2390,7 +2397,7 @@ mod tests {
             recording_time: 0.0,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         }
     }
 

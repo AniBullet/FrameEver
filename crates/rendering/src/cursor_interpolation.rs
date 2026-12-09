@@ -452,13 +452,13 @@ impl CursorAnchors {
     }
 }
 
-pub struct ComparisonCursorSource {
+pub struct VideoCursorSource {
     events: Arc<CursorEvents>,
     timeline: OnceLock<Arc<PrecomputedCursorTimeline>>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ComparisonCursorPlan {
+pub(crate) struct VideoCursorPlan {
     pub events: Arc<CursorEvents>,
     pub current: InterpolatedCursorPosition,
     pub previous: Option<InterpolatedCursorPosition>,
@@ -466,7 +466,7 @@ pub(crate) struct ComparisonCursorPlan {
     pub recording_time: f32,
 }
 
-impl ComparisonCursorSource {
+impl VideoCursorSource {
     pub fn new(events: Arc<CursorEvents>) -> Self {
         Self {
             events,
@@ -480,7 +480,7 @@ impl ComparisonCursorSource {
         frame_time: f64,
         recording_time: f32,
         frame_rate: u32,
-    ) -> Option<ComparisonCursorPlan> {
+    ) -> Option<VideoCursorPlan> {
         let timeline = self.timeline.get_or_init(|| {
             Arc::new(PrecomputedCursorTimeline::from_project(
                 &self.events,
@@ -490,7 +490,7 @@ impl ComparisonCursorSource {
         });
         let interpolate = precomputed_interpolator(&self.events, project, frame_time, timeline);
         let previous_time = (recording_time - 1.0 / frame_rate.max(1) as f32).max(0.0);
-        Some(ComparisonCursorPlan {
+        Some(VideoCursorPlan {
             events: self.events.clone(),
             current: interpolate(recording_time)?,
             previous: interpolate(previous_time),
@@ -536,10 +536,7 @@ pub(crate) fn precomputed_interpolator<'a>(
         if cursor.raw {
             precomputed.interpolate_raw(cursor_events, time)
         } else {
-            variant
-                .as_deref()
-                .unwrap_or(precomputed)
-                .interpolate(time)
+            variant.as_deref().unwrap_or(precomputed).interpolate(time)
         }
     })
 }

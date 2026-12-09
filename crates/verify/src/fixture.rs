@@ -353,7 +353,7 @@ pub fn write_project_files(
         keyboard_segments: Vec::new(),
         audio_segments: Vec::new(),
         camera3d_segments: Vec::new(),
-        comparison: None,
+        video: Default::default(),
     });
     config.clips = clips;
     config.write(dir)?;

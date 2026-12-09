@@ -158,8 +158,8 @@ fn rendered_frame_identity_and_latest_sequence_are_both_required() {
         camera: None,
         output_size: [160, 120],
         caption: None,
-        comparison_content: None,
-        comparison_panes: None,
+        video_content: None,
+        video_pictures: None,
     };
     let mut frame = frameever_rendering::RenderedFrame {
         data: Arc::new(Vec::new()),
@@ -169,9 +169,23 @@ fn rendered_frame_identity_and_latest_sequence_are_both_required() {
         frame_number: first.frame_number,
         target_time_ns: 0,
     };
-    assert!(validate_output(&EditorFrameOutput::Rgba(frame.clone()), latest, layout).is_err());
+    assert!(
+        validate_output(
+            &EditorFrameOutput::Rgba(frame.clone()),
+            latest,
+            layout.clone()
+        )
+        .is_err()
+    );
     frame.frame_number = latest.frame_number;
-    assert!(validate_output(&EditorFrameOutput::Rgba(frame.clone()), latest, layout).is_ok());
+    assert!(
+        validate_output(
+            &EditorFrameOutput::Rgba(frame.clone()),
+            latest,
+            layout.clone()
+        )
+        .is_ok()
+    );
     frame.width = 80;
     assert!(validate_output(&EditorFrameOutput::Rgba(frame), latest, layout).is_err());
 }

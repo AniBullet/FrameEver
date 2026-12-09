@@ -425,7 +425,7 @@ mod tests {
             recording_time: frame as f32 / 30.0,
             segment_has_camera: false,
             display_placeholder: false,
-            comparison: None,
+            videos: Vec::new(),
         };
         let mut zoom = ZoomTransformTimeline::from_project(
             &project,
