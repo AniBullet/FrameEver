@@ -681,22 +681,23 @@ const code = (text) =>
 const allChanges = () =>
 	`<div class="wn-all">${CHANGES.map(([[en, zh], items]) => `<div><h4>${L(en, zh)}<small class="tnum">${items.length}</small></h4><ul>${items.map((item) => `<li>${code(item)}</li>`).join("")}</ul></div>`).join("")}</div>`;
 
-const moreButton = (where, open) =>
-	`<button class="wn-more ${open ? "open" : ""}" data-wn-all="${where}" aria-expanded="${open}">${L("All changes", "全部改动")}<span class="tnum">· ${changeCount}</span>${icon("chevron-down", "sm")}</button>`;
+const moreButton = (open) =>
+	`<button class="wn-more ${open ? "open" : ""}" data-wn-all aria-expanded="${open}">${L("All changes", "全部改动")}<span class="tnum">· ${changeCount}</span>${icon("chevron-down", "sm")}</button>`;
 
 const tabButtons = () =>
 	HIGHLIGHTS.map(
 		(h, i) =>
 			`<button class="wn-tab" role="tab" data-wn-tab="${i}" id="wn-tab-${i}" aria-controls="wn-pane">${L(h.en[0], h.zh[0])}</button>`,
-	).join("");
+	).join("") +
+	`<button class="wn-tab wn-all-tab" role="tab" data-wn-changes id="wn-tab-all" aria-controls="wn-changes">${L("All changes", "全部改动")}<small class="tnum">${changeCount}</small></button>`;
 
 const mediaUrl = (index) => `whats-new-media.html#scene=${index + 1}&live=1`;
 
 const windowShell = () =>
-	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><div class="wn-top"><span class="badge klein tnum">${NEW}</span><span class="grow">${L(`Updated to ${NEW}`, `已更新到 ${NEW}`)}</span><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><h3 class="wn-headline">${L(...HEADLINE)}</h3><div class="wn-car" data-wn-car><div class="wn-tabs" role="tablist" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div><p class="wn-line" id="wn-line" aria-live="off"></p><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div></div><div class="wn-allhost" data-wn-allhost></div><div class="wn-foot">${moreButton("window", false)}<span class="grow"></span><button class="btn primary">${L("Continue", "继续")}</button></div></div>`;
+	`<div class="wn-window" role="dialog" aria-label="${pick("What's new", "新内容")}"><aside class="wn-side"><div class="wn-head"><b class="wn-title">${L("What's new", "新内容")}</b><span class="badge klein tnum">${NEW}</span></div><div class="wn-tabs" role="tablist" aria-orientation="vertical" aria-label="${pick("Highlights", "亮点")}">${tabButtons()}</div></aside><div class="wn-main" data-wn-car><div class="wn-bar"><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></div><div class="wn-body"><div class="wn-view" data-wn-picture><div class="wn-stage" id="wn-pane" role="tabpanel" data-wn-stage><div class="wn-strip" data-wn-strip>${HIGHLIGHTS.map((_, i) => `<div class="wn-pane"><iframe title="" src="${mediaUrl(i)}" loading="eager" tabindex="-1"></iframe></div>`).join("")}</div><button class="wn-play" data-wn-play aria-label="${pick("Play", "播放")}">${icon("play")}</button></div><p class="wn-line" id="wn-line" aria-live="off"></p></div><div class="wn-view wn-changes" id="wn-changes" role="tabpanel" data-wn-changes-view hidden>${allChanges()}</div></div><div class="wn-foot"><span class="grow"></span><button class="btn primary">${L("Continue", "继续")}</button></div></div></div>`;
 
 const panelBeforeInstall = () =>
-	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton("panel", wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
+	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton(wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
 
 const updatedPill = (opened) =>
 	`<div class="bar-row"><span class="grow">FrameEver</span>${opened ? "" : `<button class="up-pill">${icon("wand-sparkles", "sm")}${L(`What's new in ${NEW}`, `${NEW} 新内容`)}</button>`}<button class="btn ghost icon" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}</button></div><div class="up-body"></div>`;
@@ -710,7 +711,7 @@ const post = (index, message) => {
 	frames()[index]?.contentWindow?.postMessage({ wn: true, ...message }, "*");
 };
 
-const paused = () => wn.hover || (wn.focus && !wn.pinned);
+const paused = () => wn.hover || wn.allWindow || (wn.focus && !wn.pinned);
 const playing = () => wn.motion === "on" && !paused();
 
 const applyMedia = () => {
@@ -726,12 +727,18 @@ const syncWindow = () => {
 	const car = document.querySelector("[data-wn-car]");
 	if (!car) return;
 	document.querySelectorAll("[data-wn-tab]").forEach((el, i) => {
-		const on = i === wn.tab;
+		const on = i === wn.tab && !wn.allWindow;
 		el.classList.toggle("on", on);
 		el.setAttribute("aria-selected", on);
 		el.tabIndex = on ? 0 : -1;
 		el.style.setProperty("--p", on && wn.motion === "on" ? wn.progress : on && wn.once ? wn.progress : 0);
 	});
+	const allTab = document.querySelector("[data-wn-changes]");
+	allTab.classList.toggle("on", wn.allWindow);
+	allTab.setAttribute("aria-selected", wn.allWindow);
+	allTab.tabIndex = wn.allWindow ? 0 : -1;
+	document.querySelector("[data-wn-picture]").hidden = wn.allWindow;
+	document.querySelector("[data-wn-changes-view]").hidden = !wn.allWindow;
 	const h = HIGHLIGHTS[wn.tab];
 	document.getElementById("wn-line").innerHTML = L(h.en[1], h.zh[1]);
 	const strip = document.querySelector("[data-wn-strip]");
@@ -742,6 +749,7 @@ const syncWindow = () => {
 
 const enter = (index, manual) => {
 	wn.tab = index;
+	wn.allWindow = false;
 	wn.progress = 0;
 	wn.once = false;
 	if (manual) wn.pinned = true;
@@ -785,7 +793,7 @@ const mountWindow = () => {
 	if (!host || host.firstChild) return;
 	host.innerHTML = windowShell();
 	const stage = host.querySelector("[data-wn-stage]");
-	const car = host.querySelector("[data-wn-car]");
+	const car = host.querySelector(".wn-window");
 	stage.addEventListener("pointerenter", () => {
 		wn.hover = true;
 		applyMedia();
@@ -804,10 +812,11 @@ const mountWindow = () => {
 		applyMedia();
 	});
 	car.addEventListener("keydown", (event) => {
-		const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-		if (!step) return;
+		const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+		if (!step || !event.target.closest("[role=tablist]")) return;
 		event.preventDefault();
-		const next = (wn.tab + step + HIGHLIGHTS.length) % HIGHLIGHTS.length;
+		const from = wn.allWindow ? (step > 0 ? -1 : HIGHLIGHTS.length) : wn.tab;
+		const next = (from + step + HIGHLIGHTS.length) % HIGHLIGHTS.length;
 		enter(next, true);
 		document.querySelector(`[data-wn-tab="${next}"]`).focus();
 		applyMedia();
@@ -841,8 +850,8 @@ const paintWhatsNew = () => {
 	if (!grid.firstChild)
 		grid.innerHTML = [
 			`<figure><div class="place wn-place" id="wn-window-host"></div>${caption(
-				"After Restart to update: the update window opens once as What's new. Up to five tabs, each named for a highlight. The underline of the active tab fills while its animation plays; after one loop the picture slides to the next tab. Hovering the picture pauses it; clicking a tab or pressing ← → switches and stops the auto-advance for good. The five pictures are the clips that pnpm fe whats-new renders from whats-new-media.html, played live here",
-				"点了“重启以更新”之后：更新窗口以“新内容”打开一次。最多五个标签，每个用亮点的标题命名。当前标签的下划线随动画填满；播完一遍后画面横向滑到下一个标签。鼠标停在画面上会暂停；点标签或按 ← → 切换，并且从此不再自动切换。五个画面就是 pnpm fe whats-new 从 whats-new-media.html 渲染的短片，这里是实时播放",
+				"After Restart to update: the update window opens once as What's new, a 16:9 window. The sidebar names each highlight (up to five); the selected row is filled and a thin blue bar in it fills while its animation plays, then the picture slides to the next row. All changes · N at the bottom of the sidebar shows the grouped list in the right pane, so the window never changes size. Hovering the picture pauses it; clicking a row or pressing ↑ ↓ switches and stops the auto-advance for good. The five pictures are the clips that pnpm fe whats-new renders from whats-new-media.html, played live here",
+				"点了“重启以更新”之后：更新窗口以“新内容”打开一次，16:9 的窗口。左侧栏列出每个亮点（最多五个）；选中的一行有底色，行内一条细蓝条随动画填满，播完一遍后画面横向滑到下一行。侧栏底部的“全部改动 · N”在右侧显示分组的改动列表，窗口大小不变。鼠标停在画面上会暂停；点某一行或按 ↑ ↓ 切换，并且从此不再自动切换。五个画面就是 pnpm fe whats-new 从 whats-new-media.html 渲染的短片，这里是实时播放",
 			)}</figure>`,
 			`<figure><div class="place" id="wn-panel-host"></div>${caption(
 				"Before installing: the update panel stays text. The headline, the highlights as an icon, a bold title and one line each, and All changes with the 新增 / 改进 / 修复 headings kept, one click away. Nothing besides the manifest is downloaded before you choose to update",
@@ -894,43 +903,57 @@ const measure = [
 	[
 		["Window", "窗口"],
 		[
-			"560 px wide, padding 20, 12 between blocks, radius-lg, popover background, 1 px border. Height follows the content",
-			"宽 560，内边距 20，块间距 12，radius-lg，popover 背景，1 px 边框。高度由内容决定",
+			"960 × 540 (16:9) logical px, radius-lg, popover background, 1 px border, clipped. Two columns: a 280 px sidebar and the rest. The size never changes, whichever row is selected",
+			"逻辑尺寸 960 × 540（16:9），radius-lg，popover 背景，1 px 边框，内容裁切。两列：280 px 的侧栏和其余部分。无论选中哪一行，窗口大小都不变",
 		],
 	],
 	[
-		["Top row", "顶行"],
+		["Sidebar head", "侧栏顶部"],
 		[
-			"Version badge (klein, tabular figures), Updated to <version> in muted small text, close icon button on the right",
-			"版本徽标（克莱因蓝，等宽数字），“已更新到 <版本>”用弱化的小字，右侧是关闭图标按钮",
+			"What's new in 16 / 22 weight 600 on the left, the version badge (klein, tabular figures) on the right. No sentence under it: the version is all that says which release this is",
+			"左边“新内容”，16 / 22 字重 600，右边是版本徽标（克莱因蓝，等宽数字）。下面没有句子：版本号就是全部的版本信息",
 		],
 	],
 	[
-		["Headline", "大标题"],
+		["Highlight rows", "亮点行"],
 		[
-			"The summary sentence of the CHANGELOG section, 16 / 22, weight 600, wraps to as many lines as it needs",
-			"CHANGELOG 里这一节的概括句，16 / 22，字重 600，按需换行",
+			"One row per highlight (up to five), 44 high, 12 side padding, radius-sm, 2 between rows, 13.5 / 20. Unselected: muted text, weight 400, secondary background on hover. Selected: selection background and foreground, weight 500, so the selected row is the visual centre of the sidebar",
+			"每个亮点一行（最多五行），高 44，左右内边距 12，radius-sm，行距 2，13.5 / 20。未选中：弱化文字，字重 400，悬停时 secondary 背景。选中：selection 背景和前景色，字重 500，选中行就是侧栏的视觉中心",
 		],
 	],
 	[
-		["Tab row", "标签行"],
+		["Progress", "进度"],
 		[
-			"36 high, one button per highlight, 4 px side padding, 12 / 16 weight 500, no wrapping, the buttons spread across the row (space between). Active tab in foreground, others muted. 1 px border under the row; the active tab has a 2 px primary underline sitting on that border, as wide as the loop progress (0 to 100% of the tab). The five English labels measure 499 px, the Chinese ones 292 px, in the 518 px row, so five fit without wrapping or scrolling",
-			"高 36，每个亮点一个按钮，左右内边距 4，12 / 16 字重 500，不换行，按钮在行内两端对齐、均匀分布。当前标签用前景色，其余弱化。标签行下方 1 px 边线；当前标签有 2 px 的 primary 下划线压在这条边线上，宽度是循环进度（0 到标签宽度的 100%）。五个英文标签合计 499 px，中文 292 px，行宽 518 px，五个标签不换行也不用滚动",
+			"Inside the selected row, 6 above its bottom edge and 12 in from each side: a 2 px track (border-strong) with a 2 px primary bar on it, as wide as the loop progress (0 to 100%). It is a second cue; the fill background is the first, so a bar that is 0 wide at the start still shows which row is selected",
+			"在选中行内部，距下沿 6、左右各缩进 12：一条 2 px 的轨道（border-strong），上面是 2 px 的 primary 进度条，宽度是循环进度（0 到 100%）。它是第二个提示；底色才是第一个，所以进度刚开始为 0 时也能看出选中了哪一行",
 		],
 	],
 	[
-		["Line", "说明行"],
+		["All changes", "全部改动"],
 		[
-			"The highlight's sentence under the tabs, 13.5 / 20, muted, 8 below the tabs, a reserved height of two lines (40 px) so the picture does not move between tabs",
-			"标签下面是这个亮点的一句话，13.5 / 20，弱化色，距标签 8，预留两行高度（40 px），切换标签时画面不跳动",
+			"The last row of the sidebar, pushed to the bottom, same row style, with the change count on the right in small tabular figures. Selected, it shows the grouped list in the right pane, 12 / 16 on secondary with the 新增 / 改进 / 修复 headings, one line per change, scrolling inside the pane. No progress bar, and the auto-advance stops",
+			"侧栏最后一行，贴在底部，行样式相同，右边是小号等宽数字的改动数量。选中后右侧显示分组的改动列表，12 / 16，secondary 底色，保留新增 / 改进 / 修复小标题，每条改动一行，在右侧区域内滚动。没有进度条，自动切换停止",
+		],
+	],
+	[
+		["Close", "关闭"],
+		[
+			"A close icon button at the top right of the right column, in a 44 high strip above the picture. The whole window drags, except its controls",
+			"右列右上角的关闭图标按钮，位于画面上方 44 高的一条空白里。整个窗口都能拖动，控件除外",
 		],
 	],
 	[
 		["Picture", "画面"],
 		[
-			"518 × 291.4 px (16:9; the window's 560 px minus 2 × 20 padding minus the 1 px borders), radius-md, clipped. The clip is 800 × 450 and is drawn to fit the width. Its frames come from the dark theme whatever the app theme is",
-			"518 × 291.4 px（16:9；窗口 560 减去两侧 20 内边距再减去 1 px 边框），radius-md，裁切。短片是 800 × 450，按宽度缩放绘制。无论应用主题如何，画面都是深色主题渲染的",
+			"640 × 360 px (16:9), 20 in from the right column's edges, radius-md, clipped. The clip is 800 × 450 and is drawn to fit the width. Its frames come from the dark theme whatever the app theme is",
+			"640 × 360 px（16:9），距右列边缘 20，radius-md，裁切。短片是 800 × 450，按宽度缩放绘制。无论应用主题如何，画面都是深色主题渲染的",
+		],
+	],
+	[
+		["Caption", "说明"],
+		[
+			"The highlight's sentence under the picture, 13.5 / 20, muted, 12 below it. By the copy rule it is one line; room for two lines is kept so the picture does not move between rows and an older, longer sentence is not cut",
+			"画面下面是这个亮点的一句话，13.5 / 20，弱化色，距画面 12。按文案规则它只有一行；预留两行的高度，切换时画面不跳动，较早版本里更长的句子也不会被截断",
 		],
 	],
 	[
@@ -943,8 +966,8 @@ const measure = [
 	[
 		["Foot", "底栏"],
 		[
-			"All changes · N on the left (link colour, chevron turns when open), then Continue (primary)",
-			"左边“全部改动 · N”（链接色，展开时箭头翻转），右边是“继续”（主按钮）",
+			"Continue (primary) at the right of the right column, 12 above and 16 below. Nothing else lives there; All changes is in the sidebar",
+			"“继续”（主按钮）在右列右侧，上 12 下 16。没有别的东西；“全部改动”在侧栏里",
 		],
 	],
 ];
@@ -953,8 +976,8 @@ const copyWhatsNew = () => {
 	text("t-wn", "What's new", "新内容");
 	text(
 		"l-wn",
-		"Decided by the owner (AniBullet/FrameEver#292): the update panel stays text; after you press Restart to update the same window opens once as What's new, a 560 px window with up to five tabs and a looping animation for each. Every later launch only lights the title bar pill. The media ships inside the new version: nothing is downloaded for it, nothing is tracked. The text is the 1.2.0 section of CHANGELOG.md.",
-		"产品负责人已定（AniBullet/FrameEver#292）：更新面板只放文字；点了“重启以更新”之后，同一个窗口以“新内容”打开一次，560 px 宽，最多五个标签，每个标签一段循环动画。之后每次启动只点亮标题栏标签。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为。文字就是 CHANGELOG.md 里 1.2.0 那一节。",
+		"Decided by the owner (AniBullet/FrameEver#292): the update panel stays text; after you press Restart to update the same window opens once as What's new, a 960 × 540 window with up to five highlights listed in a sidebar and a looping animation for each. Every later launch only lights the title bar pill. The media ships inside the new version: nothing is downloaded for it, nothing is tracked. The text is the 1.2.0 section of CHANGELOG.md.",
+		"产品负责人已定（AniBullet/FrameEver#292）：更新面板只放文字；点了“重启以更新”之后，同一个窗口以“新内容”打开一次，960 × 540 的窗口，左侧栏最多列五个亮点，每个亮点一段循环动画。之后每次启动只点亮标题栏标签。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为。文字就是 CHANGELOG.md 里 1.2.0 那一节。",
 	);
 	text("t-wn-measure", "Measurements", "尺寸");
 	table(
@@ -977,8 +1000,8 @@ const copyWhatsNew = () => {
 		[
 			[
 				[
-					"<b>B3. What's new once, as tabs with a filling underline</b>",
-					"<b>B3. 更新重启后显示一次“新内容”，用带进度下划线的标签</b>",
+					"<b>B4. What's new once, as a sidebar list with a filled selection and a progress bar inside it</b>",
+					"<b>B4. 更新重启后显示一次“新内容”，左侧栏列表、选中行有底色、进度条在行内</b>",
 				],
 				[
 					"The update window, after your own Restart to update; the title bar pill otherwise. Reopened from Settings → About and the command palette",
@@ -989,8 +1012,20 @@ const copyWhatsNew = () => {
 					"最多五段动画 WebP，由 pnpm fe whats-new 从本站自己的页面渲染",
 				],
 				[
-					'<span class="badge klein">Chosen</span> Owner\'s call, 2026-12-09. Tabs name every highlight and the underline is the progress bar, so count, names and position show without a second widget. Up to five labels of at most 6 Chinese characters or 2–3 English words fit the 560 px window. Nothing to download, works offline, same moment as VS Code, OBS and Zed',
-					'<span class="badge klein">已选</span> 产品负责人 2026-12-09 决定。标签给每个亮点命名，下划线就是进度条，数量、名称和位置不用再加别的控件就能看到。最多五个标签，每个不超过 6 个汉字或 2–3 个英文单词，放得进 560 px 的窗口。不用下载，离线可用，时机和 VS Code、OBS、Zed 相同',
+					'<span class="badge klein">Chosen</span> Owner\'s call, 2026-12-09. The sidebar names every highlight, the filled row says where you are and the bar in it says how long is left, so count, names and position show without a second widget. A vertical list has room for five titles at any length, and All changes sits in the same list instead of growing the window. Nothing to download, works offline, same moment as VS Code, OBS and Zed',
+					'<span class="badge klein">已选</span> 产品负责人 2026-12-09 决定。侧栏给每个亮点命名，有底色的一行说明现在在哪，行里的进度条说明还剩多久，数量、名称和位置不用再加别的控件就能看到。竖排的列表放得下五个任意长度的标题，“全部改动”也在同一个列表里，不再撑大窗口。不用下载，离线可用，时机和 VS Code、OBS、Zed 相同',
+				],
+			],
+			[
+				[
+					"B3. Tabs across the top with a filling underline (shipped in 1.2.0)",
+					"B3. 顶部标签加随动画填满的下划线（1.2.0 已上线）",
+				],
+				["Same window, 560 × 616", "同一个窗口，560 × 616"],
+				["Same clips", "同样的短片"],
+				[
+					"Replaced by the owner (AniBullet/FrameEver#293): the selected tab was only slightly brighter text and its underline is 0 wide at the start, the headline and Updated to <version> pushed the picture down, only the thin top row dragged the window, and All changes grew it to 836 px",
+					"被产品负责人替换（AniBullet/FrameEver#293）：选中的标签只是文字稍亮，下划线一开始宽度为 0，大标题和“已更新到 <版本>”把画面挤下去，只有顶上一条能拖动窗口，“全部改动”还会把窗口撑到 836 px",
 				],
 			],
 			[
@@ -1071,8 +1106,8 @@ const copyWhatsNew = () => {
 	);
 	text(
 		"l-wn-source",
-		"Each version gains a ### 亮点 block and its English twin ### Highlights: up to five lines, each a bold title (at most 6 Chinese characters or 2–3 English words), a colon and one sentence. The English block starts with one headline sentence, then a blank line; the Chinese summary line above the blocks is its headline. Both read well on the GitHub Release page as they are. The app picks the block in the UI language and falls back to 亮点; media is matched by position (assets/whats-new/<version>/1.webp to 5.webp). A version without the block (a patch release) shows no What's new, only the pill's plain update states. The rest of the section is unchanged and is shown under its headings instead of flattened. Below is the real 1.2.0 section.",
-		"每个版本多一个 ### 亮点 块和对应的英文 ### Highlights：最多五行，每行是加粗标题（不超过 6 个汉字或 2–3 个英文单词）、冒号和一句话。英文块先写一句英文概括再空一行；块上面那句中文概括就是中文的大标题。两块在 GitHub Release 页面上原样就好读。应用按界面语言选块，没有时用“亮点”；媒体按顺序对应（assets/whats-new/<版本>/1.webp 到 5.webp）。没有这个块的版本（补丁版）不显示“新内容”，只有标题栏标签的普通更新状态。其余内容不变，按原小标题分组显示，不再压成一列。下面是 1.2.0 这一节的真实内容。",
+		"Each version gains a ### 亮点 block and its English twin ### Highlights: up to five lines, each a bold title (at most 6 Chinese characters or 2–3 English words), a colon and one sentence (at most 24 Chinese characters or about 12 English words, which is the caption's one line). The English block starts with one headline sentence, then a blank line; the Chinese summary line above the blocks is its headline. Only the update panel shows the headline; the What's new window does not. Both read well on the GitHub Release page as they are. The app picks the block in the UI language and falls back to 亮点; media is matched by position (assets/whats-new/<version>/1.webp to 5.webp). A version without the block (a patch release) shows no What's new, only the pill's plain update states. The rest of the section is unchanged and is shown under its headings instead of flattened. Below is the real 1.2.0 section.",
+		"每个版本多一个 ### 亮点 块和对应的英文 ### Highlights：最多五行，每行是加粗标题（不超过 6 个汉字或 2–3 个英文单词）、冒号和一句话（不超过 24 个汉字或约 12 个英文单词，也就是说明的那一行）。英文块先写一句英文概括再空一行；块上面那句中文概括就是中文的大标题。大标题只在更新面板里显示，“新内容”窗口不显示。两块在 GitHub Release 页面上原样就好读。应用按界面语言选块，没有时用“亮点”；媒体按顺序对应（assets/whats-new/<版本>/1.webp 到 5.webp）。没有这个块的版本（补丁版）不显示“新内容”，只有标题栏标签的普通更新状态。其余内容不变，按原小标题分组显示，不再压成一列。下面是 1.2.0 这一节的真实内容。",
 	);
 	document.getElementById("wn-source").textContent = SOURCE;
 	text("t-wn-media", "How a release gets its media", "发版时媒体从哪里来");
@@ -1152,8 +1187,8 @@ const copyWhatsNew = () => {
 			[
 				["You pressed Restart to update", "你点了“重启以更新”"],
 				[
-					"After the restart the update window opens once as What's new on the first tab. Continue, Esc or the close button ends it; the version is saved as seen, on this machine only",
-					"重启后更新窗口以“新内容”打开一次，停在第一个标签。点“继续”、按 Esc 或关闭按钮结束；这个版本记为已看过，只存在本机",
+					"After the restart the update window opens once as What's new on the first row. Continue, Esc or the close button ends it; the version is saved as seen, on this machine only",
+					"重启后更新窗口以“新内容”打开一次，停在第一行。点“继续”、按 Esc 或关闭按钮结束；这个版本记为已看过，只存在本机",
 				],
 			],
 			[
@@ -1169,43 +1204,43 @@ const copyWhatsNew = () => {
 			[
 				["Playing", "播放中"],
 				[
-					"The active tab's animation loops once, its underline fills, then the picture slides to the next tab. After the fifth it goes back to the first",
-					"当前标签的动画播一遍，下划线随之填满，然后画面滑到下一个标签。第五个之后回到第一个",
+					"The selected row's animation loops once, the bar inside the row fills, then the picture slides to the next row. After the fifth it goes back to the first",
+					"选中行的动画播一遍，行里的进度条随之填满，然后画面滑到下一行。第五个之后回到第一个",
 				],
 			],
 			[
 				["Pointer over the picture", "鼠标停在画面上"],
 				[
-					"The animation and the underline pause; moving away resumes. Over the tabs or the text nothing pauses, so clicking a tab never freezes it",
-					"动画和下划线暂停，移开后继续。鼠标在标签或文字上不暂停，所以点标签不会让画面冻住",
+					"The animation and the bar pause; moving away resumes. Over the sidebar or the caption nothing pauses, so clicking a row never freezes it",
+					"动画和进度条暂停，移开后继续。鼠标在侧栏或说明文字上不暂停，所以点某一行不会让画面冻住",
 				],
 			],
 			[
 				["Keyboard focus", "键盘焦点"],
 				[
-					"Tab reaches the tab row and pauses everything while focus is there. ← → switch tabs, wrap around, and move focus with them. After the first manual switch the animation plays again",
-					"Tab 键走到标签行，焦点在那里时一切暂停。← → 切换标签，首尾相接，焦点跟着移动。第一次手动切换之后动画恢复播放",
+					"Tab reaches the sidebar and pauses everything while focus is there. ↑ ↓ (and ← →) switch rows, wrap around, and move focus with them. After the first manual switch the animation plays again",
+					"Tab 键走到侧栏，焦点在那里时一切暂停。↑ ↓（以及 ← →）切换行，首尾相接，焦点跟着移动。第一次手动切换之后动画恢复播放",
 				],
 			],
 			[
-				["You click a tab or press ← →", "你点了标签或按了 ← →"],
+				["You click a row or press ↑ ↓", "你点了某一行或按了 ↑ ↓"],
 				[
-					"The picture slides to it and plays from the start. It keeps looping on that tab and never advances by itself again in this window",
-					"画面滑到它并从头播放。它在这个标签上一直循环，这个窗口里不再自动切换",
+					"The picture slides to it and plays from the start. It keeps looping on that row and never advances by itself again in this window",
+					"画面滑到它并从头播放。它在这一行上一直循环，这个窗口里不再自动切换",
 				],
 			],
 			[
 				["Reduced motion", "减少动画"],
 				[
-					"No slide, no autoplay. Each tab shows its first frame with a Play button; Play plays the clip once and returns to the first frame. Tabs switch at once",
-					"不滑动，不自动播放。每个标签显示短片第一帧和一个播放按钮；点播放放一遍，然后回到第一帧。标签直接切换",
+					"No slide, no autoplay. Each row shows its first frame with a Play button; Play plays the clip once and returns to the first frame. Rows switch at once, and the bar in the selected row stays empty",
+					"不滑动，不自动播放。每一行显示短片第一帧和一个播放按钮；点播放放一遍，然后回到第一帧。行直接切换，选中行里的进度条保持为空",
 				],
 			],
 			[
 				["You skipped versions (1.1.4 to 1.2.0)", "跨了几个版本（1.1.4 到 1.2.0）"],
 				[
-					"The tabs are the newest version's highlights. All changes lists that version's changes; older versions are in Settings › Changelog",
-					"标签是最新版本的亮点。“全部改动”列出这一版的改动；更早的版本在设置 › 更新日志里",
+					"The rows are the newest version's highlights. All changes lists that version's changes; older versions are in Settings › Changelog",
+					"行是最新版本的亮点。“全部改动”列出这一版的改动；更早的版本在设置 › 更新日志里",
 				],
 			],
 			[
@@ -1314,19 +1349,16 @@ document.addEventListener("click", (event) => {
 		post(wn.tab, { cmd: "play", once: true, from: 0 });
 		return;
 	}
-	const all = event.target.closest("[data-wn-all]");
-	if (all) {
-		if (all.dataset.wnAll === "panel") {
-			wn.allPanel = !wn.allPanel;
-			document.getElementById("wn-panel-host").innerHTML = panelBeforeInstall();
-		} else {
-			wn.allWindow = !wn.allWindow;
-			all.classList.toggle("open", wn.allWindow);
-			all.setAttribute("aria-expanded", wn.allWindow);
-			document.querySelector("[data-wn-allhost]").innerHTML = wn.allWindow
-				? allChanges()
-				: "";
-		}
+	if (event.target.closest("[data-wn-changes]")) {
+		wn.allWindow = true;
+		wn.pinned = true;
+		syncWindow();
+		applyMedia();
+		return;
+	}
+	if (event.target.closest("[data-wn-all]")) {
+		wn.allPanel = !wn.allPanel;
+		document.getElementById("wn-panel-host").innerHTML = panelBeforeInstall();
 		return;
 	}
 	const option = event.target.closest("[data-tool] [data-v]");
