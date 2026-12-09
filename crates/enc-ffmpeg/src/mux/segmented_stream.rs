@@ -549,6 +549,8 @@ pub struct SegmentedVideoEncoderConfig {
     /// [`SegmentedVideoEncoder::queue_hw_pixel_buffer`]) before falling back
     /// to the software-frame path. Ignored on other platforms.
     pub prefer_videotoolbox_hw_input: bool,
+    #[cfg(windows)]
+    pub d3d11_hw_input: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
     pub video_encoder: VideoEncoderChoice,
 }
 
@@ -561,6 +563,8 @@ impl Default for SegmentedVideoEncoderConfig {
             video_bitrate: None,
             output_size: None,
             prefer_videotoolbox_hw_input: false,
+            #[cfg(windows)]
+            d3d11_hw_input: None,
             video_encoder: VideoEncoderChoice::Automatic,
         }
     }
@@ -659,7 +663,21 @@ impl SegmentedVideoEncoder {
         } else {
             None
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let hw_attempt = match &config.d3d11_hw_input {
+            Some(device) => match builder.clone().build_d3d11_hw_input(&mut output, device) {
+                Ok(encoder) => Some(encoder),
+                Err(error) => {
+                    tracing::info!(
+                        %error,
+                        "D3D11 zero-copy input unavailable, using software frame path"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        #[cfg(not(any(target_os = "macos", windows)))]
         let hw_attempt: Option<H264Encoder> = None;
 
         let encoder = match hw_attempt {
@@ -770,6 +788,36 @@ impl SegmentedVideoEncoder {
         let frame = unsafe { self.encoder.wrap_videotoolbox_pixel_buffer(pixel_buffer) }
             .map_err(InitError::Encoder)?;
         self.queue_frame(frame, timestamp)
+    }
+
+    #[cfg(windows)]
+    pub fn is_d3d11_hw_input(&self) -> bool {
+        self.encoder.is_d3d11_hw_input()
+    }
+
+    #[cfg(windows)]
+    pub fn leave_d3d11_input(&mut self) -> Result<(), crate::h264::H264EncoderError> {
+        if !self.encoder.is_d3d11_hw_input() {
+            return Ok(());
+        }
+        let failed_encoder = self.encoder.codec_name();
+        self.encoder.replace_with_software()?;
+        tracing::warn!(
+            failed_encoder = %failed_encoder,
+            replacement = %self.encoder.codec_name(),
+            "Capture moved to another D3D11 device; recording continues on the software video encoder"
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn d3d11_frame(
+        &self,
+        texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    ) -> Result<frame::Video, crate::d3d11_hw::D3D11HwError> {
+        self.encoder.d3d11_frame(texture, width, height)
     }
 
     pub fn queue_frame(

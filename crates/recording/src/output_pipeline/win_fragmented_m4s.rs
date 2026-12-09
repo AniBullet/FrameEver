@@ -15,6 +15,7 @@ use crate::{
     stop_progress::StopProgress,
 };
 use anyhow::{Context, anyhow};
+use frameever_enc_ffmpeg::d3d11_hw::D3D11HwError;
 use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
 use frameever_enc_ffmpeg::segmented_stream::{
     DiskSpaceCallback, QueueFrameError, SegmentedVideoEncoder, SegmentedVideoEncoderConfig,
@@ -382,6 +383,7 @@ pub struct WindowsFragmentedM4SMuxer {
     frame_accounting: Option<Arc<ScreenFrameAccounting>>,
     encoder_packets: Option<Arc<AtomicU64>>,
     loss_window: LossWindow,
+    zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
 }
 
 pub struct WindowsFragmentedM4SMuxerConfig {
@@ -400,6 +402,7 @@ pub struct WindowsFragmentedM4SMuxerConfig {
     pub finish_wait: Option<EncoderFinishWait>,
     pub offload_segment_bookkeeping: bool,
     pub frame_accounting: Option<Arc<ScreenFrameAccounting>>,
+    pub zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
 }
 
 impl Default for WindowsFragmentedM4SMuxerConfig {
@@ -418,6 +421,7 @@ impl Default for WindowsFragmentedM4SMuxerConfig {
             finish_wait: None,
             offload_segment_bookkeeping: false,
             frame_accounting: None,
+            zero_copy_device: None,
         }
     }
 }
@@ -475,6 +479,7 @@ impl Muxer for WindowsFragmentedM4SMuxer {
             frame_accounting: config.frame_accounting,
             encoder_packets: None,
             loss_window: LossWindow::default(),
+            zero_copy_device: config.zero_copy_device,
         };
 
         muxer.start_encoder()?;
@@ -541,6 +546,10 @@ impl WindowsFragmentedM4SMuxer {
             video_bitrate: self.video_bitrate,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
+            d3d11_hw_input: self
+                .zero_copy_device
+                .clone()
+                .filter(|_| self.overlays.is_empty()),
             ..Default::default()
         };
 
@@ -684,7 +693,7 @@ impl WindowsFragmentedM4SMuxer {
 
                     let (ffmpeg_frame, timestamp, repeat) = match pacer.next(&video_rx, &pause_flag)
                     {
-                        Paced::Frame(frame, ts) => match frame.as_ffmpeg() {
+                        Paced::Frame(frame, ts) => match encoder_frame(&encoder_clone, &frame) {
                             Ok(mut f) => {
                                 if let Some(baker) = &mut baker {
                                     baker.captured(&mut f, std::time::Instant::now());
@@ -728,32 +737,37 @@ impl WindowsFragmentedM4SMuxer {
 
                             loop {
                                 match video_rx.recv_timeout(Duration::from_millis(10)) {
-                                    Ok(Some((frame, ts))) => match frame.as_ffmpeg() {
-                                        Ok(mut f) => {
-                                            if let Some(baker) = &mut baker {
-                                                baker.captured(&mut f, std::time::Instant::now());
+                                    Ok(Some((frame, ts))) => {
+                                        match encoder_frame(&encoder_clone, &frame) {
+                                            Ok(mut f) => {
+                                                if let Some(baker) = &mut baker {
+                                                    baker.captured(
+                                                        &mut f,
+                                                        std::time::Instant::now(),
+                                                    );
+                                                }
+                                                let normalized_ts =
+                                                    normalize_timestamp(ts, &mut first_timestamp);
+                                                if let Err(e) = encode_frame_fn(
+                                                    f,
+                                                    normalized_ts,
+                                                    false,
+                                                    &mut slow_encode_count,
+                                                    &mut total_frames,
+                                                    &encoder_clone,
+                                                ) {
+                                                    warn!("Failed to encode drained frame: {e}");
+                                                    break;
+                                                }
+                                                drained += 1;
                                             }
-                                            let normalized_ts =
-                                                normalize_timestamp(ts, &mut first_timestamp);
-                                            if let Err(e) = encode_frame_fn(
-                                                f,
-                                                normalized_ts,
-                                                false,
-                                                &mut slow_encode_count,
-                                                &mut total_frames,
-                                                &encoder_clone,
-                                            ) {
-                                                warn!("Failed to encode drained frame: {e}");
-                                                break;
+                                            Err(_) => {
+                                                if let Some(accounting) = &frame_accounting {
+                                                    accounting.record_encoded(false, false, None);
+                                                }
                                             }
-                                            drained += 1;
                                         }
-                                        Err(_) => {
-                                            if let Some(accounting) = &frame_accounting {
-                                                accounting.record_encoded(false, false, None);
-                                            }
-                                        }
-                                    },
+                                    }
                                     Ok(None) => break,
                                     Err(RecvTimeoutError::Timeout) => {
                                         if drain_start.elapsed() > drain_timeout {
@@ -843,6 +857,27 @@ impl WindowsFragmentedM4SMuxer {
 
         Ok(())
     }
+}
+
+fn encoder_frame(
+    encoder: &Mutex<SegmentedVideoEncoder>,
+    frame: &screen_capture::ScreenFrame,
+) -> anyhow::Result<ffmpeg::frame::Video> {
+    let mut encoder = encoder
+        .lock()
+        .map_err(|_| anyhow!("Encoder mutex poisoned"))?;
+    if encoder.is_d3d11_hw_input() {
+        match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
+            Ok(hw_frame) => return Ok(hw_frame),
+            Err(D3D11HwError::DeviceMismatch) => {
+                warn!("Capture texture is on another D3D11 device, leaving the zero-copy path");
+                encoder.leave_d3d11_input()?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    drop(encoder);
+    Ok(frame.as_ffmpeg()?)
 }
 
 fn hand_to_encoder<T>(
@@ -1508,6 +1543,99 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(2));
             assert!(format!("{error:#}").contains(expected), "{error:#}");
         }
+    }
+
+    async fn record_solid_frames(
+        encoder_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        frame_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    ) -> usize {
+        use super::{WindowsFragmentedM4SMuxer, WindowsFragmentedM4SMuxerConfig};
+        use crate::{Muxer, TaskPool, VideoMuxer, screen_capture};
+        use frameever_media_info::{RawVideoFormat, VideoInfo};
+        use std::{
+            io::Write,
+            sync::{Arc, atomic::AtomicBool},
+            time::Instant,
+        };
+
+        let (width, height) = (640, 360);
+        let dir = tempfile::tempdir().unwrap();
+        let segments = dir.path().join("display");
+        let mut tasks = TaskPool::default();
+        let mut muxer = <WindowsFragmentedM4SMuxer as Muxer>::setup(
+            WindowsFragmentedM4SMuxerConfig {
+                zero_copy_device: Some(encoder_device.clone()),
+                ..Default::default()
+            },
+            segments.clone(),
+            Some(VideoInfo::from_raw(RawVideoFormat::Bgra, width, height, 30)),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            &mut tasks,
+        )
+        .await
+        .unwrap();
+
+        let start = Instant::now();
+        for _ in 0..40 {
+            muxer
+                .send_video_frame(
+                    screen_capture::VideoFrame {
+                        frame: screen_capture::ScreenFrame::solid_bgra(frame_device, width, height),
+                        timestamp: frameever_timestamp::Timestamp::Instant(Instant::now()),
+                    },
+                    start.elapsed(),
+                )
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+        muxer.stop();
+        tasks.join().await.unwrap();
+        muxer.finish(start.elapsed()).unwrap().unwrap();
+
+        let joined = dir.path().join("joined.mp4");
+        let mut file = std::fs::File::create(&joined).unwrap();
+        file.write_all(&std::fs::read(segments.join("init.mp4")).unwrap())
+            .unwrap();
+        let mut parts: Vec<_> = std::fs::read_dir(&segments)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "m4s"))
+            .collect();
+        parts.sort();
+        for part in parts {
+            file.write_all(&std::fs::read(part).unwrap()).unwrap();
+        }
+        drop(file);
+        let mut input = ffmpeg::format::input(&joined).unwrap();
+        let index = input
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .unwrap()
+            .index();
+        input
+            .packets()
+            .filter(|(stream, _)| stream.index() == index)
+            .count()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn studio_frames_reach_the_file_whether_or_not_they_share_the_encoder_device() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let other_device = crate::capture_pipeline::create_d3d_device().unwrap();
+
+        let same = record_solid_frames(&device, &device).await;
+        assert!(
+            (36..=44).contains(&same),
+            "zero-copy wrote {same} of 40 frames"
+        );
+
+        let moved = record_solid_frames(&device, &other_device).await;
+        assert!(
+            (36..=44).contains(&moved),
+            "after a device change {moved} of 40 frames were written"
+        );
     }
 
     #[test]

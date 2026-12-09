@@ -199,7 +199,7 @@ pub struct StagingTexturePool {
 }
 
 impl StagingTexturePool {
-    fn new(d3d_device: ID3D11Device, pixel_format: PixelFormat) -> Self {
+    pub fn new(d3d_device: ID3D11Device, pixel_format: PixelFormat) -> Self {
         Self {
             textures: Mutex::new(Vec::with_capacity(STAGING_POOL_SIZE)),
             d3d_device,
@@ -844,43 +844,58 @@ impl Frame {
     }
 
     pub fn as_buffer(&self) -> windows::core::Result<FrameBuffer<'_>> {
-        let staging_texture = self
-            .staging_pool
-            .get_or_create_texture(self.width, self.height)?;
-
-        unsafe {
-            self.d3d_context
-                .CopyResource(&staging_texture, &self.texture);
-        };
-
-        let mut mapped_resource = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            self.d3d_context.Map(
-                &staging_texture,
-                0,
-                D3D11_MAP_READ,
-                0,
-                Some(&mut mapped_resource),
-            )?;
-        };
-
-        let data = unsafe {
-            std::slice::from_raw_parts(
-                mapped_resource.pData.cast(),
-                (self.height * mapped_resource.RowPitch) as usize,
-            )
-        };
-
-        Ok(FrameBuffer {
-            data,
-            width: self.width,
-            height: self.height,
-            stride: mapped_resource.RowPitch,
-            pixel_format: self.pixel_format,
-            staging_texture,
-            d3d_context: self.d3d_context.clone(),
-        })
+        read_texture(
+            &self.d3d_context,
+            &self.texture,
+            &self.staging_pool,
+            self.width,
+            self.height,
+            self.pixel_format,
+        )
     }
+}
+
+pub fn read_texture<'a>(
+    d3d_context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+    staging_pool: &'a StagingTexturePool,
+    width: u32,
+    height: u32,
+    pixel_format: PixelFormat,
+) -> windows::core::Result<FrameBuffer<'a>> {
+    let staging_texture = staging_pool.get_or_create_texture(width, height)?;
+
+    unsafe {
+        d3d_context.CopyResource(&staging_texture, texture);
+    };
+
+    let mut mapped_resource = D3D11_MAPPED_SUBRESOURCE::default();
+    unsafe {
+        d3d_context.Map(
+            &staging_texture,
+            0,
+            D3D11_MAP_READ,
+            0,
+            Some(&mut mapped_resource),
+        )?;
+    };
+
+    let data = unsafe {
+        std::slice::from_raw_parts(
+            mapped_resource.pData.cast(),
+            (height * mapped_resource.RowPitch) as usize,
+        )
+    };
+
+    Ok(FrameBuffer {
+        data,
+        width,
+        height,
+        stride: mapped_resource.RowPitch,
+        pixel_format,
+        staging_texture,
+        d3d_context: d3d_context.clone(),
+    })
 }
 
 pub struct FrameBuffer<'a> {

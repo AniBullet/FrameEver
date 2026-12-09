@@ -13,6 +13,10 @@ pub struct FrameOverlays {
 }
 
 impl FrameOverlays {
+    pub fn is_empty(&self) -> bool {
+        self.click_highlight.is_none() && self.input_display.is_none()
+    }
+
     pub fn baker(&self) -> Option<FrameBaker> {
         (self.click_highlight.is_some() || self.input_display.is_some())
             .then(|| FrameBaker::new(self.click_highlight.clone(), self.input_display.clone()))
