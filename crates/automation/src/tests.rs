@@ -484,16 +484,13 @@ fn serialize_all_condition_and_action_shapes_roundtrip() {
             Condition::WindowTitleContains {
                 pattern: "slack".to_string(),
             },
-            Condition::OrganizationIs {
-                id: "org_1".to_string(),
-            },
         ],
         actions: vec![
             Action::CopyToClipboard {
                 source: ClipboardSource::Rendered,
             },
             Action::SaveToLocation {
-                dir: "/tmp/cap".to_string(),
+                dir: "/tmp/frameever".to_string(),
                 filename_template: Some("{date}-{window}".to_string()),
             },
             Action::Export {
@@ -558,7 +555,7 @@ fn serialize_all_condition_and_action_shapes_roundtrip() {
 
     let parsed: AutomationsStore = serde_json::from_value(json).unwrap();
     assert_eq!(parsed.rules.len(), 1);
-    assert_eq!(parsed.rules[0].conditions.len(), 6);
+    assert_eq!(parsed.rules[0].conditions.len(), 5);
     assert_eq!(parsed.rules[0].actions.len(), 12);
 }
 
@@ -957,16 +954,14 @@ fn run_command_env_has_only_frameever_names() {
     let ctx = TriggerContext::new()
         .with_project_path(PathBuf::from("p.ever"))
         .with_image_path(PathBuf::from("i.png"))
-        .with_output_path(PathBuf::from("o.mp4"))
-        .with_share_link("https://example.test/s/1".to_string());
+        .with_output_path(PathBuf::from("o.mp4"));
     let names: Vec<&str> = context_env(&ctx).iter().map(|(name, _)| *name).collect();
     assert_eq!(
         names,
         [
             "FRAMEEVER_PROJECT_PATH",
             "FRAMEEVER_IMAGE_PATH",
-            "FRAMEEVER_OUTPUT_PATH",
-            "FRAMEEVER_SHARE_LINK"
+            "FRAMEEVER_OUTPUT_PATH"
         ]
     );
 }
@@ -994,4 +989,47 @@ async fn run_command_reports_a_failing_command() {
         .await
         .unwrap_err();
     assert!(error.starts_with("Command exited"), "{error}");
+}
+
+fn stored_rule(conditions: &str, match_mode: &str) -> AutomationRule {
+    let store: AutomationsStore = serde_json::from_str(&format!(
+        r#"{{"version":1,"rules":[{{"id":"r","name":"r","enabled":true,"trigger":"studioRecordingFinished","matchMode":"{match_mode}","conditions":{conditions},"actions":[{{"type":"openEditor"}}]}}]}}"#
+    ))
+    .unwrap();
+    store.rules.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_rule_that_needed_an_organization_is_kept_but_switched_off() {
+    let rule = stored_rule(r#"[{"type":"organizationIs","id":"org_1"}]"#, "all");
+    assert!(!rule.enabled);
+    assert!(rule.conditions.is_empty());
+    assert_eq!(rule.actions.len(), 1);
+
+    let rule = stored_rule(
+        r#"[{"type":"organizationIs","id":"org_1"},{"type":"durationAtLeast","secs":5.0}]"#,
+        "all",
+    );
+    assert!(!rule.enabled);
+    assert_eq!(rule.conditions.len(), 1);
+}
+
+#[test]
+fn an_any_rule_keeps_running_on_its_other_conditions() {
+    let rule = stored_rule(
+        r#"[{"type":"organizationIs","id":"org_1"},{"type":"durationAtLeast","secs":5.0}]"#,
+        "any",
+    );
+    assert!(rule.enabled);
+    assert_eq!(rule.conditions.len(), 1);
+
+    let rule = stored_rule(r#"[{"type":"organizationIs","id":"org_1"}]"#, "any");
+    assert!(!rule.enabled);
+}
+
+#[test]
+fn a_rule_without_an_organization_is_untouched() {
+    let rule = stored_rule(r#"[{"type":"durationAtLeast","secs":5.0}]"#, "all");
+    assert!(rule.enabled);
+    assert_eq!(rule.conditions.len(), 1);
 }

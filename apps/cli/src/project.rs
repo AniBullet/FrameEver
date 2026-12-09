@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use frameever_recording::upload_resume::{UploadLock, UploadLockError};
+use frameever_recording::project_lock::{ProjectLock, ProjectLockError};
 
 use frameever_project::{
     InstantRecordingMeta, RecordingMeta, RecordingMetaInner, StudioRecordingMeta,
@@ -109,20 +109,20 @@ pub(crate) enum ProjectAccess {
 pub(crate) fn open_project(
     project_path: &Path,
     access: ProjectAccess,
-) -> Result<Option<UploadLock>, String> {
+) -> Result<Option<ProjectLock>, String> {
     let deadline = Instant::now() + PROJECT_WAIT;
     let lock = loop {
         let attempt = match access {
-            ProjectAccess::Read => UploadLock::acquire_shared(project_path),
-            ProjectAccess::Write => UploadLock::acquire(project_path),
+            ProjectAccess::Read => ProjectLock::acquire_shared(project_path),
+            ProjectAccess::Write => ProjectLock::acquire(project_path),
         };
         match attempt {
             Ok(lock) => break Some(lock),
-            Err(UploadLockError::Busy) if Instant::now() < deadline => {
+            Err(ProjectLockError::Busy) if Instant::now() < deadline => {
                 std::thread::sleep(PROJECT_RETRY)
             }
-            Err(UploadLockError::Busy) => return Err(PROJECT_IN_USE.to_string()),
-            Err(UploadLockError::Io(error)) => {
+            Err(ProjectLockError::Busy) => return Err(PROJECT_IN_USE.to_string()),
+            Err(ProjectLockError::Io(error)) => {
                 tracing::debug!(%error, path = %project_path.display(), "Opening the project without its lock");
                 break None;
             }

@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import unittest
 
 
-SPEC = importlib.util.spec_from_file_location("capbench", Path(__file__).with_name("capbench.py"))
-capbench = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(capbench)
+SPEC = importlib.util.spec_from_file_location("perfbench", Path(__file__).with_name("perfbench.py"))
+perfbench = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(perfbench)
 
 BANNER = "=" * 60
 
@@ -76,7 +76,7 @@ def timed(text):
 
 class CapbenchTests(unittest.TestCase):
     def test_playback_picks_full_and_scrub_totals(self):
-        metrics = capbench.parse_playback_pipeline(timed(PLAYBACK_OUTPUT))
+        metrics = perfbench.parse_playback_pipeline(timed(PLAYBACK_OUTPUT))
         self.assertEqual(metrics["decode_fps"], 197.2)
         self.assertEqual(metrics["pipeline_fps"], 32.6)
         self.assertEqual(metrics["render_p50_ms"], 25.11)
@@ -87,11 +87,11 @@ class CapbenchTests(unittest.TestCase):
 
     def test_playback_runs_with_failed_frames_are_invalid(self):
         failed = PLAYBACK_OUTPUT + "\n  Decode failures: 3\n  Render failures: 1\n"
-        with self.assertRaisesRegex(capbench.InvalidRun, "4 failed frames"):
-            capbench.parse_playback_pipeline(timed(failed))
+        with self.assertRaisesRegex(perfbench.InvalidRun, "4 failed frames"):
+            perfbench.parse_playback_pipeline(timed(failed))
 
     def test_decode_metrics(self):
-        metrics = capbench.parse_decode(timed(DECODE_OUTPUT))
+        metrics = perfbench.parse_decode(timed(DECODE_OUTPUT))
         self.assertEqual(metrics, {
             "decoder_create_ms": 97.0, "sequential_fps": 189.0,
             "random_avg_ms": 107.38, "random_p95_ms": 150.12,
@@ -99,22 +99,22 @@ class CapbenchTests(unittest.TestCase):
 
     def test_decode_runs_with_failed_reads_are_invalid(self):
         failed = DECODE_OUTPUT + "\nRANDOM ACCESS PERFORMANCE\n  Failures: 50\n"
-        with self.assertRaisesRegex(capbench.InvalidRun, "50 failed reads"):
-            capbench.parse_decode(timed(failed))
+        with self.assertRaisesRegex(perfbench.InvalidRun, "50 failed reads"):
+            perfbench.parse_decode(timed(failed))
         clean = DECODE_OUTPUT + "\n  Frames failed: 0\n"
-        self.assertIn("sequential_fps", capbench.parse_decode(timed(clean)))
+        self.assertIn("sequential_fps", perfbench.parse_decode(timed(clean)))
 
     def test_fixture_inside_the_work_directory_is_not_deleted(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
-            fixture = out / "work" / "fixture" / "run" / "reference.cap"
+            fixture = out / "work" / "fixture" / "run" / "reference.ever"
             fixture.mkdir(parents=True)
             args = SimpleNamespace(
                 bench=["decode-display"], out=str(out), label="run", fixture=str(fixture), bin_dir=tmp,
                 variant=[], env=[], screen=None, animate=False, affinity=None,
             )
             with self.assertRaisesRegex(SystemExit, "overlap"):
-                capbench.cmd_run(args)
+                perfbench.cmd_run(args)
             self.assertTrue(fixture.exists())
 
     def test_binaries_inside_the_work_directory_are_not_deleted(self):
@@ -122,19 +122,19 @@ class CapbenchTests(unittest.TestCase):
             out = Path(tmp) / "out"
             bins = out / "work" / "build"
             bins.mkdir(parents=True)
-            fixture = Path(tmp) / "reference.cap"
+            fixture = Path(tmp) / "reference.ever"
             fixture.mkdir()
             args = SimpleNamespace(
                 bench=["decode-display"], out=str(out), label="run", fixture=str(fixture), bin_dir=str(bins),
                 variant=[], env=[], screen=None, animate=False, affinity=None,
             )
             with self.assertRaisesRegex(SystemExit, "inside the work directory"):
-                capbench.cmd_run(args)
+                perfbench.cmd_run(args)
             self.assertTrue(bins.exists())
 
     def test_labels_that_are_not_plain_file_names_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            fixture = Path(tmp) / "reference.cap"
+            fixture = Path(tmp) / "reference.ever"
             fixture.mkdir()
             for label in ["feature/gpu", "..", ""]:
                 args = SimpleNamespace(
@@ -142,16 +142,16 @@ class CapbenchTests(unittest.TestCase):
                     bin_dir=tmp, variant=[], env=[], screen=None, animate=False, affinity=None,
                 )
                 with self.assertRaisesRegex(SystemExit, "file name"):
-                    capbench.cmd_run(args)
+                    perfbench.cmd_run(args)
 
     def test_startup_check_finds_missing_helpers(self):
         args = SimpleNamespace(fixture=".", bin_dir=str(Path(__file__).parent), screen=None, animate=False, affinity=None)
         with self.assertRaisesRegex(FileNotFoundError, "frameever-test"):
-            capbench.BENCHES["record-studio-60"]["requires"](capbench.Context(args))
+            perfbench.BENCHES["record-studio-60"]["requires"](perfbench.Context(args))
 
     def test_startup_metrics(self):
         lines = timed("Startup: avg=1159.3ms p50=671.2ms p95=2229.8ms\nFirst preview: avg=37.0ms p50=44.4ms p95=45.9ms")
-        self.assertEqual(capbench.parse_startup(lines), {"startup_p50_ms": 671.2, "first_preview_p50_ms": 44.4})
+        self.assertEqual(perfbench.parse_startup(lines), {"startup_p50_ms": 671.2, "first_preview_p50_ms": 44.4})
 
     def test_export_progress_timing(self):
         lines = [
@@ -161,69 +161,69 @@ class CapbenchTests(unittest.TestCase):
             (3.0, '{"type":"Progress","rendered_count":100,"total_frames":100}'),
             (3.1, '{"type":"Completed","path":"x.mp4"}'),
         ]
-        metrics = capbench.parse_export(lines)
+        metrics = perfbench.parse_export(lines)
         self.assertEqual(metrics["first_frame_s"], 2.0)
         self.assertEqual(metrics["frames"], 100.0)
         self.assertAlmostEqual(metrics["steady_fps"], 50.0)
 
     def test_export_problem_rejects_broken_exports(self):
         good = {"out_frames": 1850.0, "out_width": 1664.0, "out_height": 1080.0}
-        self.assertIsNone(capbench.export_problem(good, 1850.0, "1920x1080"))
-        self.assertIsNotNone(capbench.export_problem({}, 1850.0, "1920x1080"))
-        self.assertIsNotNone(capbench.export_problem({**good, "out_frames": 0.0}, None, "1920x1080"))
-        self.assertIsNotNone(capbench.export_problem({**good, "out_frames": 1849.0}, 1850.0, "1920x1080"))
-        self.assertIsNotNone(capbench.export_problem({**good, "out_width": 0.0}, 1850.0, "1920x1080"))
-        self.assertIsNotNone(capbench.export_problem({**good, "out_height": 2160.0}, 1850.0, "1920x1080"))
+        self.assertIsNone(perfbench.export_problem(good, 1850.0, "1920x1080"))
+        self.assertIsNotNone(perfbench.export_problem({}, 1850.0, "1920x1080"))
+        self.assertIsNotNone(perfbench.export_problem({**good, "out_frames": 0.0}, None, "1920x1080"))
+        self.assertIsNotNone(perfbench.export_problem({**good, "out_frames": 1849.0}, 1850.0, "1920x1080"))
+        self.assertIsNotNone(perfbench.export_problem({**good, "out_width": 0.0}, 1850.0, "1920x1080"))
+        self.assertIsNotNone(perfbench.export_problem({**good, "out_height": 2160.0}, 1850.0, "1920x1080"))
 
     def test_exports_ffprobe_cannot_read_are_invalid(self):
-        if not capbench.shutil.which("ffprobe"):
+        if not perfbench.shutil.which("ffprobe"):
             self.skipTest("ffprobe is not on PATH")
-        post = capbench.BENCHES["export-1080p60"]["post"]
+        post = perfbench.BENCHES["export-1080p60"]["post"]
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "export.mp4").write_bytes(b"not an mp4")
-            with self.assertRaisesRegex(capbench.InvalidRun, "ffprobe"):
+            with self.assertRaisesRegex(perfbench.InvalidRun, "ffprobe"):
                 post(None, Path(tmp), {"frames": 100.0, "wall_s": 2.0})
 
     def test_compare_flags_only_separated_changes(self):
         def results(values):
             return {"benches": {"b": {"runs": [{"wall_s": v} for v in values], "better": {"wall_s": "lower"}}}}
 
-        faster = capbench.compare(results([10.0, 10.1, 9.9, 10.2, 10.0]), results([8.0, 8.1, 7.9, 8.2, 8.0]))
+        faster = perfbench.compare(results([10.0, 10.1, 9.9, 10.2, 10.0]), results([8.0, 8.1, 7.9, 8.2, 8.0]))
         self.assertEqual(faster[0]["verdict"], "BETTER")
-        slower = capbench.compare(results([10.0, 10.1, 9.9, 10.2, 10.0]), results([12.0, 12.1, 11.9, 12.2, 12.0]))
+        slower = perfbench.compare(results([10.0, 10.1, 9.9, 10.2, 10.0]), results([12.0, 12.1, 11.9, 12.2, 12.0]))
         self.assertEqual(slower[0]["verdict"], "WORSE")
-        noise = capbench.compare(results([10.0, 12.0, 8.0, 11.0, 9.0]), results([10.5, 8.5, 11.5, 9.5, 12.5]))
+        noise = perfbench.compare(results([10.0, 12.0, 8.0, 11.0, 9.0]), results([10.5, 8.5, 11.5, 9.5, 12.5]))
         self.assertEqual(noise[0]["verdict"], "same")
 
     def test_invalid_recordings_fail_the_run(self):
         video = {"frame_count": 300, "duration_secs": 10.0}
-        self.assertEqual(capbench.validated_video(json.dumps({"valid": True, "video_info": video}), 0), video)
-        with self.assertRaisesRegex(capbench.InvalidRun, "Missing content directory"):
-            capbench.validated_video(json.dumps({"valid": False, "errors": ["Missing content directory"]}), 0)
-        with self.assertRaises(capbench.InvalidRun):
-            capbench.validated_video("thread 'main' panicked", 101)
+        self.assertEqual(perfbench.validated_video(json.dumps({"valid": True, "video_info": video}), 0), video)
+        with self.assertRaisesRegex(perfbench.InvalidRun, "Missing content directory"):
+            perfbench.validated_video(json.dumps({"valid": False, "errors": ["Missing content directory"]}), 0)
+        with self.assertRaises(perfbench.InvalidRun):
+            perfbench.validated_video("thread 'main' panicked", 101)
 
     def test_runs_missing_a_metric_are_invalid(self):
-        better = capbench.BENCHES["decode-display"]["better"]
+        better = perfbench.BENCHES["decode-display"]["better"]
         complete = {key: 1.0 for key in better}
-        self.assertEqual(capbench.missing_metrics(better, complete), [])
+        self.assertEqual(perfbench.missing_metrics(better, complete), [])
         crashed = {"wall_s": 0.4, "cpu_s": 0.1, "peak_commit_mb": 40.0}
-        self.assertIn("sequential_fps", capbench.missing_metrics(better, crashed))
-        no_job = {key: 1.0 for key in better if key not in capbench.JOB_METRICS}
-        self.assertEqual(capbench.missing_metrics(better, no_job), [])
-        self.assertNotIn("delivered_fps", capbench.BENCHES["record-instant-30"]["better"])
-        self.assertIn("delivered_fps", capbench.BENCHES["record-studio-60"]["better"])
+        self.assertIn("sequential_fps", perfbench.missing_metrics(better, crashed))
+        no_job = {key: 1.0 for key in better if key not in perfbench.JOB_METRICS}
+        self.assertEqual(perfbench.missing_metrics(better, no_job), [])
+        self.assertNotIn("delivered_fps", perfbench.BENCHES["record-instant-30"]["better"])
+        self.assertIn("delivered_fps", perfbench.BENCHES["record-studio-60"]["better"])
 
     def test_variant_env_is_scoped_per_label(self):
-        env = capbench.parse_variant_env(["base", "t4"], ["t4:FRAMEEVER_EXP_DECODE_THREADS=4", "t4:X=a=b"])
+        env = perfbench.parse_variant_env(["base", "t4"], ["t4:FRAMEEVER_EXP_DECODE_THREADS=4", "t4:X=a=b"])
         self.assertEqual(env, {"base": {}, "t4": {"FRAMEEVER_EXP_DECODE_THREADS": "4", "X": "a=b"}})
         with self.assertRaises(SystemExit):
-            capbench.parse_variant_env(["base"], ["other:K=V"])
+            perfbench.parse_variant_env(["base"], ["other:K=V"])
 
     def test_job_accounts_child_process_cpu(self):
         if sys.platform != "win32":
             self.skipTest("job object accounting is Windows-only")
-        measured, lines = capbench.run_measured(
+        measured, lines = perfbench.run_measured(
             [sys.executable, "-c", "import subprocess,sys; subprocess.run([sys.executable,'-c','sum(range(3*10**7))']); print('done')"],
             timeout=60,
         )

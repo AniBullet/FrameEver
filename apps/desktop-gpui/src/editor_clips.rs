@@ -1979,7 +1979,7 @@ struct PreparedMp4Import {
     destination: ImportDestination,
     cancelled: Arc<AtomicBool>,
     directory: PendingImportDirectory,
-    _upload_lock: frameever_recording::upload_resume::UploadLock,
+    _project_lock: frameever_recording::project_lock::ProjectLock,
     _in_flight: crate::import::InFlightImport,
 }
 
@@ -2009,7 +2009,7 @@ impl PreparedMp4Import {
             return Err("Import cancelled".to_string());
         }
         let target = target.canonicalize().map_err(|error| error.to_string())?;
-        let upload_lock = frameever_recording::upload_resume::UploadLock::acquire(&target)
+        let project_lock = frameever_recording::project_lock::ProjectLock::acquire(&target)
             .map_err(|error| {
                 t!(
                     "Cannot import while this recording is in use: {error}",
@@ -2090,7 +2090,7 @@ impl PreparedMp4Import {
             destination: ImportDestination::Main,
             cancelled,
             directory,
-            _upload_lock: upload_lock,
+            _project_lock: project_lock,
             _in_flight: in_flight,
         })
     }
@@ -3833,7 +3833,6 @@ mod tests {
                 project_path: project.clone(),
                 platform: Some(frameever_project::Platform::default()),
                 pretty_name: "Existing project".to_string(),
-                sharing: None,
                 inner: RecordingMetaInner::Studio(Box::new(
                     StudioRecordingMeta::MultipleSegments {
                         inner: MultipleSegments {
@@ -3846,7 +3845,6 @@ mod tests {
                         },
                     },
                 )),
-                upload: None,
             }
             .save_for_project()
             .unwrap();

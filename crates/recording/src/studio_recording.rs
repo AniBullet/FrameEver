@@ -2486,8 +2486,6 @@ impl BoundedStoppedStudioMeta {
             || inner.segments.is_empty()
             || inner.segments.len() > MAX_PREPARING_SEGMENTS
             || inner.segments.capacity() > MAX_PREPARING_SEGMENTS * 2
-            || meta.sharing.is_some()
-            || meta.upload.is_some()
         {
             return None;
         }
@@ -3761,9 +3759,7 @@ fn persist_final_recording_meta(
         platform: Some(Platform::default()),
         project_path: recording_dir.to_path_buf(),
         pretty_name: recording_pretty_name(pretty_name),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(studio_meta.clone())),
-        upload: None,
     };
 
     recording_meta
@@ -3819,7 +3815,6 @@ fn write_in_progress_meta_for(
         platform: Some(Platform::default()),
         project_path: recording_dir.to_path_buf(),
         pretty_name: recording_pretty_name(pretty_name),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: Vec::new(),
@@ -3830,7 +3825,6 @@ fn write_in_progress_meta_for(
                 blank: false,
             },
         })),
-        upload: None,
     };
 
     meta.save_for_project()
@@ -7618,7 +7612,6 @@ mod clean_stop_receipt_tests {
             platform: Some(Platform::default()),
             project_path: PathBuf::from("synthetic.cap"),
             pretty_name: "Synthetic".to_string(),
-            sharing: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: vec![segment; segments],
@@ -7643,7 +7636,6 @@ mod clean_stop_receipt_tests {
                     blank: false,
                 },
             })),
-            upload: None,
         }
     }
 

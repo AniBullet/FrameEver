@@ -109,7 +109,6 @@ fn studio_project(dir: &Path) {
         platform: Some(Platform::Windows),
         project_path: dir.to_path_buf(),
         pretty_name: "Studio".into(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::SingleSegment {
             segment: SingleSegment {
                 display: VideoMeta {
@@ -123,7 +122,6 @@ fn studio_project(dir: &Path) {
                 cursor: None,
             },
         })),
-        upload: None,
     }
     .save_for_project()
     .unwrap();

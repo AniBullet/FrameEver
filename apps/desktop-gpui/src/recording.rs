@@ -1762,9 +1762,7 @@ fn persist_instant_meta(
             platform: Some(Platform::default()),
             project_path: completed.project_path.clone(),
             pretty_name,
-            sharing: None,
             inner: RecordingMetaInner::Instant(meta),
-            upload: None,
         };
         save_instant_metadata(&meta)?;
 
@@ -1786,11 +1784,9 @@ fn persist_in_progress_instant_meta(
             platform: Some(frameever_project::Platform::default()),
             project_path: project_path.to_path_buf(),
             pretty_name,
-            sharing: None,
             inner: frameever_project::RecordingMetaInner::Instant(
                 frameever_project::InstantRecordingMeta::InProgress { recording: true },
             ),
-            upload: None,
         };
         save_instant_metadata(&meta)?;
         Ok(())
@@ -3132,11 +3128,11 @@ mod tests {
     }
 
     #[test]
-    fn stopped_instant_metadata_preserves_recovery_and_upload_state() {
+    fn stopped_instant_metadata_drops_fields_older_versions_wrote() {
         let dir = temp_project("instant-stopped");
         std::fs::write(
             dir.join("recording-meta.json"),
-            r#"{"pretty_name":"Storage test","sharing":null,"recording":true,"upload":{"state":"Failed","error":"offline"}}"#,
+            r#"{"pretty_name":"Storage test","recording":true,"upload":{"state":"Failed","error":"offline"}}"#,
         )
         .unwrap();
         mark_instant_recording_stopped(&dir, &std::sync::Mutex::new(())).unwrap();
@@ -3147,17 +3143,15 @@ mod tests {
                 frameever_project::InstantRecordingMeta::InProgress { recording: false }
             )
         ));
-        assert!(matches!(
-            meta.upload,
-            Some(frameever_project::UploadMeta::Failed { error }) if error == "offline"
-        ));
+        let written = std::fs::read_to_string(dir.join("recording-meta.json")).unwrap();
+        assert!(!written.contains("upload"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn failed_instant_metadata_write_preserves_the_previous_recording_state() {
         let dir = temp_project("instant-metadata-write-failure");
-        let original = br#"{"pretty_name":"Storage test","sharing":null,"recording":true}"#;
+        let original = br#"{"pretty_name":"Storage test","recording":true}"#;
         let path = dir.join("recording-meta.json");
         std::fs::write(&path, original).unwrap();
 
@@ -4050,14 +4044,13 @@ mod failed_capture_tests {
 
     #[tokio::test]
     async fn startup_cleanup_error_retains_original_failure() {
-        let error =
-            finish_windows_startup_setup(Err::<(), _>(anyhow!("upload setup failed")), async {
-                Err(anyhow!("stop failed"))
-            })
-            .await
-            .unwrap_err();
+        let error = finish_windows_startup_setup(Err::<(), _>(anyhow!("setup failed")), async {
+            Err(anyhow!("stop failed"))
+        })
+        .await
+        .unwrap_err();
         let chain = format!("{error:#}");
-        assert!(chain.contains("upload setup failed"));
+        assert!(chain.contains("setup failed"));
         assert!(chain.contains("stop failed"));
     }
 

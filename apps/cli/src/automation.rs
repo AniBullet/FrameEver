@@ -407,9 +407,6 @@ fn recording_finished_context(
                 ctx = ctx.with_duration(duration);
             }
         }
-        if let Some(sharing) = meta.sharing {
-            ctx = ctx.with_share_link(sharing.link).with_share_id(sharing.id);
-        }
     }
     ctx
 }
@@ -516,7 +513,6 @@ mod tests {
             temp.path().join("recording-meta.json"),
             serde_json::to_vec(&serde_json::json!({
                 "pretty_name": "duration test",
-                "sharing": {"id": "example", "link": "https://example.test/s/example"},
                 "segments": [{"display": {"path": "display.mp4", "fps": 30}}]
             }))
             .unwrap(),
@@ -549,7 +545,6 @@ mod tests {
             .map(|(id, _)| id.as_str())
             .collect::<Vec<_>>();
         assert_eq!(ids, ["long-enough", "short-enough"]);
-        assert_eq!(ctx.share_id.as_deref(), Some("example"));
 
         let mut disabled = store.clone();
         for rule in &mut disabled.rules {

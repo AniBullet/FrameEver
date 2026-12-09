@@ -770,7 +770,7 @@ fn parse_tracks(
 
 async fn hold_project_for_reading(
     project_path: PathBuf,
-) -> Result<Option<frameever_recording::upload_resume::UploadLock>, String> {
+) -> Result<Option<frameever_recording::project_lock::ProjectLock>, String> {
     tokio::task::spawn_blocking(move || {
         crate::project::open_project(&project_path, crate::project::ProjectAccess::Read)
     })
@@ -795,7 +795,7 @@ async fn prepare_instant_output(project_path: PathBuf) -> Result<PathBuf, String
         if let Some(output) = completed_instant_output(&project_path)? {
             return Ok(output);
         }
-        let ownership = frameever_recording::upload_resume::UploadLock::acquire(&project_path).map_err(
+        let ownership = frameever_recording::project_lock::ProjectLock::acquire(&project_path).map_err(
             |error| {
                 format!(
                     "Instant output needs repair, but the recording is in use: {error}; local recording retained"
@@ -1330,12 +1330,10 @@ mod tests {
             project_path: project.path().to_path_buf(),
             platform: None,
             pretty_name: "Owned Instant fixture".into(),
-            sharing: None,
             inner: RecordingMetaInner::Instant(frameever_project::InstantRecordingMeta::Complete {
                 fps: 30,
                 sample_rate: None,
             }),
-            upload: None,
         }
         .save_for_project()
         .unwrap();
@@ -1360,13 +1358,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn completed_instant_export_is_read_only_while_upload_owns_the_project() {
+    async fn completed_instant_export_is_read_only_while_another_process_owns_the_project() {
         let project = playable_instant_project();
         std::fs::create_dir(project.path().join("content/audio")).unwrap();
         let output = project.path().join("content/output.mp4");
         let before = std::fs::read(&output).unwrap();
-        let _upload =
-            frameever_recording::upload_resume::UploadLock::acquire(project.path()).unwrap();
+        let _lock =
+            frameever_recording::project_lock::ProjectLock::acquire(project.path()).unwrap();
         assert_eq!(
             prepare_instant_output(project.path().to_path_buf())
                 .await
@@ -1541,14 +1539,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn instant_export_needing_repair_cannot_rewrite_an_owned_upload() {
+    async fn instant_export_needing_repair_cannot_rewrite_an_owned_project() {
         let project = playable_instant_project();
         std::fs::create_dir(project.path().join("content/audio")).unwrap();
         let output = project.path().join("content/output.mp4");
         std::fs::write(&output, b"broken media must remain available for repair").unwrap();
         let before = std::fs::read(&output).unwrap();
-        let _upload =
-            frameever_recording::upload_resume::UploadLock::acquire(project.path()).unwrap();
+        let _lock =
+            frameever_recording::project_lock::ProjectLock::acquire(project.path()).unwrap();
         let error = prepare_instant_output(project.path().to_path_buf())
             .await
             .unwrap_err();
@@ -1579,8 +1577,8 @@ mod tests {
                         .unwrap();
                 }
             }
-            let _upload =
-                frameever_recording::upload_resume::UploadLock::acquire(project.path()).unwrap();
+            let _lock =
+                frameever_recording::project_lock::ProjectLock::acquire(project.path()).unwrap();
             assert!(
                 prepare_instant_output(project.path().to_path_buf())
                     .await

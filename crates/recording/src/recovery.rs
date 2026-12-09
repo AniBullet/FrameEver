@@ -5227,8 +5227,6 @@ mod clean_studio_snapshot_tests {
             platform: None,
             project_path: project.to_path_buf(),
             pretty_name: "Snapshot finalization fixture".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: vec![MultipleSegment {
@@ -5369,8 +5367,6 @@ mod clean_studio_snapshot_tests {
             platform: None,
             project_path: project.to_path_buf(),
             pretty_name: "Audio only recovery fixture".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: Vec::new(),
@@ -7640,8 +7636,6 @@ mod transactional_recovery_tests {
             platform: None,
             project_path: project.clone(),
             pretty_name: "Interrupted publication".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: Vec::new(),
@@ -8343,8 +8337,6 @@ mod transactional_recovery_tests {
             platform: None,
             project_path: project.clone(),
             pretty_name: "Publication scan race".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: Vec::new(),

@@ -27,11 +27,6 @@
 		},
 		{
 			"rule": "cap-extension",
-			"files": "^apps/desktop-gpui/examples/export-audio-memory-benchmark\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
 			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -137,11 +132,6 @@
 		},
 		{
 			"rule": "cap-extension",
-			"files": "^crates/editor/PLAYBACK-FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
 			"files": "^crates/editor/src/completed_audio\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -158,11 +148,6 @@
 		{
 			"rule": "cap-extension",
 			"files": "^crates/editor/src/thumbnail\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/export/EXPORT-FINDINGS\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -197,11 +182,6 @@
 		},
 		{
 			"rule": "cap-extension",
-			"files": "^crates/recording/src/log_redaction\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
 			"files": "^crates/recording/src/recovery/preparing_canonical_probe\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -223,11 +203,6 @@
 		{
 			"rule": "cap-extension",
 			"files": "^crates/recording/src/track_heal\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^crates/recording/src/upload_resume\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -327,32 +302,12 @@
 		},
 		{
 			"rule": "cap-extension",
-			"files": "^scripts/capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
 			"files": "^scripts/fe\\.mjs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cap-extension",
 			"files": "^scripts/fe\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-extension",
-			"files": "^scripts/test-capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-file",
-			"files": "^scripts/capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^\\.config/hakari\\.toml$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -423,11 +378,6 @@
 		{
 			"rule": "cap-name",
 			"files": "^apps/desktop-gpui/examples/audio-readiness-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^apps/desktop-gpui/examples/export-audio-memory-benchmark\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -687,11 +637,6 @@
 		},
 		{
 			"rule": "cap-name",
-			"files": "^crates/editor/PLAYBACK-FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
 			"files": "^crates/editor/src/audio\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -733,11 +678,6 @@
 		{
 			"rule": "cap-name",
 			"files": "^crates/enc-ffmpeg/src/relocatable_source\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^crates/export/EXPORT-FINDINGS\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -922,11 +862,6 @@
 		},
 		{
 			"rule": "cap-name",
-			"files": "^crates/utils/src/log_upload\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
 			"files": "^crates/utils/src/operation_diagnostics\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1047,32 +982,12 @@
 		},
 		{
 			"rule": "cap-name",
-			"files": "^package\\.json$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
 			"files": "^scripts/build-gpui-binary\\.sh$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cap-name",
-			"files": "^scripts/capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
 			"files": "^scripts/fe\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/finalize-macos-packages\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/finalize-macos-packages\\.test\\.mjs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1088,11 +1003,6 @@
 		{
 			"rule": "cap-name",
 			"files": "^scripts/repo-invariants\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-name",
-			"files": "^scripts/setup\\.js$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1137,11 +1047,6 @@
 		},
 		{
 			"rule": "cap-upstream",
-			"files": "^apps/desktop-gpui/examples/export-audio-memory-benchmark\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
 			"files": "^apps/desktop-gpui/src/settings_window\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1167,17 +1072,7 @@
 		},
 		{
 			"rule": "cap-upstream",
-			"files": "^crates/editor/PLAYBACK-FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
 			"files": "^crates/enc-ffmpeg/src/mux/ogg\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
-			"files": "^crates/recording/src/log_redaction\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1232,11 +1127,6 @@
 		},
 		{
 			"rule": "cap-upstream",
-			"files": "^scripts/capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-upstream",
 			"files": "^scripts/fe\\.mjs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1287,11 +1177,6 @@
 		},
 		{
 			"rule": "cap-word",
-			"files": "^apps/cli/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
 			"files": "^apps/cli/src/selftest/mod\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1318,11 +1203,6 @@
 		{
 			"rule": "cap-word",
 			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^apps/desktop-gpui/examples/export-audio-memory-benchmark\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1552,11 +1432,6 @@
 		},
 		{
 			"rule": "cap-word",
-			"files": "^crates/editor/PLAYBACK-FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
 			"files": "^crates/enc-ffmpeg/src/mux/ogg\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1568,11 +1443,6 @@
 		{
 			"rule": "cap-word",
 			"files": "^crates/export/EXPORT-BENCHMARKS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^crates/export/EXPORT-FINDINGS\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1847,11 +1717,6 @@
 		},
 		{
 			"rule": "cap-word",
-			"files": "^docs/design/surfaces/agents\\.js$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
 			"files": "^docs/design/surfaces/area-picker\\.js$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1937,11 +1802,6 @@
 		},
 		{
 			"rule": "cap-word",
-			"files": "^scripts/capbench\\.py$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
 			"files": "^scripts/fe\\.mjs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -1952,22 +1812,12 @@
 		},
 		{
 			"rule": "cap-word",
-			"files": "^scripts/finalize-macos-packages\\.test\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
 			"files": "^scripts/repo-invariants\\.test\\.mjs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cap-word",
 			"files": "^scripts/run-gpui-build\\.mjs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cap-word",
-			"files": "^scripts/setup\\.js$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -1992,52 +1842,12 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^apps/cli/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/src/automation\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/src/export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/src/record\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/src/selftest/instant\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/cli/src/selftest/playback\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^apps/cli/tests/cli\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^apps/desktop-gpui/src/automation/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/editor_clips\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2052,47 +1862,12 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/i18n/zh_cn/settings\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/import\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/library\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/library/gif\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^apps/desktop-gpui/src/main_window\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-share",
 			"files": "^apps/desktop-gpui/src/platform\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/screenshot\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2117,32 +1892,12 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^apps/desktop-gpui/src/unused_media/tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/automation/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/automation/src/support\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^crates/automation/src/tests\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-share",
 			"files": "^crates/automation/src/types\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/converter/src/lib\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2157,102 +1912,7 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^crates/editor/src/completed_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/editor/src/preparing_preview/native_tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/export/examples/export-benchmark-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/export/examples/mov-export-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/export/src/audio_project\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/export/src/instant_gif\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/export/tests/long_video_export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^crates/project/src/meta\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/examples/real-device-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/log_redaction\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery/needs_remux_tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery/preparing_canonical_probe\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery/preparing_observer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery/preparing_projection\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/recovery/recording_lock\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/studio_recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/src/track_heal\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/recording/tests/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/rendering/examples/background-benchmark\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2262,57 +1922,7 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^crates/rendering/src/layers/animated_gradient\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/rendering/src/layers/captions\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/rendering/src/layers/keyboard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/src/fixture\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/src/pipeline\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/tests/chaos_support/fragments\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/tests/chaos_support/project\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/tests/edits/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^crates/verify/tests/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^docs/adr/0002-local-only-no-cloud\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^docs/copy-style\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2327,22 +1937,12 @@
 		},
 		{
 			"rule": "cloud-share",
-			"files": "^docs/i18n\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
 			"files": "^docs/upstream-sync/0\\.6\\.1\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-share",
 			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-share",
-			"files": "^scripts/setup-updater-signing\\.sh$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2367,11 +1967,6 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^apps/cli/README\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^apps/cli/skill/frameever/SKILL\\.md$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -2388,26 +1983,6 @@
 		{
 			"rule": "cloud-upload",
 			"files": "^apps/cli/src/export\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/project\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/record\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/selftest/instant\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/cli/src/selftest/playback\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2432,22 +2007,12 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/converter/tests/wizard\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/examples/camera-preview-convert-benchmark\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/patches/gpui-pre-windows\\.patch$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/app_windows\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2467,16 +2032,6 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/editor_clips\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/src/editor_export\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -2488,11 +2043,6 @@
 		{
 			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/src/i18n/zh_cn/onboarding\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/import\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2517,11 +2067,6 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/screenshot\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/src/screenshot_editor\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -2532,17 +2077,7 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/settings_window/catalog\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^apps/desktop-gpui/src/store\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^apps/desktop-gpui/src/updates\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2557,26 +2092,6 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/converter/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/converter/tests/convert\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/editor/PLAYBACK-FINDINGS\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/editor/src/completed_audio\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/enc-ffmpeg/src/video/h264\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
@@ -2587,32 +2102,12 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/export/src/audio_project\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/project/src/meta\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/recording/examples/real-device-test-runner\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/recording/src/diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/log_redaction\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2627,82 +2122,7 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/recording/src/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/recovery/needs_remux_tests\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/recovery/preparing_observer\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/recovery/preparing_projection\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/recovery/recording_lock\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/studio_recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/track_heal\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/upload_preparation\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/upload_resume\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/src/upload_verification\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/tests/instant_mode_scenarios\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/tests/recovery\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/recording/tests/segmented_pipeline\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/render-farm/src/main\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/examples/background-benchmark\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/animated_gradient\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2722,22 +2142,12 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/captions\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/rendering/src/layers/display\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-upload",
 			"files": "^crates/rendering/src/layers/image\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/rendering/src/layers/keyboard\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2752,52 +2162,12 @@
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/utils/src/lib\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/utils/src/log_upload\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/utils/src/operation_diagnostics\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^crates/verify-expect/src/lib\\.rs$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
 			"rule": "cloud-upload",
-			"files": "^crates/verify/src/fixture\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/verify/src/pipeline\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/verify/tests/edits/mod\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^crates/verify/tests/recording\\.rs$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
 			"files": "^docs/adr/0002-local-only-no-cloud\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^docs/design/surfaces/agents\\.js$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		},
 		{
@@ -2833,16 +2203,6 @@
 		{
 			"rule": "cloud-upload",
 			"files": "^docs/upstream-sync/handoff-until-2026-11-20\\.md$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^scripts/verify/guards\\.toml$",
-			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
-		},
-		{
-			"rule": "cloud-upload",
-			"files": "^scripts/verify/plan\\.py$",
 			"reason": "Inventory of 2026-12-09, removed or reworded by #291"
 		}
 	]

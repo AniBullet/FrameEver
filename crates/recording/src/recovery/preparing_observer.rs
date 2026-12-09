@@ -471,7 +471,6 @@ mod tests {
             platform: Some(Platform::default()),
             project_path: path.to_path_buf(),
             pretty_name: "Preparing observer fixture".to_string(),
-            sharing: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: vec![segment()],
@@ -482,7 +481,6 @@ mod tests {
                     blank: false,
                 },
             })),
-            upload: None,
         };
         let RecordingMetaInner::Studio(studio) = &metadata.inner else {
             unreachable!();

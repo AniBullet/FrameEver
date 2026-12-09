@@ -127,7 +127,6 @@ async fn record(dir: &Path) -> anyhow::Result<()> {
     let meta = json!({
         "platform": "MacOS",
         "pretty_name": "chaos-fragments",
-        "sharing": null,
         "segments": [{
             "display": { "path": "content/segments/segment-0/display.mp4", "fps": FPS, "start_time": 0.0 },
             "mic": { "path": "content/segments/segment-0/audio-input.m4a", "start_time": 0.0 }

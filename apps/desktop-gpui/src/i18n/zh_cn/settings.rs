@@ -446,7 +446,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Duration at least (seconds)", "时长至少（秒）"),
     ("Duration at most (seconds)", "时长至多（秒）"),
     ("Window title contains", "窗口标题包含"),
-    ("Organization is", "组织为"),
     ("{trigger} → no actions yet", "{trigger} → 暂无操作"),
     ("{trigger} automation", "{trigger}自动化"),
     (
@@ -540,10 +539,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     (
         "This action has no effect for the selected trigger.",
         "对所选触发条件而言，此操作不起作用。",
-    ),
-    (
-        "Organizations were removed, so this condition never matches. Remove it.",
-        "组织功能已移除，此条件永远不会满足。请删除它。",
     ),
     ("Source", "来源"),
     ("Browse", "浏览"),

@@ -27,7 +27,7 @@ use frameever_project::{
     InstantRecordingMeta, RecordingMeta, RecordingMetaInner, StudioRecordingMeta,
     StudioRecordingStatus,
 };
-use frameever_recording::{recovery::RecoveryManager, upload_resume::UploadLock};
+use frameever_recording::{project_lock::ProjectLock, recovery::RecoveryManager};
 use frameever_utils::storage::{
     self, ExportRecord, ProjectKind, Storage, StorageSettings, is_project, last_export_folder,
     last_export_folder_entry,
@@ -923,7 +923,7 @@ fn recover_incomplete_recording_in(
     let meta = RecordingMeta::load_for_project(&canonical_path)
         .map_err(|error| t!("Failed to load recording metadata: {error}", error = error))?;
     if matches!(meta.inner, RecordingMetaInner::Instant(_)) {
-        let _upload_lock = UploadLock::acquire(&canonical_path).map_err(|error| {
+        let _project_lock = ProjectLock::acquire(&canonical_path).map_err(|error| {
             t!(
                 "Could not lock the instant recording for recovery: {error}",
                 error = error
@@ -2423,9 +2423,8 @@ mod tests {
             .unwrap();
         }
 
-        let instant_meta = |name: &str| {
-            format!(r#"{{"pretty_name":"{name}","sharing":null,"fps":30,"sample_rate":48000}}"#)
-        };
+        let instant_meta =
+            |name: &str| format!(r#"{{"pretty_name":"{name}","fps":30,"sample_rate":48000}}"#);
         let instant = write_bundle(&recordings, "Instant", &instant_meta("Instant"));
         std::fs::create_dir_all(instant.join("content")).unwrap();
         std::fs::write(instant_output_path(&instant), b"current").unwrap();
@@ -2529,7 +2528,7 @@ mod tests {
         std::fs::write(
             bundle.join("recording-meta.json"),
             format!(
-                r#"{{"pretty_name":"{name}","sharing":null,"segments":[{}]}}"#,
+                r#"{{"pretty_name":"{name}","segments":[{}]}}"#,
                 segments.join(",")
             ),
         )
@@ -2542,7 +2541,7 @@ mod tests {
         std::fs::create_dir_all(&bundle).unwrap();
         std::fs::write(
             bundle.join("recording-meta.json"),
-            format!(r#"{{"pretty_name":"{name}","sharing":null,"fps":0}}"#),
+            format!(r#"{{"pretty_name":"{name}","fps":0}}"#),
         )
         .unwrap();
         // The scan finds the preview by extension, not by name.
@@ -2798,7 +2797,7 @@ mod tests {
         std::fs::create_dir_all(&bundle).unwrap();
         std::fs::write(
             bundle.join("recording-meta.json"),
-            r#"{"pretty_name":"voice","sharing":null,"segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30},"mic":{"path":"content/segments/segment-0/audio-input.ogg"}}],"audioOnly":true}"#,
+            r#"{"pretty_name":"voice","segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30},"mic":{"path":"content/segments/segment-0/audio-input.ogg"}}],"audioOnly":true}"#,
         )
         .unwrap();
         write_studio_bundle(&root, "video", 1);
@@ -2944,7 +2943,7 @@ mod tests {
         write_bundle(
             &active,
             "instant",
-            r#"{"pretty_name":"Instant","sharing":null,"fps":30,"sample_rate":48000}"#,
+            r#"{"pretty_name":"Instant","fps":30,"sample_rate":48000}"#,
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         std::fs::create_dir_all(archived.join("missing-meta")).unwrap();
@@ -3055,21 +3054,21 @@ mod tests {
             &recordings,
             "studio-multi",
             &format!(
-                r#"{{"pretty_name":"Studio multi","sharing":{{"id":"abc","link":"https://example.com/s/abc"}},"segments":[{segment},{segment},{segment}]}}"#
+                r#"{{"pretty_name":"Studio multi","segments":[{segment},{segment},{segment}]}}"#
             ),
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         write_bundle(
             &recordings,
             "studio-single",
-            r#"{"pretty_name":"Studio single","sharing":null,"display":{"path":"content/display.mp4","fps":30}}"#,
+            r#"{"pretty_name":"Studio single","display":{"path":"content/display.mp4","fps":30}}"#,
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         write_bundle(
             &recordings,
             "studio-failed",
             &format!(
-                r#"{{"pretty_name":"Studio failed","sharing":null,"segments":[{segment}],"status":{{"status":"Failed","error":"encoder died"}}}}"#
+                r#"{{"pretty_name":"Studio failed","segments":[{segment}],"status":{{"status":"Failed","error":"encoder died"}}}}"#
             ),
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
@@ -3077,26 +3076,26 @@ mod tests {
             &recordings,
             "studio-remux",
             &format!(
-                r#"{{"pretty_name":"Studio remux","sharing":null,"segments":[{segment}],"status":{{"status":"NeedsRemux"}}}}"#
+                r#"{{"pretty_name":"Studio remux","segments":[{segment}],"status":{{"status":"NeedsRemux"}}}}"#
             ),
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         write_bundle(
             &recordings,
             "instant-complete",
-            r#"{"pretty_name":"Instant complete","sharing":null,"fps":30,"sample_rate":48000}"#,
+            r#"{"pretty_name":"Instant complete","fps":30,"sample_rate":48000}"#,
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         write_bundle(
             &recordings,
             "instant-progress",
-            r#"{"pretty_name":"Instant in progress","sharing":null,"recording":true}"#,
+            r#"{"pretty_name":"Instant in progress","recording":true}"#,
         );
         std::thread::sleep(std::time::Duration::from_millis(6));
         write_bundle(
             &recordings,
             "instant-failed",
-            r#"{"pretty_name":"Instant failed","sharing":null,"error":"upload died"}"#,
+            r#"{"pretty_name":"Instant failed","error":"encoder died"}"#,
         );
         // Corrupt bundles are skipped in silence, exactly as `if let Ok` does.
         std::fs::create_dir_all(recordings.join("empty-dir")).unwrap();
@@ -3183,7 +3182,7 @@ mod tests {
         assert_eq!(
             by_name("Instant failed").status,
             RecordingStatus::Failed {
-                error: "upload died".to_string()
+                error: "encoder died".to_string()
             }
         );
 
@@ -3201,7 +3200,7 @@ mod tests {
             recordings,
             name,
             &format!(
-                r#"{{"pretty_name":"{pretty_name}","sharing":null,"segments":[],"status":{{"status":"{status}"}}}}"#
+                r#"{{"pretty_name":"{pretty_name}","segments":[],"status":{{"status":"{status}"}}}}"#
             ),
         );
         if fragments {
@@ -3379,9 +3378,7 @@ mod tests {
                 let bundle = write_bundle(
                     &recordings_dir,
                     &name,
-                    &format!(
-                        r#"{{"pretty_name":"{pretty}","sharing":null,"fps":30,"sample_rate":48000}}"#
-                    ),
+                    &format!(r#"{{"pretty_name":"{pretty}","fps":30,"sample_rate":48000}}"#),
                 );
                 let output = instant_output_path(&bundle);
                 std::fs::create_dir_all(output.parent().unwrap()).unwrap();
@@ -3483,7 +3480,7 @@ mod tests {
         let root = temp_dir("recovery-failed-scan");
         let recordings = root.join("recordings");
         std::fs::create_dir_all(&recordings).unwrap();
-        let failed_meta = r#"{"pretty_name":"FrameEver 2026-11-03 at 15.51.00","sharing":null,"segments":[],"status":{"status":"Failed","error":"stop_pipeline: display: Task capture-video failed: Capture setup cancelled"}}"#;
+        let failed_meta = r#"{"pretty_name":"FrameEver 2026-11-03 at 15.51.00","segments":[],"status":{"status":"Failed","error":"stop_pipeline: display: Task capture-video failed: Capture setup cancelled"}}"#;
         let failed = write_incomplete_bundle(
             &recordings,
             "failed",
@@ -3703,7 +3700,7 @@ mod tests {
         let bundle = write_bundle(
             recordings,
             name,
-            r#"{"pretty_name":"FrameEver 2026-11-10 at 09.00.00","sharing":null,"segments":[{"display":{"path":"content/segments/segment-0/display","fps":30}}],"status":{"status":"NeedsRemux"}}"#,
+            r#"{"pretty_name":"FrameEver 2026-11-10 at 09.00.00","segments":[{"display":{"path":"content/segments/segment-0/display","fps":30}}],"status":{"status":"NeedsRemux"}}"#,
         );
         let display = bundle.join("content/segments/segment-0/display");
         std::fs::create_dir_all(&display).unwrap();
@@ -3825,7 +3822,6 @@ mod tests {
             let root = temp_dir("instant-storage-recovery");
             let metadata = serde_json::json!({
                 "pretty_name": "Custom instant recording",
-                "sharing": null,
                 "recording": recording,
             })
             .to_string();
@@ -3864,7 +3860,6 @@ mod tests {
         let root = temp_dir("still-saving-recovery");
         let metadata = serde_json::json!({
             "pretty_name": "Custom instant recording",
-            "sharing": null,
             "recording": false,
         })
         .to_string();
@@ -3889,7 +3884,6 @@ mod tests {
         let root = temp_dir("recording-elsewhere");
         let metadata = serde_json::json!({
             "pretty_name": "Custom instant recording",
-            "sharing": null,
             "recording": false,
         })
         .to_string();
@@ -3924,7 +3918,6 @@ mod tests {
         let root = temp_dir("instant-partial-recovery");
         let metadata = serde_json::json!({
             "pretty_name": "Custom instant recording",
-            "sharing": null,
             "recording": false,
         })
         .to_string();
@@ -3966,7 +3959,7 @@ mod tests {
     }
 
     #[test]
-    fn instant_recovery_preserves_live_recording_while_its_upload_lock_is_held() {
+    fn instant_recovery_preserves_live_recording_while_its_project_lock_is_held() {
         fn snapshot(directory: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
             let mut entries = std::collections::BTreeMap::new();
             let mut pending = vec![directory.to_path_buf()];
@@ -3994,7 +3987,6 @@ mod tests {
         let recordings = root.join("recordings");
         let metadata = serde_json::json!({
             "pretty_name": "Live instant recording",
-            "sharing": null,
             "recording": true,
         })
         .to_string();
@@ -4019,13 +4011,13 @@ mod tests {
             std::fs::write(path, contents).unwrap();
         }
         let before = snapshot(&bundle);
-        let owner = UploadLock::acquire(&bundle).unwrap();
+        let owner = ProjectLock::acquire(&bundle).unwrap();
 
         let result = recover_incomplete_recording_in(std::slice::from_ref(&recordings), &bundle);
 
         assert_eq!(
             result,
-            Err("Could not lock the instant recording for recovery: Another upload owns this recording".to_string())
+            Err("Could not lock the instant recording for recovery: Another process has this recording open".to_string())
         );
         assert_eq!(snapshot(&bundle), before);
         assert!(matches!(

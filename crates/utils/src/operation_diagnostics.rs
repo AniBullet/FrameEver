@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn killed_process_leaves_context_in_the_upload() {
+    fn killed_process_leaves_context_in_the_report() {
         let dir = tempfile::tempdir().unwrap();
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -624,7 +624,7 @@ mod tests {
         let mut child = ChildGuard(child);
         let started = Instant::now();
         loop {
-            let bundle = crate::log_upload::collect(dir.path(), "cap-test.log");
+            let bundle = crate::log_bundle::collect(dir.path(), "frameever-test.log");
             if bundle.text.contains("waiting_for_encoder") {
                 break;
             }
@@ -636,7 +636,7 @@ mod tests {
         }
         child.0.kill().unwrap();
         child.0.wait().unwrap();
-        let bundle = crate::log_upload::collect(dir.path(), "cap-test.log");
+        let bundle = crate::log_bundle::collect(dir.path(), "frameever-test.log");
         let records: Vec<serde_json::Value> = bundle
             .text
             .lines()
@@ -696,7 +696,7 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let bundle = crate::log_upload::collect(dir.path(), "cap-test.log");
+        let bundle = crate::log_bundle::collect(dir.path(), "frameever-test.log");
         let records: Vec<serde_json::Value> = bundle
             .text
             .lines()
@@ -724,7 +724,7 @@ mod tests {
         let writer = std::sync::Mutex::new(crate::diagnostic_writer::DiagnosticWriter::new(
             std::io::sink(),
             Path::new(&directory),
-            "cap-test.log",
+            "frameever-test.log",
         ));
         install_sink(
             AppInfo {

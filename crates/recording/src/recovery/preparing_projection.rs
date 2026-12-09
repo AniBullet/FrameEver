@@ -865,7 +865,6 @@ mod tests {
                 platform: None,
                 project_path: directory.path().to_path_buf(),
                 pretty_name: "Preparing projection".into(),
-                sharing: None,
                 inner: RecordingMetaInner::Studio(Box::new(
                     StudioRecordingMeta::MultipleSegments {
                         inner: MultipleSegments {
@@ -878,7 +877,6 @@ mod tests {
                         },
                     },
                 )),
-                upload: None,
             };
             let configuration = ProjectConfiguration {
                 timeline: Some(

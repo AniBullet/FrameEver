@@ -77,14 +77,6 @@ pub struct AudioGapSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct SharingMeta {
-    pub id: String,
-    pub link: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_hash: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub enum Platform {
     MacOS,
     Windows,
@@ -108,50 +100,8 @@ pub struct RecordingMeta {
     #[serde(skip_serializing, default)]
     pub project_path: PathBuf,
     pub pretty_name: String,
-    #[serde(default)]
-    pub sharing: Option<SharingMeta>,
     #[serde(flatten)]
     pub inner: RecordingMetaInner,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upload: Option<UploadMeta>,
-}
-
-#[derive(Deserialize, Serialize, Clone, Type, Debug)]
-pub struct S3UploadMeta {
-    pub id: String,
-}
-
-#[derive(Clone, Serialize, Deserialize, specta::Type, Debug)]
-pub struct VideoUploadInfo {
-    pub id: String,
-    pub link: String,
-    pub config: S3UploadMeta,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(tag = "state")]
-pub enum UploadMeta {
-    MultipartUpload {
-        video_id: String,
-        file_path: PathBuf,
-        pre_created_video: VideoUploadInfo,
-        recording_dir: PathBuf,
-    },
-    SinglePartUpload {
-        video_id: String,
-        recording_dir: PathBuf,
-        file_path: PathBuf,
-        screenshot_path: PathBuf,
-    },
-    SegmentUpload {
-        video_id: String,
-        pre_created_video: VideoUploadInfo,
-        recording_dir: PathBuf,
-    },
-    Failed {
-        error: String,
-    },
-    Complete,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -999,7 +949,7 @@ mod metadata_save_tests {
     use super::*;
     use std::io::Read;
 
-    const LEGACY_METADATA: &str = r#"{"platform":"MacOS","pretty_name":"Cap 0.5.9 recording","sharing":null,"segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30,"start_time":0.0}}],"cursors":{},"status":{"status":"NeedsRemux"}}"#;
+    const LEGACY_METADATA: &str = r#"{"platform":"MacOS","pretty_name":"Cap 0.5.9 recording","segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30,"start_time":0.0}}],"cursors":{},"status":{"status":"NeedsRemux"}}"#;
 
     fn recording(project: &Path) -> RecordingMeta {
         let mut meta: RecordingMeta = serde_json::from_str(LEGACY_METADATA).unwrap();
@@ -1324,7 +1274,6 @@ mod test {
         test_meta_deserialize(
             r#"{
 						  "pretty_name": "Cap 2024-11-15 at 16.35.36",
-						  "sharing": null,
 						  "display": {
 						    "path": "content/display.mp4"
 						  },
@@ -1343,7 +1292,6 @@ mod test {
         test_meta_deserialize(
             r#"{
 	          "pretty_name": "Cap 2024-11-26 at 22.16.36",
-	          "sharing": null,
 	          "display": {
 	            "path": "content/display.mp4"
 	          },
@@ -1364,7 +1312,6 @@ mod test {
         test_meta_deserialize(
             r#"{
               "pretty_name": "Cap 2024-11-26 at 22.29.30",
-              "sharing": null,
               "segments": [
                 {
                   "display": {
@@ -1390,7 +1337,6 @@ mod test {
         test_meta_deserialize(
             r#"{
 	          "pretty_name": "Cap 2024-11-26 at 22.32.26",
-	          "sharing": null,
 	          "segments": [
 	            {
 	              "display": {
@@ -1687,7 +1633,7 @@ mod ordinary_media_access_tests {
 
     fn legacy_optional_failure() -> (StudioRecordingMeta, serde_json::Value) {
         let recording: RecordingMeta = serde_json::from_str(
-            r#"{"platform":"MacOS","pretty_name":"Cap recording","sharing":null,"segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30,"start_time":0.0}}],"cursors":{},"status":{"status":"Complete"}}"#,
+            r#"{"platform":"MacOS","pretty_name":"Cap recording","segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30,"start_time":0.0}}],"cursors":{},"status":{"status":"Complete"}}"#,
         )
         .unwrap();
         let diagnostics = serde_json::json!({
@@ -1925,8 +1871,7 @@ mod cursor_shape_version_tests {
             .map(|version| format!(r#","cursorShapeVersion":{version}"#))
             .unwrap_or_default();
         let meta = format!(
-            r#"{{"platform":"MacOS","pretty_name":"Hover","sharing":null,
-            "segments":[{{"display":{{"path":"content/segments/segment-0/display.mp4","fps":60}},
+            r#"{{"platform":"MacOS","pretty_name":"Hover","segments":[{{"display":{{"path":"content/segments/segment-0/display.mp4","fps":60}},
             "cursor":"content/segments/segment-0/cursor.json"}}],
             "cursors":{{
               "0":{{"imagePath":"content/cursors/cursor_0.png","hotspot":{{"x":0.2,"y":0.1}},"shape":"MacOS|TahoeArrow"}},
@@ -2059,5 +2004,65 @@ mod blank_project_tests {
             serde_json::from_str(&studio_json(r#", "audioOnly": true"#)).unwrap();
         assert!(!studio(&meta).is_blank());
         assert!(studio(&meta).hides_display());
+    }
+}
+
+#[cfg(test)]
+mod legacy_field_tests {
+    use super::*;
+
+    #[test]
+    fn a_studio_recording_with_retired_sharing_and_upload_fields_still_loads() {
+        let meta: RecordingMeta = serde_json::from_str(
+            r#"{
+              "pretty_name": "Old recording",
+              "sharing": { "id": "abc", "link": "https://example.test/s/abc" },
+              "upload": { "state": "Failed", "error": "offline" },
+              "segments": [
+                { "display": { "path": "content/segments/segment-0/display.mp4", "fps": 30 } }
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(meta.pretty_name, "Old recording");
+        let RecordingMetaInner::Studio(studio) = &meta.inner else {
+            panic!("expected a studio recording");
+        };
+        let StudioRecordingMeta::MultipleSegments { inner } = studio.as_ref() else {
+            panic!("expected segments");
+        };
+        assert_eq!(inner.segments.len(), 1);
+    }
+
+    #[test]
+    fn an_instant_recording_with_retired_sharing_and_upload_fields_still_loads() {
+        let meta: RecordingMeta = serde_json::from_str(
+            r#"{
+              "pretty_name": "Old instant",
+              "sharing": null,
+              "upload": { "state": "Complete" },
+              "fps": 30,
+              "sample_rate": 48000
+            }"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            meta.inner,
+            RecordingMetaInner::Instant(InstantRecordingMeta::Complete {
+                fps: 30,
+                sample_rate: Some(48000)
+            })
+        ));
+    }
+
+    #[test]
+    fn saving_drops_the_retired_fields() {
+        let meta: RecordingMeta = serde_json::from_str(
+            r#"{"pretty_name":"Old","sharing":null,"upload":{"state":"Complete"},"fps":30,"sample_rate":null}"#,
+        )
+        .unwrap();
+        let written = serde_json::to_string(&meta).unwrap();
+        assert!(!written.contains("sharing"));
+        assert!(!written.contains("upload"));
     }
 }

@@ -120,8 +120,6 @@ impl TestRecording {
             platform: None,
             project_path: project_path.to_path_buf(),
             pretty_name: "Test Recording".to_string(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: vec![MultipleSegment {
@@ -2334,8 +2332,6 @@ fn recovery_aligns_tracks_with_the_start_times_persisted_while_recording() {
         platform: None,
         project_path: recording.path().to_path_buf(),
         pretty_name: "Test Recording".to_string(),
-        sharing: None,
-        upload: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: Vec::new(),
@@ -2391,8 +2387,6 @@ fn recovery_keeps_the_camera_frame_rate_of_an_interrupted_recording() {
         platform: None,
         project_path: recording.path().to_path_buf(),
         pretty_name: "Test Recording".to_string(),
-        sharing: None,
-        upload: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: Vec::new(),
@@ -2492,7 +2486,8 @@ fn salvage_recovers_an_interrupted_recording_that_strict_recovery_refuses() {
         .join("content/segments/segment-0/display.mp4");
     assert!(probe_video_can_decode(&display_mp4).unwrap());
     assert!(
-        frameever_enc_ffmpeg::remux::get_media_duration(&display_mp4).unwrap() >= Duration::from_secs(4)
+        frameever_enc_ffmpeg::remux::get_media_duration(&display_mp4).unwrap()
+            >= Duration::from_secs(4)
     );
 
     let backup = std::fs::read_dir(recording.path())

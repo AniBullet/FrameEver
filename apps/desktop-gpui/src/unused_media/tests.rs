@@ -30,7 +30,6 @@ fn meta_json(segments: usize) -> Value {
     json!({
         "platform": "MacOS",
         "pretty_name": "Demo recording",
-        "sharing": null,
         "segments": (0..segments).map(segment_json).collect::<Vec<_>>(),
         "cursors": {},
         "status": { "status": "Complete" },
@@ -527,8 +526,7 @@ fn skip_for(meta: Value, config: Value) -> Skip {
 #[test]
 fn every_skip_condition_leaves_the_project_untouched() {
     let instant = json!({
-        "platform": "MacOS", "pretty_name": "Instant", "sharing": null,
-        "fps": 30, "sample_rate": null,
+        "platform": "MacOS", "pretty_name": "Instant", "fps": 30, "sample_rate": null,
     });
     let fixture = Fixture::with(meta_json(3), config_json());
     std::fs::write(
@@ -542,8 +540,7 @@ fn every_skip_condition_leaves_the_project_untouched() {
     );
 
     let single = json!({
-        "platform": "MacOS", "pretty_name": "Single", "sharing": null,
-        "display": { "path": "content/display.mp4", "fps": 30 },
+        "platform": "MacOS", "pretty_name": "Single", "display": { "path": "content/display.mp4", "fps": 30 },
     });
     let fixture = Fixture::with(meta_json(3), config_json());
     std::fs::write(

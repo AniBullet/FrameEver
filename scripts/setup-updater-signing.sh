@@ -179,11 +179,11 @@ if ! pnpm --dir apps/desktop-gpui exec tauri --version >/dev/null 2>&1; then
 fi
 step "Tauri CLI: $(pnpm --dir apps/desktop-gpui exec tauri --version)"
 until gh auth status >/dev/null 2>&1; do
-  warn "gh is not signed in."
+  warn "gh is not logged in."
   step "In another terminal run: gh auth login"
-  pause "Press Enter once gh is signed in"
+  pause "Press Enter once gh is logged in"
 done
-step "gh is signed in; secrets go to $REPO"
+step "gh is logged in; secrets go to $REPO"
 pause
 
 stage "Choose the key password"

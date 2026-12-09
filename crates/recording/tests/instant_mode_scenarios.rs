@@ -1424,25 +1424,25 @@ fn recording_health_serialization_roundtrip() {
 }
 
 #[test]
-fn recording_health_uploadable_check() {
-    assert!(RecordingHealth::Healthy.is_uploadable());
+fn recording_health_usable_check() {
+    assert!(RecordingHealth::Healthy.is_usable());
     assert!(
         RecordingHealth::Repaired {
             original_issue: "fixed".to_string()
         }
-        .is_uploadable()
+        .is_usable()
     );
     assert!(
         RecordingHealth::Degraded {
             issues: vec!["minor".to_string()]
         }
-        .is_uploadable()
+        .is_usable()
     );
     assert!(
         !RecordingHealth::Damaged {
             reason: "broken".to_string()
         }
-        .is_uploadable()
+        .is_usable()
     );
 }
 
@@ -1709,7 +1709,7 @@ fn concurrent_video_audio_encoding_interleaved() {
 }
 
 #[test]
-fn upload_manifest_can_be_reconstructed_from_events() {
+fn segment_manifest_can_be_reconstructed_from_events() {
     common::init();
 
     let temp = TempDir::new().unwrap();
@@ -1778,18 +1778,18 @@ fn upload_manifest_can_be_reconstructed_from_events() {
     assert!(!video_segments.is_empty());
     assert!(!audio_segments.is_empty());
 
-    let upload_manifest = serde_json::json!({
+    let segment_manifest = serde_json::json!({
         "version": 2,
-        "video_init_uploaded": video_init,
-        "audio_init_uploaded": audio_init,
+        "video_init_seen": video_init,
+        "audio_init_seen": audio_init,
         "video_segments": video_segments.keys().count(),
         "audio_segments": audio_segments.keys().count(),
         "is_complete": true,
     });
 
-    assert!(upload_manifest["is_complete"].as_bool().unwrap());
-    assert!(upload_manifest["video_segments"].as_u64().unwrap() > 0);
-    assert!(upload_manifest["audio_segments"].as_u64().unwrap() > 0);
+    assert!(segment_manifest["is_complete"].as_bool().unwrap());
+    assert!(segment_manifest["video_segments"].as_u64().unwrap() > 0);
+    assert!(segment_manifest["audio_segments"].as_u64().unwrap() > 0);
 }
 
 #[test]
@@ -2108,8 +2108,8 @@ fn full_instant_pipeline_end_to_end_with_validation() {
 
     let validation = validate_instant_recording(&output, Duration::from_secs(5));
     assert!(
-        validation.health.is_uploadable(),
-        "Full pipeline output should be uploadable, got {:?}",
+        validation.health.is_usable(),
+        "Full pipeline output should be usable, got {:?}",
         validation.health
     );
     assert!(validation.output_duration.is_some());
@@ -2371,7 +2371,7 @@ fn output_file_has_correct_codec() {
 }
 
 #[test]
-fn pause_resume_full_pipeline_excises_pause_and_stays_uploadable() {
+fn pause_resume_full_pipeline_excises_pause_and_stays_usable() {
     common::init();
 
     let temp = TempDir::new().unwrap();
@@ -2498,14 +2498,14 @@ fn pause_resume_full_pipeline_excises_pause_and_stays_uploadable() {
 
     let validation = validate_instant_recording(&merged, Duration::from_secs(2));
     assert!(
-        validation.health.is_uploadable(),
-        "paused-and-resumed instant recording must stay uploadable, got {:?}",
+        validation.health.is_usable(),
+        "paused-and-resumed instant recording must stay usable, got {:?}",
         validation.health
     );
 }
 
 #[test]
-fn stall_recovery_burst_full_pipeline_stays_uploadable() {
+fn stall_recovery_burst_full_pipeline_stays_usable() {
     common::init();
 
     let temp = TempDir::new().unwrap();
@@ -2625,8 +2625,8 @@ fn stall_recovery_burst_full_pipeline_stays_uploadable() {
 
     let validation = validate_instant_recording(&merged, total_capture);
     assert!(
-        validation.health.is_uploadable(),
-        "stall-recovery burst recording must stay uploadable, got {:?}",
+        validation.health.is_usable(),
+        "stall-recovery burst recording must stay usable, got {:?}",
         validation.health
     );
 }

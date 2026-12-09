@@ -312,7 +312,7 @@ mod tests {
         std::fs::create_dir_all(project.join("content")).unwrap();
         std::fs::write(
             project.join("recording-meta.json"),
-            r#"{"pretty_name":"Instant","sharing":null,"fps":30,"sample_rate":48000}"#,
+            r#"{"pretty_name":"Instant","fps":30,"sample_rate":48000}"#,
         )
         .unwrap();
         let info = VideoInfo {

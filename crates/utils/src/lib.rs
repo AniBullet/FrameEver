@@ -14,7 +14,7 @@ pub mod diagnostic_writer;
 pub mod disk_space;
 pub mod export_resources;
 pub mod local_captions;
-pub mod log_upload;
+pub mod log_bundle;
 #[cfg(target_os = "macos")]
 pub mod macos_qos;
 pub mod operation_diagnostics;

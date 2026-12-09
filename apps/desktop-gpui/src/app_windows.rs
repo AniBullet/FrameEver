@@ -5746,7 +5746,7 @@ fn start_unused_media_cleanup(
         .name("unused-media".into())
         .spawn(move || {
             let started = std::time::Instant::now();
-            let outcome = match frameever_recording::upload_resume::UploadLock::acquire(&project) {
+            let outcome = match frameever_recording::project_lock::ProjectLock::acquire(&project) {
                 Ok(_lock) => crate::unused_media::run(&project, &request),
                 Err(error) => Err(format!("project in use: {error}")),
             };
@@ -5877,7 +5877,7 @@ pub(crate) fn request_editor_deletion(
         }
         let prepared = cx.update(|cx| {
             editor_deletion_allowed(&key, handle, cx)?;
-            let ownership = frameever_recording::upload_resume::UploadLock::acquire(&key)
+            let ownership = frameever_recording::project_lock::ProjectLock::acquire(&key)
                 .map_err(|error| t!("This recording is still in use. Finish or cancel what is using it and try again: {error}", error = error))?;
             let windows = cx.global_mut::<AppWindows>();
             windows.deleting_editors.begin(key.clone());

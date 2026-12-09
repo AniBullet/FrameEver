@@ -396,7 +396,7 @@ fn project_config_set_waits_while_the_app_cleans_the_project() {
     write_single_segment_meta(&project);
     std::fs::write(project.join("project-config.json"), b"{}").unwrap();
 
-    let cleanup = frameever_recording::upload_resume::UploadLock::acquire(&project).unwrap();
+    let cleanup = frameever_recording::project_lock::ProjectLock::acquire(&project).unwrap();
     let mut config_set = frameever()
         .args([
             "project",
@@ -457,7 +457,6 @@ fn project_validate_rejects_in_progress_zero_segment_studio_project() {
     let meta = serde_json::json!({
         "platform": "Linux",
         "pretty_name": "Broken Linux Recording",
-        "sharing": null,
         "segments": [],
         "status": { "status": "InProgress" }
     });

@@ -79,7 +79,7 @@ mod tests {
         std::fs::create_dir_all(project.join("content")).unwrap();
         std::fs::write(
             project.join("recording-meta.json"),
-            format!(r#"{{"pretty_name":"{name}","sharing":null,"fps":30,"sample_rate":48000}}"#),
+            format!(r#"{{"pretty_name":"{name}","fps":30,"sample_rate":48000}}"#),
         )
         .unwrap();
         let info = frameever_media_info::VideoInfo {
@@ -188,11 +188,11 @@ mod tests {
         for (project, meta) in [
             (
                 &lost,
-                r#"{"pretty_name":"Lost","sharing":null,"fps":30,"sample_rate":48000}"#,
+                r#"{"pretty_name":"Lost","fps":30,"sample_rate":48000}"#,
             ),
             (
                 &studio,
-                r#"{"pretty_name":"Studio","sharing":null,"segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30}}]}"#,
+                r#"{"pretty_name":"Studio","segments":[{"display":{"path":"content/segments/segment-0/display.mp4","fps":30}}]}"#,
             ),
         ] {
             std::fs::create_dir_all(project).unwrap();

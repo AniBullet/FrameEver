@@ -551,8 +551,6 @@ mod tests {
             platform: None,
             project_path: project.clone(),
             pretty_name: name.into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: Vec::new(),

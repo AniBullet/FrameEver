@@ -167,8 +167,6 @@ pub(crate) mod tests {
             platform: None,
             project_path: "fixture.cap".into(),
             pretty_name: "Audio handoff fixture".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: (0..2)

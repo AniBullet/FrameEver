@@ -721,12 +721,10 @@ fn instant_meta(project: &Path, name: &str) -> RecordingMeta {
         platform: Some(Platform::default()),
         project_path: project.to_path_buf(),
         pretty_name: name.to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Instant(InstantRecordingMeta::Complete {
             fps: UNKNOWN_INSTANT_FPS,
             sample_rate: None,
         }),
-        upload: None,
     }
 }
 
@@ -735,7 +733,6 @@ fn screenshot_meta(project: &Path, name: &str) -> RecordingMeta {
         platform: Some(Platform::default()),
         project_path: project.to_path_buf(),
         pretty_name: name.to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::SingleSegment {
             segment: SingleSegment {
                 display: VideoMeta {
@@ -749,7 +746,6 @@ fn screenshot_meta(project: &Path, name: &str) -> RecordingMeta {
                 cursor: None,
             },
         })),
-        upload: None,
     }
 }
 

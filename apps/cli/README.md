@@ -77,8 +77,7 @@ A `--timeout` replaces both waits and ends the recording process when it runs ou
 | `FRAMEEVER_AGENT_HOME`     | `agents`              | Folder used in place of the home folder for agent skills. |
 
 Run Command automations receive `FRAMEEVER_PROJECT_PATH`, `FRAMEEVER_IMAGE_PATH` and
-`FRAMEEVER_OUTPUT_PATH` when the trigger provides them. The older `CAP_*` names are no longer set;
-FrameEver Converter rewrites rules from Cap-aniBullet 2.x.
+`FRAMEEVER_OUTPUT_PATH` when the trigger provides them. FrameEver Converter brings rules over from older versions.
 
 ## Typical workflow
 
@@ -113,7 +112,6 @@ frameever export <path.ever> --output out.mp4 --json   # H.264 by default; --cod
 Rules made in Settings → Automations are shared with the desktop app, which runs them after the recordings,
 screenshots, imports and deletes it makes, and with the CLI, which runs them after `screenshot` and
 when a recording finishes. Save, export, reveal, open, run command, apply preset and delete run here (save never copies a file onto itself or a hard link to it, reveal selects the file in its folder, and duration conditions work for Studio recordings);
-clipboard, OCR, notification and open-editor actions need the desktop app and are skipped. Uploads and
-webhooks were removed in FrameEver. See the active rules with `frameever automations list --json`.
+clipboard, OCR, notification and open-editor actions need the desktop app and are skipped. See the active rules with `frameever automations list --json`.
 
 Run `frameever --help` or `frameever <command> --help` for every flag.

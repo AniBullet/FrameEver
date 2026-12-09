@@ -116,9 +116,7 @@ fn persist_meta(recording: &instant_recording::CompletedRecording) -> Result<(),
         platform: Some(Platform::default()),
         project_path: recording.project_path.clone(),
         pretty_name,
-        sharing: None,
         inner: RecordingMetaInner::Instant(meta),
-        upload: None,
     }
     .save_for_project()
     .map_err(|e| format!("failed to save instant recording meta: {e}"))?;

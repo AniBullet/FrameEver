@@ -80,7 +80,7 @@ export async function recompressUpdaterArchive(
 		);
 	}
 	const tools = withoutUpdaterSecrets(env);
-	const work = await mkdtemp(path.join(path.dirname(archive), ".cap-update-"));
+	const work = await mkdtemp(path.join(path.dirname(archive), ".frameever-update-"));
 	try {
 		const output = path.join(work, path.basename(archive));
 		await run(
@@ -156,7 +156,7 @@ export async function convertDiskImage(
 		);
 	}
 	const tools = withoutUpdaterSecrets(env);
-	const work = await mkdtemp(path.join(path.dirname(dmg), ".cap-dmg-"));
+	const work = await mkdtemp(path.join(path.dirname(dmg), ".frameever-dmg-"));
 	try {
 		const output = path.join(work, path.basename(dmg));
 		try {

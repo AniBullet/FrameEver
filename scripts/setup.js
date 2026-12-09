@@ -601,7 +601,7 @@ async function ensureMsvcVersion() {
 			`Visual Studio Installer not found at ${vswherePath}. ` +
 				`Install "Visual Studio 2022 Build Tools" ${MIN_MSVC_VERSION[0]}.${MIN_MSVC_VERSION[1]} ` +
 				`or newer with the "MSVC v143 - VS 2022 C++ x64/x86 build tools" component, ` +
-				`then re-run pnpm cap-setup.`,
+				`then re-run pnpm frameever-setup.`,
 		);
 	}
 
@@ -621,7 +621,7 @@ async function ensureMsvcVersion() {
 			`No Visual Studio 2022 installation with MSVC v143 was found. ` +
 				`Install "Visual Studio 2022 Build Tools" ${MIN_MSVC_VERSION[0]}.${MIN_MSVC_VERSION[1]} ` +
 				`or newer with the "MSVC v143 - VS 2022 C++ x64/x86 build tools" component, ` +
-				`then re-run pnpm cap-setup.`,
+				`then re-run pnpm frameever-setup.`,
 		);
 	}
 
@@ -634,12 +634,12 @@ async function ensureMsvcVersion() {
 	if (!isAtLeast) {
 		throw new Error(
 			`Visual Studio 2022 Build Tools ${major}.${minor} is too old (full: ${raw}).\n` +
-				`Cap requires ${MIN_MSVC_VERSION[0]}.${MIN_MSVC_VERSION[1]} or newer because the prebuilt ONNX Runtime ` +
+				`FrameEver requires ${MIN_MSVC_VERSION[0]}.${MIN_MSVC_VERSION[1]} or newer because the prebuilt ONNX Runtime ` +
 				`shipped by the 'ort' crate references vectorized-algorithm symbols ` +
 				`(e.g. __std_find_last_of_trivial_pos_*, __std_remove_8) that only exist in vcruntime140_1.lib from MSVC 14.42+.\n` +
 				`\nUpdate via the Visual Studio Installer, or from an elevated PowerShell:\n` +
 				`  winget upgrade --id Microsoft.VisualStudio.2022.BuildTools\n` +
-				`After updating, run: pnpm cap-setup\n`,
+				`After updating, run: pnpm frameever-setup\n`,
 		);
 	}
 

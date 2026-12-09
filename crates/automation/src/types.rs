@@ -64,9 +64,34 @@ where
                 tracing::warn!(rule_id = %id, "Removed local deletion from retired upload rule; local recording retained");
             }
         }
+        retire_organization_conditions(&mut rule);
         migrated.push(serde_json::from_value(rule).map_err(serde::de::Error::custom)?);
     }
     Ok(migrated)
+}
+
+fn retire_organization_conditions(rule: &mut serde_json::Value) {
+    let Some(conditions) = rule
+        .get_mut("conditions")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let before = conditions.len();
+    conditions.retain(|condition| {
+        condition.get("type").and_then(serde_json::Value::as_str) != Some("organizationIs")
+    });
+    if conditions.len() == before {
+        return;
+    }
+    let matches_any = rule.get("matchMode").and_then(serde_json::Value::as_str) == Some("any");
+    let no_condition_left = rule
+        .get("conditions")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(Vec::is_empty);
+    if !matches_any || no_condition_left {
+        rule["enabled"] = serde_json::Value::Bool(false);
+    }
 }
 
 fn default_true() -> bool {
@@ -100,7 +125,6 @@ pub enum Condition {
     DurationAtLeast { secs: f64 },
     DurationAtMost { secs: f64 },
     WindowTitleContains { pattern: String },
-    OrganizationIs { id: String },
 }
 
 #[derive(Serialize, Deserialize, Type, Debug, Clone, Copy, PartialEq, Eq)]

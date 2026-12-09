@@ -1086,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn recording_exports_and_uploads_remain_update_blockers_until_finished() {
+    fn recording_and_exports_remain_update_blockers_until_finished() {
         use crate::editor_export::ExportPhase;
 
         for phase in [

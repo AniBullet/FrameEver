@@ -2127,9 +2127,7 @@ mod gpu_tests {
             platform: None,
             project_path: Default::default(),
             pretty_name: "Keyboard overlay test".into(),
-            sharing: None,
             inner: RecordingMetaInner::Studio(Box::new(meta.clone())),
-            upload: None,
         };
         pollster::block_on(RenderVideoConstants::new_with_options(
             RenderOptions {

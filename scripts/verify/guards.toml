@@ -68,11 +68,9 @@ paths = [
 ]
 
 [[region]]
-name = "upload retry"
+name = "project lock"
 paths = [
-  "apps/desktop-gpui/src/upload.rs",
-  "apps/desktop-gpui/src/upload/**",
-  "crates/recording/src/upload_resume.rs",
+  "crates/recording/src/project_lock.rs",
 ]
 
 [[guard]]

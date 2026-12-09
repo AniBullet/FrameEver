@@ -771,8 +771,6 @@ mod tests {
             platform: None,
             project_path: project.to_path_buf(),
             pretty_name: "fps heal fixture".into(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: vec![MultipleSegment {

@@ -15,9 +15,6 @@ pub struct TriggerContext {
     pub capture_target: Option<CaptureTargetKind>,
     pub recording_mode: Option<AutomationRecordingMode>,
     pub duration_secs: Option<f64>,
-    pub share_link: Option<String>,
-    pub share_id: Option<String>,
-    pub organization_id: Option<String>,
     pub window_title: Option<String>,
 }
 
@@ -30,9 +27,6 @@ impl TriggerContext {
             capture_target: None,
             recording_mode: None,
             duration_secs: None,
-            share_link: None,
-            share_id: None,
-            organization_id: None,
             window_title: None,
         }
     }
@@ -64,21 +58,6 @@ impl TriggerContext {
 
     pub fn with_duration(mut self, secs: f64) -> Self {
         self.duration_secs = Some(secs);
-        self
-    }
-
-    pub fn with_share_link(mut self, link: String) -> Self {
-        self.share_link = Some(link);
-        self
-    }
-
-    pub fn with_share_id(mut self, id: String) -> Self {
-        self.share_id = Some(id);
-        self
-    }
-
-    pub fn with_organization_id(mut self, id: String) -> Self {
-        self.organization_id = Some(id);
         self
     }
 
@@ -168,10 +147,6 @@ fn evaluate_condition(condition: &Condition, ctx: &TriggerContext) -> bool {
             .window_title
             .as_ref()
             .is_some_and(|t| t.to_lowercase().contains(&pattern.to_lowercase())),
-        // Reserved for future per-organization filtering: no trigger currently populates
-        // `organization_id`, and the desktop UI hides this condition (CONDITION_REQUIRES maps it to
-        // null), so this arm stays inert until org context is plumbed through the trigger pipeline.
-        Condition::OrganizationIs { id } => ctx.organization_id.as_ref() == Some(id),
     }
 }
 

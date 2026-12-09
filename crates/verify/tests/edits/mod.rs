@@ -362,7 +362,6 @@ pub fn synthetic_meta(durations: &[f64]) -> (RecordingMeta, SourceTruth) {
         platform: Some(Platform::default()),
         project_path: std::env::temp_dir(),
         pretty_name: "synthetic".into(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments,
@@ -373,7 +372,6 @@ pub fn synthetic_meta(durations: &[f64]) -> (RecordingMeta, SourceTruth) {
                 blank: false,
             },
         })),
-        upload: None,
     };
     let truth = SourceTruth {
         segments: durations

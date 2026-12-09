@@ -8,10 +8,10 @@ use frameever_recording::{
     CameraFeed, DoneFut, MicrophoneFeed, PipelineStoppedByUser,
     feeds::{camera, microphone},
     instant_recording,
+    project_lock::ProjectLock,
     recovery::RecoveryManager,
     screen_capture::{ScreenCaptureTarget, frame_accounting::ScreenFrameTotals},
     studio_recording::{self, ActorHandle as StudioActorHandle},
-    upload_resume::UploadLock,
 };
 use frameever_utils::disk_space::{
     self, DiskSpaceStatus, FinalizationKind, RecordingStorage, RecordingStorageMonitor,
@@ -1284,7 +1284,7 @@ enum ActorHandle {
     Studio(StudioActorHandle),
     Instant {
         actor: instant_recording::ActorHandle,
-        _upload_lock: UploadLock,
+        _project_lock: ProjectLock,
     },
 }
 
@@ -1432,7 +1432,7 @@ async fn start_recording(
         instant_builder = instant_builder.with_mic_feed(lock);
     }
 
-    let upload_lock =
+    let project_lock =
         prepare_recording_project(&path, mode, params.mic.is_some() || params.system_audio)?;
 
     match mode {
@@ -1454,7 +1454,7 @@ async fn start_recording(
                 .map_err(|e| e.to_string())
         }
         RecordMode::Instant => {
-            let upload_lock = upload_lock
+            let project_lock = project_lock
                 .ok_or_else(|| "Instant recording project ownership is unavailable".to_string())?;
             let mut builder = instant_builder;
             builder = builder.with_max_output_size(
@@ -1481,7 +1481,7 @@ async fn start_recording(
             start_gate.arm();
             Ok(ActorHandle::Instant {
                 actor,
-                _upload_lock: upload_lock,
+                _project_lock: project_lock,
             })
         }
     }
@@ -1694,7 +1694,7 @@ fn prepare_recording_project(
     path: &Path,
     mode: RecordMode,
     required_audio: bool,
-) -> Result<Option<UploadLock>, String> {
+) -> Result<Option<ProjectLock>, String> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1714,7 +1714,7 @@ fn prepare_recording_project(
     if mode == RecordMode::Studio {
         return Ok(None);
     }
-    let upload_lock = UploadLock::acquire(path)
+    let project_lock = ProjectLock::acquire(path)
         .map_err(|error| format!("Failed to reserve Instant recording ownership: {error}"))?;
     let content = path.join("content");
     std::fs::create_dir(&content)
@@ -1734,13 +1734,11 @@ fn prepare_recording_project(
             .filter(|name| !name.is_empty())
             .unwrap_or(frameever_utils::brand::DEFAULT_RECORDING_NAME)
             .to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Instant(InstantRecordingMeta::InProgress { recording: true }),
-        upload: None,
     }
     .save_for_project()
     .map_err(|error| format!("Failed to save initial instant recording meta: {error}"))?;
-    Ok(Some(upload_lock))
+    Ok(Some(project_lock))
 }
 
 fn persist_instant_recording_meta(
@@ -1765,9 +1763,7 @@ fn persist_instant_recording_meta(
         platform: Some(Platform::default()),
         project_path: recording.project_path.clone(),
         pretty_name,
-        sharing: None,
         inner: RecordingMetaInner::Instant(meta),
-        upload: None,
     }
     .save_for_project()
     .map_err(|e| format!("Failed to save instant recording meta: {e}"))?;
@@ -2527,8 +2523,6 @@ mod tests {
             assert_eq!(meta.project_path, project);
             assert_eq!(meta.pretty_name, required_audio.to_string());
             assert!(meta.platform.is_some());
-            assert!(meta.sharing.is_none());
-            assert!(meta.upload.is_none());
             assert!(project.join("content").is_dir());
             assert_eq!(project.join("content/audio").is_dir(), required_audio);
             assert!(!project.join("content/output.mp4").exists());
@@ -2821,12 +2815,12 @@ mod tests {
             .unwrap();
         assert!(RecordingMeta::load_for_project(&project).is_ok());
         assert!(matches!(
-            UploadLock::acquire(&project),
-            Err(frameever_recording::upload_resume::UploadLockError::Busy)
+            ProjectLock::acquire(&project),
+            Err(frameever_recording::project_lock::ProjectLockError::Busy)
         ));
 
         drop(ownership);
-        let recovered = UploadLock::acquire(&project).unwrap();
+        let recovered = ProjectLock::acquire(&project).unwrap();
         assert_eq!(recovered.project_path(), project.canonicalize().unwrap());
     }
 
@@ -3166,8 +3160,6 @@ mod tests {
             platform: None,
             project_path: project.clone(),
             pretty_name: "Failed".to_string(),
-            sharing: None,
-            upload: None,
             inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
                 inner: MultipleSegments {
                     segments: listed

@@ -520,7 +520,6 @@ pub fn mutations() -> Vec<(&'static str, Mutation, bool, bool)> {
                 *v = json!({
                     "platform": "MacOS",
                     "pretty_name": "chaos",
-                    "sharing": null,
                     "display": s["display"],
                     "camera": s["camera"],
                     "audio": s["mic"],
@@ -537,7 +536,6 @@ pub fn mutations() -> Vec<(&'static str, Mutation, bool, bool)> {
                 *v = json!({
                     "platform": "MacOS",
                     "pretty_name": "chaos",
-                    "sharing": null,
                     "display": s["display"],
                     "camera": { "path": "content/segments/segment-0/missing-camera.mp4", "fps": 30 },
                     "audio": s["mic"],
@@ -550,8 +548,7 @@ pub fn mutations() -> Vec<(&'static str, Mutation, bool, bool)> {
             "meta-instant",
             meta(|v| {
                 *v = json!({
-                    "platform": "MacOS", "pretty_name": "chaos", "sharing": null,
-                    "fps": 0, "sample_rate": 0
+                    "platform": "MacOS", "pretty_name": "chaos", "fps": 0, "sample_rate": 0
                 });
             }),
             false,

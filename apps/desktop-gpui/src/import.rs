@@ -114,7 +114,6 @@ fn imported_video_meta(
         platform: Some(Platform::default()),
         project_path: project_path.to_path_buf(),
         pretty_name: pretty_name.to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: vec![MultipleSegment {
@@ -144,7 +143,6 @@ fn imported_video_meta(
                 blank: false,
             },
         })),
-        upload: None,
     }
 }
 
@@ -915,7 +913,6 @@ fn run_image_import(source_path: &Path, tx: &flume::Sender<ImportProgress>) {
         platform: Some(Platform::default()),
         project_path: project_path.clone(),
         pretty_name: project_name.clone(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::SingleSegment {
             segment: SingleSegment {
                 display: VideoMeta {
@@ -929,7 +926,6 @@ fn run_image_import(source_path: &Path, tx: &flume::Sender<ImportProgress>) {
                 cursor: None,
             },
         })),
-        upload: None,
     };
     if let Err(error) = meta.save_for_project() {
         sink.send(

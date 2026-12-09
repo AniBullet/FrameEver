@@ -169,7 +169,7 @@ fn video_and_audio_segments_share_event_channel() {
 }
 
 #[test]
-fn segment_events_can_build_upload_manifest() {
+fn segment_events_can_build_segment_manifest() {
     common::init();
 
     let temp = TempDir::new().unwrap();
@@ -198,17 +198,17 @@ fn segment_events_can_build_upload_manifest() {
 
     let events: Vec<SegmentCompletedEvent> = rx.try_iter().collect();
 
-    let mut video_init_uploaded = false;
-    let mut uploaded_video_segments: HashSet<u32> = HashSet::new();
+    let mut video_init_seen = false;
+    let mut seen_video_segments: HashSet<u32> = HashSet::new();
 
     for event in &events {
         assert_eq!(event.media_type, SegmentMediaType::Video);
 
         if event.is_init {
-            video_init_uploaded = true;
+            video_init_seen = true;
             assert!(event.file_size > 0, "init segment should have data");
         } else {
-            uploaded_video_segments.insert(event.index);
+            seen_video_segments.insert(event.index);
             assert!(
                 event.duration > 0.0,
                 "segment should have positive duration"
@@ -231,13 +231,10 @@ fn segment_events_can_build_upload_manifest() {
         }
     }
 
-    assert!(video_init_uploaded || video_dir.join("init.mp4").exists());
-    assert!(
-        !uploaded_video_segments.is_empty(),
-        "should have some segments"
-    );
+    assert!(video_init_seen || video_dir.join("init.mp4").exists());
+    assert!(!seen_video_segments.is_empty(), "should have some segments");
 
-    let mut sorted: Vec<u32> = uploaded_video_segments.iter().copied().collect();
+    let mut sorted: Vec<u32> = seen_video_segments.iter().copied().collect();
     sorted.sort();
     for i in 1..sorted.len() {
         assert!(
@@ -494,15 +491,15 @@ fn end_to_end_instant_record_with_mic_stop_assemble_and_validate() {
         "should have audio segment events"
     );
 
-    let mut video_init_uploaded = false;
-    let mut audio_init_uploaded = false;
+    let mut video_init_seen = false;
+    let mut audio_init_seen = false;
     let mut video_segments: HashMap<u32, f64> = HashMap::new();
     let mut audio_segments: HashMap<u32, f64> = HashMap::new();
 
     for event in &events {
         match (event.is_init, event.media_type) {
-            (true, SegmentMediaType::Video) => video_init_uploaded = true,
-            (true, SegmentMediaType::Audio) => audio_init_uploaded = true,
+            (true, SegmentMediaType::Video) => video_init_seen = true,
+            (true, SegmentMediaType::Audio) => audio_init_seen = true,
             (false, SegmentMediaType::Video) => {
                 video_segments.insert(event.index, event.duration);
             }
@@ -512,8 +509,8 @@ fn end_to_end_instant_record_with_mic_stop_assemble_and_validate() {
         }
     }
 
-    assert!(video_init_uploaded || video_dir.join("init.mp4").exists());
-    assert!(audio_init_uploaded || audio_dir.join("init.mp4").exists());
+    assert!(video_init_seen || video_dir.join("init.mp4").exists());
+    assert!(audio_init_seen || audio_dir.join("init.mp4").exists());
 
     let mut sorted_video: Vec<u32> = video_segments.keys().copied().collect();
     sorted_video.sort();
@@ -535,10 +532,10 @@ fn end_to_end_instant_record_with_mic_stop_assemble_and_validate() {
         );
     }
 
-    let upload_manifest = serde_json::json!({
+    let segment_manifest = serde_json::json!({
         "version": 2,
-        "video_init_uploaded": video_init_uploaded,
-        "audio_init_uploaded": audio_init_uploaded,
+        "video_init_seen": video_init_seen,
+        "audio_init_seen": audio_init_seen,
         "video_segments": sorted_video.iter().map(|&idx| {
             serde_json::json!({ "index": idx, "duration": video_segments[&idx] })
         }).collect::<Vec<_>>(),
@@ -548,10 +545,10 @@ fn end_to_end_instant_record_with_mic_stop_assemble_and_validate() {
         "is_complete": true,
     });
 
-    let manifest_str = serde_json::to_string_pretty(&upload_manifest).unwrap();
+    let manifest_str = serde_json::to_string_pretty(&segment_manifest).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&manifest_str).unwrap();
-    assert!(parsed["video_init_uploaded"].as_bool().unwrap());
-    assert!(parsed["audio_init_uploaded"].as_bool().unwrap());
+    assert!(parsed["video_init_seen"].as_bool().unwrap());
+    assert!(parsed["audio_init_seen"].as_bool().unwrap());
     assert!(parsed["is_complete"].as_bool().unwrap());
     assert_eq!(parsed["version"].as_u64().unwrap(), 2);
 

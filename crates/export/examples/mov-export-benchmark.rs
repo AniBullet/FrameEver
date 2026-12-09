@@ -55,7 +55,6 @@ fn create_project(dir: &Path, cli: &Cli) {
     fs::create_dir_all(dir.join("content")).unwrap();
     let meta = serde_json::json!({
         "pretty_name": "MOV Export Benchmark",
-        "sharing": null,
         "display": { "path": "content/display.mp4", "fps": cli.fps },
         "camera": null,
         "audio": null,

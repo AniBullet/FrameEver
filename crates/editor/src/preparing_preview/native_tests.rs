@@ -166,8 +166,7 @@ fn fixture_with_display_phase(svg: bool, display_phase: f64) -> Fixture {
     }))
     .unwrap();
     let mut metadata: RecordingMeta = serde_json::from_value(serde_json::json!({
-        "platform": "MacOS", "pretty_name": "Preparing preview native test", "sharing": null,
-        "segments": [{
+        "platform": "MacOS", "pretty_name": "Preparing preview native test", "segments": [{
             "display": {"path": "display", "fps": 30, "start_time": 0.0},
             "camera": {"path": "camera", "fps": 24, "start_time": 0.125},
             "mic": {"path": "mic.aac", "start_time": 0.25}

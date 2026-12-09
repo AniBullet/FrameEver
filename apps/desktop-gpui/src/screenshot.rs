@@ -124,7 +124,6 @@ pub(crate) fn create_screenshot_project(
         platform: Some(frameever_project::Platform::default()),
         project_path: bundle.clone(),
         pretty_name,
-        sharing: None,
         inner: frameever_project::RecordingMetaInner::Studio(Box::new(
             frameever_project::StudioRecordingMeta::SingleSegment {
                 segment: frameever_project::SingleSegment {
@@ -140,7 +139,6 @@ pub(crate) fn create_screenshot_project(
                 },
             },
         )),
-        upload: None,
     };
     meta.save_for_project()
         .map_err(|e| anyhow!("saving screenshot meta: {e}"))?;

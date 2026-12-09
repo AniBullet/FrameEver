@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Repeatable export / playback / decode / recording benchmarks for the Rust media pipeline.
 
-Fixture: clone CapSoftware/cap-performance-fixtures into ./performance-fixtures (as CI does).
+Fixture: a Studio project of your own at ./performance-fixtures/reference-recording.ever.
 Build the measured binaries into target/perf (release codegen; see `profile.perf` below):
 
     cargo build --profile perf -p frameever --bin frameever -p frameever-test --bin frameever-test -p frameever-editor \\
@@ -16,10 +16,10 @@ Build the measured binaries into target/perf (release codegen; see `profile.perf
 
 Then, e.g.:
 
-    python scripts/capbench.py run offline --out bench/base
-    python scripts/capbench.py run offline --variant base=bins/base --variant cand=bins/cand --out bench/ab
-    python scripts/capbench.py run record --screen <id from `cap record screens`> --animate X,Y,W,H --out bench/rec
-    python scripts/capbench.py compare bench/base/run.json bench/cand/run.json
+    python scripts/perfbench.py run offline --out bench/base
+    python scripts/perfbench.py run offline --variant base=bins/base --variant cand=bins/cand --out bench/ab
+    python scripts/perfbench.py run record --screen <id from `frameever record screens`> --animate X,Y,W,H --out bench/rec
+    python scripts/perfbench.py compare bench/base/run.json bench/cand/run.json
 
 On Windows each benchmark runs in a job object (whole-process-tree CPU time and peak commit)
 at above-normal priority, so background load disturbs both variants less; absolute numbers are
@@ -43,7 +43,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FIXTURE = ROOT / "performance-fixtures" / "reference-recording.cap"
+DEFAULT_FIXTURE = ROOT / "performance-fixtures" / "reference-recording.ever"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -427,7 +427,7 @@ def record_bench(mode, fps, seconds):
     def argv(ctx, out_dir):
         return [
             str(ctx.bin("frameever")), "record", "--screen", ctx.screen, "--mode", mode,
-            "--fps", str(fps), "--duration", str(seconds), "--path", str(out_dir / "rec.cap"),
+            "--fps", str(fps), "--duration", str(seconds), "--path", str(out_dir / "rec.ever"),
         ]
 
     better = {
@@ -439,7 +439,7 @@ def record_bench(mode, fps, seconds):
         del better["delivered_fps"], better["captured_ratio"]
 
     def post(ctx, out_dir, metrics):
-        project = out_dir / "rec.cap"
+        project = out_dir / "rec.ever"
         validation = subprocess.run(
             [str(ctx.bin("frameever-test")), "validate", str(project), "--json"],
             capture_output=True, text=True,
@@ -593,11 +593,11 @@ def run_once(name, spec, ctx, out_dir, keep_log):
             artifact = spec["post"](ctx, out_dir, metrics)
     except InvalidRun as error:
         code = "invalid" if code == 0 else code
-        lines.append((measured["wall_s"], f"capbench: {error}"))
+        lines.append((measured["wall_s"], f"perfbench: {error}"))
     missing = missing_metrics(spec["better"], metrics)
     if code == 0 and missing:
         code = "invalid"
-        lines.append((measured["wall_s"], f"capbench: no {', '.join(missing)} in this run's output"))
+        lines.append((measured["wall_s"], f"perfbench: no {', '.join(missing)} in this run's output"))
     if keep_log or code != 0:
         (out_dir / "output.log").write_text("\n".join(line for _, line in lines), encoding="utf-8")
     return code, metrics, artifact
@@ -637,7 +637,7 @@ def cmd_run(args):
     if unknown:
         sys.exit(f"unknown benchmark(s): {', '.join(unknown)}. Known: {', '.join(BENCHES)}; suites: {', '.join(SUITES)}")
     if any(BENCHES[name].get("needs_screen") for name in names) and not ctx.screen:
-        sys.exit("recording benchmarks need --screen <id> (see `cap record screens`)")
+        sys.exit("recording benchmarks need --screen <id> (see `frameever record screens`)")
     if not ctx.source_fixture.exists():
         sys.exit(f"fixture not found: {ctx.source_fixture}")
 
@@ -849,7 +849,7 @@ def print_comparison(base, cand):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Repeatable Cap performance benchmarks (export, playback, decode, recording).")
+    parser = argparse.ArgumentParser(description="Repeatable FrameEver performance benchmarks (export, playback, decode, recording).")
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="run benchmarks and write results.json")

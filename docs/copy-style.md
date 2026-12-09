@@ -101,5 +101,5 @@ Every error says what happened and what to do next.
 - Full-width punctuation in sentences (，。：；？！“”), ASCII for keys, numbers and units.
 - Always a half-width space between Chinese and Latin words or numbers; none next to full-width punctuation; none between a number and its unit or %: 打开 macOS 设置, 导出 3 个文件, 42%.
 - Instant is 即时 (即时录制, 即时模式); Studio is 工作室; Screenshot is 截图.
-- Proper nouns stay English (Windows, Whisper, HEVC, CLI, Webhook, PATH), with the full term table in `docs/i18n.md`.
+- Proper nouns stay English (Windows, Whisper, HEVC, CLI, PATH), with the full term table in `docs/i18n.md`.
 - agent, skill and CLI stay English: AI agent, frameever skill, CLI. Never AI 助手 or AI 代理. A line about agents is one line: the agent's name, a status icon with a tooltip, then Install or Remove.

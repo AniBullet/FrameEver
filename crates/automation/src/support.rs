@@ -16,9 +16,6 @@ pub fn context_env(ctx: &TriggerContext) -> Vec<(&'static str, String)> {
     if let Some(path) = &ctx.output_path {
         env.push(("FRAMEEVER_OUTPUT_PATH", path.to_string_lossy().to_string()));
     }
-    if let Some(link) = &ctx.share_link {
-        env.push(("FRAMEEVER_SHARE_LINK", link.clone()));
-    }
     env
 }
 
@@ -44,9 +41,6 @@ pub fn apply_body_template(template: &str, ctx: &TriggerContext) -> String {
     }
     if let Some(path) = &ctx.output_path {
         result = result.replace("{output_path}", &path.to_string_lossy());
-    }
-    if let Some(link) = &ctx.share_link {
-        result = result.replace("{share_link}", link);
     }
     result
 }

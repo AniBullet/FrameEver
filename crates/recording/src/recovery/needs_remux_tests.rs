@@ -47,8 +47,6 @@ pub(super) fn needs_remux_project(parent: &Path, name: &str, fragments: usize) -
         platform: None,
         project_path: project.clone(),
         pretty_name: name.into(),
-        sharing: None,
-        upload: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: vec![MultipleSegment {

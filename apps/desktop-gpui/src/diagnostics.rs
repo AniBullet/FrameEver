@@ -73,7 +73,7 @@ const INSTALLED_APP: &str = "/Applications/FrameEver.app";
 /// both apps' logs -- and every other platform uses
 /// `<local data>/so.cap.desktop/logs`, matching `main.rs` over there.
 pub fn export_logs(destination: &Path) -> Result<(), String> {
-    let bundle = frameever_utils::log_upload::collect(&logs_dir(), LOG_FILE_PREFIX);
+    let bundle = frameever_utils::log_bundle::collect(&logs_dir(), LOG_FILE_PREFIX);
     if !bundle.directory_available {
         return Err(t!(
             "No logs were found in {path}",
@@ -863,10 +863,6 @@ fn write_report_at(dir: &Path, report: &Value, stamp: u64) -> Result<PathBuf, St
     Ok(path)
 }
 
-// ---------------------------------------------------------------------------
-// Upload
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1316,6 +1312,6 @@ mod tests {
         );
         assert_eq!(stage_label(CANCEL_STAGE, Some("studio")), "Cancelling...");
         // An unknown stage still says something rather than nothing.
-        assert_eq!(stage_label("uploading", None), "uploading...");
+        assert_eq!(stage_label("unlisted", None), "unlisted...");
     }
 }

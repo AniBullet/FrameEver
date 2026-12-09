@@ -1,7 +1,7 @@
 {
 	"type": "module",
 	"scripts": {
-		"cap-setup": "node scripts/setup.js",
+		"frameever-setup": "node scripts/setup.js",
 		"fe": "node scripts/fe.mjs",
 		"format": "pnpm exec biome check --write",
 		"lint": "pnpm exec biome lint",

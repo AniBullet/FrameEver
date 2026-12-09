@@ -12,11 +12,11 @@ pub mod gamepad;
 pub mod input_reader;
 pub mod instant_recording;
 pub mod live_input_display;
-pub mod log_redaction;
 pub mod memory_profiling;
 pub mod mouse_hub;
 mod output_pipeline;
 pub mod output_validation;
+pub mod project_lock;
 pub mod recovery;
 mod resolution_limits;
 pub mod screenshot;
@@ -26,9 +26,6 @@ mod stop_progress;
 pub mod studio_recording;
 pub mod sync_calibration;
 pub mod track_heal;
-pub mod upload_preparation;
-pub mod upload_resume;
-pub mod upload_verification;
 
 pub use resolution_limits::{H264_MAX_DIMENSION, calculate_gpu_compatible_size};
 
@@ -188,7 +185,7 @@ pub enum RecordingHealth {
 }
 
 impl RecordingHealth {
-    pub fn is_uploadable(&self) -> bool {
+    pub fn is_usable(&self) -> bool {
         matches!(
             self,
             Self::Healthy | Self::Repaired { .. } | Self::Degraded { .. }

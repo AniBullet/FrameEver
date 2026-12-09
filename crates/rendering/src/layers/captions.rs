@@ -1325,12 +1325,30 @@ mod tests {
         use super::overlay_face;
         use glyphon::{Family, Weight};
 
-        assert_eq!(overlay_face("Inter", 400), (Family::Name("Inter"), Weight::SEMIBOLD));
-        assert_eq!(overlay_face("Inter", 700), (Family::Name("Inter"), Weight::SEMIBOLD));
-        assert_eq!(overlay_face("System Serif", 700), (Family::Serif, Weight::BOLD));
-        assert_eq!(overlay_face("System Monospace", 500), (Family::Monospace, Weight::MEDIUM));
-        assert_eq!(overlay_face("System Sans-Serif", 400), (Family::SansSerif, Weight::NORMAL));
-        assert_eq!(overlay_face("anything else", 700), (Family::SansSerif, Weight::BOLD));
+        assert_eq!(
+            overlay_face("Inter", 400),
+            (Family::Name("Inter"), Weight::SEMIBOLD)
+        );
+        assert_eq!(
+            overlay_face("Inter", 700),
+            (Family::Name("Inter"), Weight::SEMIBOLD)
+        );
+        assert_eq!(
+            overlay_face("System Serif", 700),
+            (Family::Serif, Weight::BOLD)
+        );
+        assert_eq!(
+            overlay_face("System Monospace", 500),
+            (Family::Monospace, Weight::MEDIUM)
+        );
+        assert_eq!(
+            overlay_face("System Sans-Serif", 400),
+            (Family::SansSerif, Weight::NORMAL)
+        );
+        assert_eq!(
+            overlay_face("anything else", 700),
+            (Family::SansSerif, Weight::BOLD)
+        );
     }
 
     use super::{
@@ -1683,9 +1701,7 @@ mod gpu_tests {
             platform: None,
             project_path: Default::default(),
             pretty_name: "Caption overlay test".into(),
-            sharing: None,
             inner: RecordingMetaInner::Studio(Box::new(meta.clone())),
-            upload: None,
         };
         pollster::block_on(RenderVideoConstants::new_with_options(
             RenderOptions {

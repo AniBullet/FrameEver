@@ -811,14 +811,12 @@ pub async fn record_instant(spec: &InstantSpec, dir: &Path) -> anyhow::Result<()
         platform: Some(frameever_project::Platform::default()),
         project_path: dir.to_path_buf(),
         pretty_name: spec.name.clone(),
-        sharing: None,
         inner: frameever_project::RecordingMetaInner::Instant(
             frameever_project::InstantRecordingMeta::Complete {
                 fps: spec.screen.fps,
                 sample_rate: has_audio.then_some(AUDIO_RATE),
             },
         ),
-        upload: None,
     };
     meta.save_for_project()
         .map_err(|e| anyhow!("save instant meta: {e:?}"))?;

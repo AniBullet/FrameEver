@@ -215,7 +215,7 @@ const copy = () => {
 				["Removed.", "已删除。"],
 			],
 			[
-				["Skill text about Cap, uploads and sharing", "skill 里关于 Cap、上传、分享的文字"],
+				["Skill text about the removed cloud features", "skill 里关于已移除云端功能的文字"],
 				["Rewritten from this app's own commands; a test fails when it names a command or flag the CLI lacks.", "按本应用自己的命令重写；写了 CLI 没有的命令或参数，测试会失败。"],
 			],
 		],

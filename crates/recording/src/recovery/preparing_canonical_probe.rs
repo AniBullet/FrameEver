@@ -1176,7 +1176,7 @@ mod current_writer_snapshot_tests {
     use super::*;
 
     fn legacy_metadata() -> Value {
-        json!({ "platform": "MacOS", "pretty_name": "Writer snapshot test", "sharing": null, "segments": [{ "display": { "path": "content/segments/segment-0/display", "fps": 30, "start_time": 0.0 } }], "cursors": {}, "status": { "status": "NeedsRemux" } })
+        json!({ "platform": "MacOS", "pretty_name": "Writer snapshot test", "segments": [{ "display": { "path": "content/segments/segment-0/display", "fps": 30, "start_time": 0.0 } }], "cursors": {}, "status": { "status": "NeedsRemux" } })
     }
 
     fn fixture(metadata: Value, configuration: Value) -> tempfile::TempDir {

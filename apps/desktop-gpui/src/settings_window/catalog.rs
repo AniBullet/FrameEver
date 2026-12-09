@@ -1005,7 +1005,6 @@ mod tests {
             | "editorSidebarWidth"
             | "EDITOR_PREVIEW_SPEED_KEY"
             | "agentSkillOffer"
-            | "deleteInstantRecordingsAfterUpload"
             | "enableNativeCameraPreview" => return Some(None),
             _ => return None,
         }))

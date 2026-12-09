@@ -165,7 +165,6 @@ fn placeholder_meta(
         platform: Some(Platform::default()),
         project_path: project_path.to_path_buf(),
         pretty_name: pretty_name.to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments: vec![MultipleSegment {
@@ -190,7 +189,6 @@ fn placeholder_meta(
                 blank,
             },
         })),
-        upload: None,
     }
 }
 

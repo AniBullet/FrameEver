@@ -5228,9 +5228,7 @@ mod tests {
             platform: Some(frameever_project::Platform::default()),
             project_path: std::env::temp_dir().join("screenshot-annotation-bench.cap"),
             pretty_name: "bench".into(),
-            sharing: None,
             inner: RecordingMetaInner::Studio(Box::new(studio_meta.clone())),
-            upload: None,
         };
         let mut config = new_screenshot_config();
         config.annotations.push(arrow("a", 4.));

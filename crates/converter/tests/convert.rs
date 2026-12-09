@@ -75,7 +75,6 @@ fn studio_project(dir: PathBuf, name: &str) -> PathBuf {
         platform: Some(Platform::Windows),
         project_path: dir.clone(),
         pretty_name: name.into(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::SingleSegment {
             segment: SingleSegment {
                 display: VideoMeta {
@@ -89,7 +88,6 @@ fn studio_project(dir: PathBuf, name: &str) -> PathBuf {
                 cursor: None,
             },
         })),
-        upload: None,
     };
     meta.save_for_project().unwrap();
     dir
@@ -431,12 +429,10 @@ fn a_cap_anibullet_2_instant_video_goes_back_into_the_project_it_was_moved_out_o
         platform: Some(Platform::Windows),
         project_path: emptied.clone(),
         pretty_name: "Quick take".into(),
-        sharing: None,
         inner: RecordingMetaInner::Instant(InstantRecordingMeta::Complete {
             fps: 60,
             sample_rate: Some(48_000),
         }),
-        upload: None,
     }
     .save_for_project()
     .unwrap();

@@ -325,7 +325,6 @@ pub fn write_project_files(
         platform: Some(Platform::default()),
         project_path: dir.to_path_buf(),
         pretty_name: name.to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Studio(Box::new(StudioRecordingMeta::MultipleSegments {
             inner: MultipleSegments {
                 segments,
@@ -336,7 +335,6 @@ pub fn write_project_files(
                 blank: false,
             },
         })),
-        upload: None,
     };
     meta.save_for_project()
         .map_err(|e| anyhow::anyhow!("save recording meta: {e:?}"))?;

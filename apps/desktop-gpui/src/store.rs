@@ -157,8 +157,6 @@ pub struct ExportPrefs {
     #[serde(default)]
     pub advanced_open: bool,
     #[serde(default)]
-    pub organization_id: Option<String>,
-    #[serde(default)]
     pub gif_quality: Option<String>,
     #[serde(default)]
     pub resolution_from_source: bool,
@@ -1169,7 +1167,6 @@ pub struct GeneralSettings {
     pub chapter_mark_sound: bool,
     pub keep_drawings: bool,
     pub recording_sounds: bool,
-    pub delete_instant_recordings_after_upload: bool,
     pub crash_recovery_recording: bool,
     pub auto_compress_instant: bool,
     pub auto_compress_delete_original: bool,
@@ -1780,11 +1777,6 @@ impl GeneralSettings {
             chapter_mark_sound: bool_at(general, CHAPTER_MARK_SOUND_KEY, false),
             keep_drawings: bool_at(general, KEEP_DRAWINGS_KEY, true),
             recording_sounds: bool_at(general, RECORDING_SOUNDS_KEY, true),
-            delete_instant_recordings_after_upload: bool_at(
-                general,
-                "deleteInstantRecordingsAfterUpload",
-                false,
-            ),
             crash_recovery_recording: bool_at(general, "crashRecoveryRecording", true),
             auto_compress_instant: bool_at(general, "autoCompressInstant", false),
             auto_compress_delete_original: bool_at(general, "autoCompressDeleteOriginal", false),
@@ -2258,9 +2250,34 @@ where
                 tracing::warn!(rule_id = %id, "Removed local deletion from retired upload rule; local recording retained");
             }
         }
+        retire_organization_conditions(&mut rule);
         migrated.push(serde_json::from_value(rule).map_err(serde::de::Error::custom)?);
     }
     Ok(migrated)
+}
+
+fn retire_organization_conditions(rule: &mut serde_json::Value) {
+    let Some(conditions) = rule
+        .get_mut("conditions")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let before = conditions.len();
+    conditions.retain(|condition| {
+        condition.get("type").and_then(serde_json::Value::as_str) != Some("organizationIs")
+    });
+    if conditions.len() == before {
+        return;
+    }
+    let matches_any = rule.get("matchMode").and_then(serde_json::Value::as_str) == Some("any");
+    let no_condition_left = rule
+        .get("conditions")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(Vec::is_empty);
+    if !matches_any || no_condition_left {
+        rule["enabled"] = serde_json::Value::Bool(false);
+    }
 }
 
 fn default_true() -> bool {
@@ -2294,7 +2311,6 @@ pub enum Condition {
     DurationAtLeast { secs: f64 },
     DurationAtMost { secs: f64 },
     WindowTitleContains { pattern: String },
-    OrganizationIs { id: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

@@ -2935,7 +2935,6 @@ enum ConditionType {
     DurationAtLeast,
     DurationAtMost,
     WindowTitleContains,
-    OrganizationIs,
 }
 
 const ALL_CONDITION_TYPES: [ConditionType; 5] = [
@@ -3094,7 +3093,6 @@ fn condition_label(kind: ConditionType) -> &'static str {
         ConditionType::DurationAtLeast => t!("Duration at least (seconds)"),
         ConditionType::DurationAtMost => t!("Duration at most (seconds)"),
         ConditionType::WindowTitleContains => t!("Window title contains"),
-        ConditionType::OrganizationIs => t!("Organization is"),
     }
 }
 
@@ -3122,7 +3120,6 @@ fn condition_type_of(condition: &Condition) -> ConditionType {
         Condition::DurationAtLeast { .. } => ConditionType::DurationAtLeast,
         Condition::DurationAtMost { .. } => ConditionType::DurationAtMost,
         Condition::WindowTitleContains { .. } => ConditionType::WindowTitleContains,
-        Condition::OrganizationIs { .. } => ConditionType::OrganizationIs,
     }
 }
 
@@ -3183,7 +3180,6 @@ fn default_condition(kind: ConditionType) -> Condition {
         ConditionType::WindowTitleContains => Condition::WindowTitleContains {
             pattern: String::new(),
         },
-        ConditionType::OrganizationIs => Condition::OrganizationIs { id: String::new() },
     }
 }
 
@@ -3212,7 +3208,6 @@ enum TriggerContextField {
     Duration,
     ProjectPath,
     FilePath,
-    ShareLink,
 }
 
 fn trigger_context(trigger: Trigger) -> &'static [TriggerContextField] {
@@ -3220,7 +3215,7 @@ fn trigger_context(trigger: Trigger) -> &'static [TriggerContextField] {
     match trigger {
         Trigger::ScreenshotTaken => &[CaptureTarget, WindowTitle, ProjectPath, FilePath],
         Trigger::StudioRecordingFinished => &[RecordingMode, Duration, ProjectPath],
-        Trigger::InstantRecordingFinished => &[RecordingMode, ProjectPath, ShareLink],
+        Trigger::InstantRecordingFinished => &[RecordingMode, ProjectPath],
         Trigger::RecordingStarted => &[],
         Trigger::VideoImported => &[ProjectPath],
         Trigger::RecordingDeleted => &[ProjectPath],
@@ -3235,8 +3230,6 @@ fn condition_applies_to_trigger(kind: ConditionType, trigger: Trigger) -> bool {
         ConditionType::RecordingModeIs => RecordingMode,
         ConditionType::DurationAtLeast | ConditionType::DurationAtMost => Duration,
         ConditionType::WindowTitleContains => WindowTitle,
-        // `organizationIs: null` -- it never matches any trigger today.
-        ConditionType::OrganizationIs => return false,
     };
     trigger_context(trigger).contains(&required)
 }
@@ -3300,10 +3293,6 @@ fn action_note(kind: ActionType, previous: Option<&Action>) -> Option<(&'static 
 /// `DANGEROUS_ACTIONS`.
 fn action_is_dangerous(kind: ActionType) -> bool {
     kind == ActionType::RunCommand
-}
-
-fn condition_is_removed(kind: ConditionType) -> bool {
-    kind == ConditionType::OrganizationIs
 }
 
 /// `ruleSummary`.
@@ -4552,7 +4541,6 @@ impl SettingsWindow {
             Condition::WindowTitleContains { .. } => self
                 .render_editor_input(AutoField::ConditionPattern(index))
                 .into_any_element(),
-            Condition::OrganizationIs { .. } => div().into_any_element(),
         };
 
         div()
@@ -4612,11 +4600,7 @@ impl SettingsWindow {
                         .px(px(4.))
                         .text_size(px(11.))
                         .text_color(Hsla::from(theme.warning_text))
-                        .child(if condition_is_removed(kind) {
-                            t!("Organizations were removed, so this condition never matches. Remove it.")
-                        } else {
-                            t!("This condition never matches for the selected trigger.")
-                        }),
+                        .child(t!("This condition never matches for the selected trigger.")),
                 )
             })
             .into_any_element()
@@ -5503,13 +5487,6 @@ mod tests {
             ConditionType::DurationAtLeast,
             Trigger::InstantRecordingFinished
         ));
-        // `organizationIs` maps to `null` and never applies.
-        for trigger in ALL_TRIGGERS {
-            assert!(!condition_applies_to_trigger(
-                ConditionType::OrganizationIs,
-                trigger
-            ));
-        }
 
         assert!(action_applies_to_trigger(
             ActionType::CopyToClipboard,
@@ -5532,12 +5509,6 @@ mod tests {
             ActionType::Notify,
             Trigger::RecordingStarted
         ));
-    }
-
-    #[test]
-    fn pickers_never_offer_removed_cloud_items() {
-        assert!(!ALL_CONDITION_TYPES.into_iter().any(condition_is_removed));
-        assert!(condition_is_removed(ConditionType::OrganizationIs));
     }
 
     /// `ruleSummary` / `autoRuleName` / `ruleDisplayName`.

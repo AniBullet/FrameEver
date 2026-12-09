@@ -474,7 +474,6 @@ def cmd_test(_args):
         (["apps/desktop-gpui/src/main.rs"], [s["name"] for s in config["suites"]]),
         (["apps/desktop-gpui/src/editor.rs"], [s["name"] for s in config["suites"]]),
         (["apps/desktop-gpui/src/recording.rs"], [s["name"] for s in config["suites"]]),
-        (["apps/desktop-gpui/src/upload/verify_tests.rs"], [s["name"] for s in config["suites"]]),
         (["apps/desktop-gpui/Cargo.toml"], [s["name"] for s in config["suites"]]),
     ]
     failed = 0
@@ -491,7 +490,7 @@ def cmd_test(_args):
     for files, expected in [
         (["crates/enc-ffmpeg/src/base.rs"], (["encoder timestamps"], ["E02"])),
         (["crates/editor/src/audio.rs", "README.md"], (["audio mixing and Studio Sound"], ["A09"])),
-        (["apps/desktop-gpui/src/upload/queue.rs"], (["upload retry"], [])),
+        (["crates/recording/src/project_lock.rs"], (["project lock"], [])),
         (["crates/verify/src/oracle.rs", "apps/web/app/page.tsx"], ([], [])),
     ]:
         regions, touched = risk(files, guards)

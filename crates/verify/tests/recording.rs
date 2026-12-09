@@ -2440,9 +2440,7 @@ async fn finalize_instant(
         platform: Some(frameever_project::Platform::default()),
         project_path: project.clone(),
         pretty_name: "Cap Verify".to_string(),
-        sharing: None,
         inner: RecordingMetaInner::Instant(meta),
-        upload: None,
     }
     .save_for_project()
     .map_err(|e| anyhow::anyhow!("save meta: {e}"))?;
