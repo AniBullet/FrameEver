@@ -138,42 +138,6 @@
 	z-index: 2;
 }
 
-.title-bar {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	padding: 6px 8px;
-	border-radius: var(--radius-md);
-	background: var(--card);
-	border: 1px solid var(--border);
-}
-
-.title-bar .title-icon {
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	border-radius: var(--radius-md);
-	color: var(--muted-foreground);
-}
-
-.title-bar .title-icon:hover {
-	background: var(--accent);
-	color: var(--foreground);
-}
-
-.title-bar .dot {
-	position: absolute;
-	top: 5px;
-	right: 5px;
-	width: 6px;
-	height: 6px;
-	border-radius: var(--radius-full);
-	background: var(--primary);
-}
-
 .tools {
 	display: flex;
 	flex-wrap: wrap;

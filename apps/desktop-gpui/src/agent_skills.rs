@@ -1,13 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use frameever_cli_install::agent_skill::{Agent, Home, Status};
 use serde_json::Value;
 
 use crate::store::{self, GENERAL_SETTINGS};
 
 const OFFER_KEY: &str = "agentSkillOffer";
-
-static DOT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -55,16 +51,6 @@ fn set_offer(offer: Offer) -> bool {
     )
 }
 
-pub fn show_dot() -> bool {
-    DOT.load(Ordering::Relaxed)
-}
-
-pub fn mark_seen() {
-    if DOT.swap(false, Ordering::Relaxed) {
-        set_offer(Offer::Seen);
-    }
-}
-
 pub fn statuses(home: &Home) -> Vec<(Agent, Status)> {
     Agent::ALL
         .into_iter()
@@ -99,7 +85,6 @@ pub fn settle(home: &Home, offer: Option<Offer>) -> Result<Option<Offer>, String
 
 pub fn on_launch() {
     let before = offer();
-    DOT.store(before.is_none(), Ordering::Relaxed);
     std::thread::spawn(move || {
         let Ok(home) = Home::current() else {
             return;
@@ -216,18 +201,5 @@ mod tests {
             install(&home, Agent::Claude, false, || Err("no PATH".to_string())).unwrap_err();
         assert_eq!(error, "no PATH");
         assert!(!copy(root.path()).exists());
-    }
-
-    #[test]
-    fn the_dot_shows_only_until_the_agents_settings_have_been_seen() {
-        with_store(|| {
-            DOT.store(true, Ordering::Relaxed);
-            assert!(show_dot());
-            mark_seen();
-            assert!(!show_dot());
-            assert_eq!(offer(), Some(Offer::Seen));
-            mark_seen();
-            assert_eq!(offer(), Some(Offer::Seen));
-        });
     }
 }

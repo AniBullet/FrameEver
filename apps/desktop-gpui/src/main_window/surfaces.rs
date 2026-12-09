@@ -73,24 +73,13 @@ pub(crate) fn title_icon(
 impl MainWindow {
     fn settings_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
-        title_icon(theme, "settings", "icons/settings.svg", t!("Settings"))
-            .relative()
-            .when(crate::agent_skills::show_dot(), |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(5.))
-                        .right(px(5.))
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(theme.primary),
-                )
-            })
-            .on_click(cx.listener(|_, _, _, cx| {
+        title_icon(theme, "settings", "icons/settings.svg", t!("Settings")).on_click(cx.listener(
+            |_, _, _, cx| {
                 cx.defer(|cx: &mut gpui::App| {
                     app_windows::open_settings(crate::settings_window::last_page(), cx)
                 });
-            }))
+            },
+        ))
     }
 
     pub(super) fn render_compact_title(&self, cx: &mut Context<Self>) -> impl IntoElement {

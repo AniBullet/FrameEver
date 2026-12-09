@@ -265,7 +265,6 @@ impl SettingsWindow {
             Page::Advanced => {
                 self.cli_refresh(window, cx);
                 self.agents_refresh();
-                crate::agent_skills::mark_seen();
                 self.diagnostic_load_selftest(window, cx);
             }
             Page::Editing => {

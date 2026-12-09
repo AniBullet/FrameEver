@@ -54,8 +54,6 @@ const settingsCard = () =>
 	<div class="set-row"><span class="label"><span>${L("frameever command", "frameever 命令")}</span><small>${L("For terminals, scripts and AI agents.", "用于终端、脚本和 AI agent。")}</small></span><span class="ctl"><button class="btn ghost">${L("Remove", "移除")}</button><button class="btn primary">${L("Repair", "修复")}</button></span></div>
 	<div class="set-row" style="align-items:flex-start;flex-direction:column"><span class="label"><span>${L("AI agents", "AI agent")}</span><small>${L("Installs the FrameEver skill so agents can use frameever.", "安装 frameever skill，agent 就能使用 frameever。")}</small></span><div class="agent-lines" style="width:100%">${agentNames.map(agentLine).join("")}</div></div></div>`;
 
-const titleBar = (dot) =>
-	`<div class="title-bar"><span class="grow" style="padding:0 8px">FrameEver</span><span class="title-icon">${icon("image")}</span><span class="title-icon">${icon("scan-text")}</span><span class="title-icon">${icon("circle-question-mark")}</span><span class="title-icon" aria-label="${pick("Settings", "设置")}">${icon("settings")}${dot ? '<i class="dot"></i>' : ""}</span></div>`;
 
 const seg = (key, items) =>
 	`<div class="tool"><span>${items.label}</span><div class="seg" data-tool="${key}">${items.options
@@ -95,8 +93,6 @@ const paint = () => {
 	});
 	document.getElementById("settings-stage").innerHTML =
 		`<figure>${settingsCard()}<figcaption>${L("Settings › Advanced › Command line. Hover or focus a status icon for its tooltip. Cursor reads Claude Code's and Codex's folders, so it shows installed through them and has no button.", "设置 › 高级 › 命令行。悬停或聚焦状态图标显示提示。Cursor 会读取 Claude Code 和 Codex 的文件夹，所以显示为通过它们安装，没有按钮。")}</figcaption></figure>`;
-	document.getElementById("dot-row").innerHTML =
-		`<figure>${titleBar(true)}<figcaption>${L("After updating from a version without it: a dot on Settings, once", "从没有这项功能的版本升级后：设置按钮上出现一个点，只出现一次")}</figcaption></figure><figure>${titleBar(false)}<figcaption>${L("Gone as soon as Settings › Advanced is opened. Never shown after a fresh install", "打开设置 › 高级后消失。全新安装不会出现")}</figcaption></figure>`;
 };
 
 const copy = () => {
@@ -111,12 +107,6 @@ const copy = () => {
 		"l-settings",
 		"AI agent rows sit under the frameever command row. Each row is the agent's name, a status icon with a tooltip, and Install or Remove.",
 		"AI agent 行在 frameever 命令行下面。每行是 agent 名称、带提示的状态图标，以及安装或移除。",
-	);
-	text("t-dot", "Settings button dot", "设置按钮上的点");
-	text(
-		"l-dot",
-		"A one-time pointer for upgraders. Nothing is installed for them.",
-		"给升级用户的一次性提示。不会替他们安装任何东西。",
 	);
 	text("t-rules", "Rules", "规则");
 	text(
@@ -169,8 +159,8 @@ const copy = () => {
 			[
 				["Upgraders", "升级用户"],
 				[
-					"Nothing is installed. A dot on the Settings button shows once, until Settings › Advanced is opened.",
-					"什么都不装。设置按钮上出现一个点，打开设置 › 高级后消失。",
+					"Nothing is installed and nothing is marked. What's new for the release introduces AI agents.",
+					"什么都不装，也不加标记。版本的新功能介绍里讲 AI agent。",
 				],
 			],
 			[
@@ -283,7 +273,6 @@ shell({
 	sections: [
 		["installer", "Installer option", "安装器选项"],
 		["settings", "Settings", "设置"],
-		["dot", "Settings button dot", "设置按钮上的点"],
 		["rules", "Rules", "规则"],
 		["inventory", "Where everything went", "功能位置"],
 		["references", "References", "参考"],
