@@ -420,6 +420,8 @@ export async function whatsNew({ flags, positional }) {
 export const MAX_HIGHLIGHTS = 5;
 const MAX_ZH_TITLE = 6;
 const MAX_EN_WORDS = 3;
+const MAX_ZH_LINE = 24;
+const MAX_EN_LINE_WORDS = 12;
 const HIGHLIGHT = /^-\s+\*\*(.+?)\*\*\s*[:：]\s*(.+)$/;
 
 function highlightBlock(lines, heading) {
@@ -461,7 +463,7 @@ export function checkReleaseMedia(section, version, dir = mediaRoot) {
 			`### 亮点 (${zh.length}) and ### Highlights (${en.length}) need the same number of lines`,
 		);
 	}
-	for (const { title } of [...zh, ...en]) {
+	for (const { title, line } of [...zh, ...en]) {
 		if (/[㐀-鿿]/.test(title)) {
 			if ([...title].length > MAX_ZH_TITLE) {
 				problems.push(
@@ -471,6 +473,17 @@ export function checkReleaseMedia(section, version, dir = mediaRoot) {
 		} else if (title.split(/\s+/).length > MAX_EN_WORDS) {
 			problems.push(
 				`Highlight title "${title}" is over ${MAX_EN_WORDS} words`,
+			);
+		}
+		if (/[㐀-鿿]/.test(line)) {
+			if ([...line].length > MAX_ZH_LINE) {
+				problems.push(
+					`Highlight "${title}" line is over ${MAX_ZH_LINE} characters; see docs/copy-style.md`,
+				);
+			}
+		} else if (line.split(/\s+/).length > MAX_EN_LINE_WORDS) {
+			problems.push(
+				`Highlight "${title}" line is over ${MAX_EN_LINE_WORDS} words; see docs/copy-style.md`,
 			);
 		}
 	}

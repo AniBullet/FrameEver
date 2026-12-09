@@ -95,6 +95,20 @@ Every error says what happened and what to do next.
 | Your screen recordings will appear here. Start recording to get started! | Recordings you make appear here. [Start recording] |
 | No presets yet — create one in the editor first. | Presets you save in the editor appear here. [Open editor] |
 
+## Release notes, highlights and What's new
+
+No paragraphs. What's new and the update panel show a title and one line per highlight, and a list of one-line changes.
+
+- Highlight title: at most 6 Chinese characters or 2–3 English words.
+- Highlight line: one sentence, at most 24 Chinese characters or 12 English words. It is the caption under the picture, so it fits one line.
+- Change list item: one line saying what the user sees now. No file names, function names or internals.
+- `pnpm fe release` refuses a highlight title or line over these limits.
+
+| Before | After |
+|---|---|
+| **对比轨**：主轨下方再放一个片段，左右、上下、画中画或擦除对比，每一半可以单独取景 | **对比轨**：主轨下方再放一个片段对比 |
+| **Cursor and zoom**: the cursor trails on a spring and lands on every click; auto zoom keeps clear of the camera and follows where the cursor rests | **Cursor and zoom**: a smoother cursor, and auto zoom that follows it |
+
 ## Simplified Chinese
 
 - Natural, concise Chinese, not word-for-word. The product is 帧刻 in Chinese text.

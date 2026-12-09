@@ -270,3 +270,28 @@ test("the release check enforces the highlight limits", () => {
 	assert.doesNotMatch(english.join("\n"), /characters|words/);
 	rmSync(dir, { recursive: true });
 });
+
+test("the release check rejects a highlight sentence that does not fit one line", () => {
+	const dir = mediaDir([]);
+	const zhLimit = "字".repeat(24);
+	const enLimit = Array.from({ length: 12 }, () => "word").join(" ");
+	const fits = checkReleaseMedia(
+		`### 亮点\n- **标题**：${zhLimit}\n\n### Highlights\n- **Title**: ${enLimit}\n`,
+		"1.2.0",
+		dir,
+	);
+	assert.doesNotMatch(fits.join("\n"), /characters|words/);
+	const zh = checkReleaseMedia(
+		`### 亮点\n- **标题**：${zhLimit}字\n`,
+		"1.2.0",
+		dir,
+	);
+	assert.match(zh.join("\n"), /"标题" line is over 24 characters/);
+	const en = checkReleaseMedia(
+		`### Highlights\n- **Title**: ${enLimit} word\n`,
+		"1.2.0",
+		dir,
+	);
+	assert.match(en.join("\n"), /"Title" line is over 12 words/);
+	rmSync(dir, { recursive: true });
+});
