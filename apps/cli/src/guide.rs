@@ -211,7 +211,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "agents install",
-                "Install the FrameEver skill into a skills folder: --target <shared|claude|antigravity|agent id> or --folder <path>. --dry-run previews; --yes skips the prompt.",
+                "Install the FrameEver skill into a skills folder: --target <agents|claude|antigravity|agent id> or --folder <path>. --dry-run previews; --yes skips the prompt.",
                 OutputMode::SingleJson,
                 &[],
             ),

@@ -25,7 +25,7 @@ enum AgentsCommands {
 
 #[derive(Args)]
 struct InstallArgs {
-    /// A folder id (shared, claude, antigravity) or an agent id (codex, cursor, ...)
+    /// A folder id (agents, claude, antigravity) or an agent id (codex, cursor, ...)
     #[arg(long, required_unless_present = "folder", conflicts_with = "folder")]
     target: Option<String>,
     /// A skills folder of your own; FrameEver remembers it
@@ -41,7 +41,7 @@ struct InstallArgs {
 
 #[derive(Args)]
 struct RemoveArgs {
-    /// A folder id (shared, claude, antigravity) or an agent id (codex, cursor, ...)
+    /// A folder id (agents, claude, antigravity) or an agent id (codex, cursor, ...)
     #[arg(long, conflicts_with = "folder")]
     target: Option<String>,
     /// A skills folder of your own

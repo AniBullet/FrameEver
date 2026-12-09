@@ -44,7 +44,7 @@ const readers = {
 };
 
 const places = [
-	["shared", "Shared folder", "通用目录", "~/.agents/skills"],
+	["shared", "Common folder", "通用目录", "~/.agents/skills"],
 	["claude", "Claude Code", "Claude Code", "~/.claude/skills"],
 	["antigravity", "Antigravity", "Antigravity", "~/.gemini/config/skills"],
 ];
@@ -147,7 +147,7 @@ const paint = () => {
 		label: L("State", "状态"),
 		options: [
 			["upgrade", "Upgraded, nothing installed", "升级后，什么都没装"],
-			["shared", "Shared folder installed", "已装通用目录"],
+			["shared", "Common folder installed", "已装通用目录"],
 			["all", "Two folders and one of your own", "两个目录和一个自选文件夹"],
 		],
 	});
@@ -246,8 +246,8 @@ const copy = () => {
 			[
 				["By hand", "手动"],
 				[
-					"frameever agents list; frameever agents install --target shared|claude|antigravity|<agent> or --folder <path>; frameever agents remove [--target … | --folder …]; --dry-run previews.",
-					"frameever agents list；frameever agents install --target shared|claude|antigravity|<agent> 或 --folder <路径>；frameever agents remove [--target … | --folder …]；--dry-run 只预览。",
+					"frameever agents list; frameever agents install --target agents|claude|antigravity|<agent> or --folder <path>; frameever agents remove [--target … | --folder …]; --dry-run previews.",
+					"frameever agents list；frameever agents install --target agents|claude|antigravity|<agent> 或 --folder <路径>；frameever agents remove [--target … | --folder …]；--dry-run 只预览。",
 				],
 			],
 		],

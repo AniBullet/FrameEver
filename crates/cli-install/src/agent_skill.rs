@@ -10,17 +10,17 @@ pub const HOME_ENV: &str = "FRAMEEVER_AGENT_HOME";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    Shared,
+    Agents,
     Claude,
     Antigravity,
 }
 
 impl Place {
-    pub const ALL: [Place; 3] = [Place::Shared, Place::Claude, Place::Antigravity];
+    pub const ALL: [Place; 3] = [Place::Agents, Place::Claude, Place::Antigravity];
 
     pub fn id(self) -> &'static str {
         match self {
-            Place::Shared => "shared",
+            Place::Agents => "agents",
             Place::Claude => "claude",
             Place::Antigravity => "antigravity",
         }
@@ -55,25 +55,25 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "codex",
         label: "Codex",
         detect: &[".codex"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "cursor",
         label: "Cursor",
         detect: &[".cursor"],
-        reads: &[Place::Shared, Place::Claude],
+        reads: &[Place::Agents, Place::Claude],
     },
     AgentSpec {
         id: "copilot",
         label: "GitHub Copilot",
         detect: &[".copilot"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "gemini",
         label: "Gemini CLI",
         detect: &[".gemini"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "antigravity",
@@ -85,67 +85,67 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "opencode",
         label: "OpenCode",
         detect: &[".config/opencode"],
-        reads: &[Place::Shared, Place::Claude],
+        reads: &[Place::Agents, Place::Claude],
     },
     AgentSpec {
         id: "amp",
         label: "Amp",
         detect: &[".config/amp"],
-        reads: &[Place::Shared, Place::Claude],
+        reads: &[Place::Agents, Place::Claude],
     },
     AgentSpec {
         id: "cline",
         label: "Cline",
         detect: &[".cline"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "roo",
         label: "Roo Code",
         detect: &[".roo"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "kilo",
         label: "Kilo Code",
         detect: &[".kilo", ".kilocode"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "windsurf",
         label: "Windsurf",
         detect: &[".codeium/windsurf", ".config/devin"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "kiro",
         label: "Kiro",
         detect: &[".kiro"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "goose",
         label: "goose",
         detect: &[".config/goose"],
-        reads: &[Place::Shared, Place::Claude],
+        reads: &[Place::Agents, Place::Claude],
     },
     AgentSpec {
         id: "qwen",
         label: "Qwen Code",
         detect: &[".qwen"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "droid",
         label: "Factory Droid",
         detect: &[".factory"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
     AgentSpec {
         id: "junie",
         label: "Junie",
         detect: &[".junie"],
-        reads: &[Place::Shared],
+        reads: &[Place::Agents],
     },
 ];
 
@@ -272,7 +272,7 @@ impl Home {
 
     pub fn path(&self, folder: &Folder) -> PathBuf {
         match folder {
-            Folder::Place(Place::Shared) => self.root.join(".agents/skills"),
+            Folder::Place(Place::Agents) => self.root.join(".agents/skills"),
             Folder::Place(Place::Claude) => self.root.join(".claude/skills"),
             Folder::Place(Place::Antigravity) => self.root.join(".gemini/config/skills"),
             Folder::Custom(path) => path.clone(),
@@ -473,7 +473,7 @@ impl Home {
 
         let legacy = self.legacy_copies();
         if !legacy.is_empty() {
-            let shared = Folder::Place(Place::Shared);
+            let shared = Folder::Place(Place::Agents);
             if !self.installed(&shared) {
                 let plan = self.plan_install(&shared);
                 changed += plan.len();
@@ -529,7 +529,7 @@ mod tests {
     }
 
     fn shared() -> Folder {
-        Folder::Place(Place::Shared)
+        Folder::Place(Place::Agents)
     }
 
     fn claude() -> Folder {
@@ -561,7 +561,7 @@ mod tests {
             assert!(!spec.reads.is_empty());
         }
         assert!(agent("emacs").is_none());
-        assert_eq!(primary(agent_spec("cursor")), Place::Shared);
+        assert_eq!(primary(agent_spec("cursor")), Place::Agents);
     }
 
     #[test]
@@ -600,12 +600,12 @@ mod tests {
     fn installing_shared_reaches_every_shared_reader_but_not_claude_code() {
         let (_dir, home) = home();
         install(&home, &shared());
-        let readers: Vec<_> = readers(Place::Shared).collect();
+        let readers: Vec<_> = readers(Place::Agents).collect();
         assert!(readers.len() > 10);
         for spec in readers {
             assert_eq!(
                 home.agent_installed(spec),
-                Some(Place::Shared),
+                Some(Place::Agents),
                 "{}",
                 spec.id
             );
@@ -621,7 +621,7 @@ mod tests {
         install(&home, &claude());
         assert_eq!(home.agent_installed(cursor), Some(Place::Claude));
         install(&home, &shared());
-        assert_eq!(home.agent_installed(cursor), Some(Place::Shared));
+        assert_eq!(home.agent_installed(cursor), Some(Place::Agents));
     }
 
     #[test]
@@ -778,7 +778,7 @@ mod tests {
         let (dir, home) = home();
         make_dirs(&dir, &[".claude", ".cursor", ".junie"]);
         let installed = home.install_detected().unwrap();
-        assert_eq!(installed, vec![Place::Shared, Place::Claude]);
+        assert_eq!(installed, vec![Place::Agents, Place::Claude]);
         assert!(copy(&dir, ".claude/skills").exists());
         assert!(copy(&dir, ".agents/skills").exists());
         assert!(!copy(&dir, ".gemini/config/skills").exists());
@@ -798,7 +798,7 @@ mod tests {
     fn install_detected_gives_a_cursor_only_machine_one_copy() {
         let (dir, home) = home();
         make_dirs(&dir, &[".cursor"]);
-        assert_eq!(home.install_detected().unwrap(), vec![Place::Shared]);
+        assert_eq!(home.install_detected().unwrap(), vec![Place::Agents]);
         assert!(!copy(&dir, ".claude/skills").exists());
     }
 
@@ -809,7 +809,7 @@ mod tests {
         assert!(home.detected(agent_spec("antigravity")));
         assert!(home.detected(agent_spec("gemini")));
         let installed = home.install_detected().unwrap();
-        assert_eq!(installed, vec![Place::Shared, Place::Antigravity]);
+        assert_eq!(installed, vec![Place::Agents, Place::Antigravity]);
     }
 
     #[test]

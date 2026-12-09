@@ -201,7 +201,7 @@ mod tests {
         for decided in [Offer::Install, Offer::Skip, Offer::Seen] {
             assert!(!needs_attention(&home, Some(decided)));
         }
-        install(&home, &Folder::Place(Place::Shared), true, || Ok(())).unwrap();
+        install(&home, &Folder::Place(Place::Agents), true, || Ok(())).unwrap();
         assert!(!needs_attention(&home, None));
     }
 
@@ -268,7 +268,7 @@ mod tests {
                 .map(|row| row.folder.clone())
                 .collect::<Vec<_>>(),
             vec![
-                Folder::Place(Place::Shared),
+                Folder::Place(Place::Agents),
                 Folder::Place(Place::Claude),
                 Folder::Place(Place::Antigravity),
                 Folder::Custom(custom.clone()),

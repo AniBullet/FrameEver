@@ -1631,7 +1631,7 @@ impl SettingsWindow {
             let working = busy.as_ref() == Some(&row.folder);
             let path = row.path.to_string_lossy().to_string();
             let name: gpui::AnyElement = match &row.folder {
-                Folder::Place(Place::Shared) => div().child(t!("Shared folder")).into_any_element(),
+                Folder::Place(Place::Agents) => div().child(t!("Common folder")).into_any_element(),
                 Folder::Place(Place::Claude) => div().child("Claude Code").into_any_element(),
                 Folder::Place(Place::Antigravity) => div().child("Antigravity").into_any_element(),
                 Folder::Custom(_) => div()

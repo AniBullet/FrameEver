@@ -1032,7 +1032,7 @@ fn agent_installer_rejects_an_unknown_target_and_names_the_valid_ones() {
     );
     assert_eq!(output.status.code(), Some(1));
     let error = parse_json(&output)["error"].as_str().unwrap().to_string();
-    for id in ["shared", "claude", "antigravity", "codex", "cursor"] {
+    for id in ["agents", "claude", "antigravity", "codex", "cursor"] {
         assert!(error.contains(id), "error missing {id}: {error}");
     }
     assert!(!home.path().join(".agents").exists());
@@ -1045,7 +1045,7 @@ fn agent_installer_needs_exactly_one_of_target_and_folder() {
     assert_eq!(neither.status.code(), Some(2));
     let both = agents_in(
         home.path(),
-        &["install", "--target", "shared", "--folder", "x", "--yes"],
+        &["install", "--target", "agents", "--folder", "x", "--yes"],
     );
     assert_eq!(both.status.code(), Some(2));
 }
@@ -1090,7 +1090,7 @@ fn agent_remove_without_a_target_takes_every_copy() {
     let home = tempfile::tempdir().unwrap();
     let custom = home.path().join("work/skills");
     for args in [
-        vec!["install", "--target", "shared", "--yes"],
+        vec!["install", "--target", "agents", "--yes"],
         vec!["install", "--target", "claude", "--yes"],
         vec!["install", "--folder", custom.to_str().unwrap(), "--yes"],
     ] {
@@ -1136,7 +1136,7 @@ fn agent_list_reports_folders_and_agents_as_json() {
 
     let folders = json["folders"].as_array().unwrap();
     let ids: Vec<&str> = folders.iter().map(|f| f["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["shared", "claude", "antigravity"]);
+    assert_eq!(ids, ["agents", "claude", "antigravity"]);
     let shared = &folders[0];
     assert_eq!(shared["installed"], true);
     assert!(
@@ -1158,9 +1158,9 @@ fn agent_list_reports_folders_and_agents_as_json() {
     let agents = json["agents"].as_array().unwrap();
     let find = |id: &str| agents.iter().find(|a| a["id"] == id).unwrap();
     assert_eq!(find("cursor")["detected"], true);
-    assert_eq!(find("cursor")["installedThrough"], "shared");
+    assert_eq!(find("cursor")["installedThrough"], "agents");
     assert_eq!(find("codex")["detected"], false);
-    assert_eq!(find("codex")["installedThrough"], "shared");
+    assert_eq!(find("codex")["installedThrough"], "agents");
     assert_eq!(find("claude")["installedThrough"], serde_json::Value::Null);
     assert_eq!(find("claude")["label"], "Claude Code");
 }
