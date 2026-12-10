@@ -1423,7 +1423,7 @@ impl H264Encoder {
         {
             frame = hw_frames.frame_from_pixels(&frame).map_err(|error| {
                 warn!(%error, "Could not upload a software frame to the D3D11 encoder");
-                QueueFrameError::Converter(ffmpeg::Error::InvalidData)
+                QueueFrameError::Encode(ffmpeg::Error::External)
             })?;
         }
 
@@ -2427,6 +2427,49 @@ mod crashed_encoder_tests {
         assert_eq!(
             without_crashed_encoders(&["h264_mf", "libx264"], crashed(&["libx264", "h264_mf"])),
             ["libx264"]
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod d3d11_upload_tests {
+    use super::*;
+
+    #[test]
+    fn a_software_frame_the_zero_copy_encoder_cannot_upload_counts_as_an_encoder_failure() {
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut output = format::output(&directory.path().join("upload.mp4")).unwrap();
+        let config = VideoInfo::from_raw_ffmpeg(format::Pixel::RGBA, 320, 240, 30);
+        let Ok(mut encoder) = H264EncoderBuilder::new(config)
+            .with_preset(H264Preset::Ultrafast)
+            .build_d3d11_hw_input(&mut output, &device)
+        else {
+            eprintln!("skipped: no NVENC zero-copy input on this machine");
+            return;
+        };
+        encoder.d3d11_hw = Some(Arc::new(
+            D3D11HwFrames::new(
+                &device,
+                windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+                (640, 240),
+                (320, 240),
+                30,
+            )
+            .unwrap(),
+        ));
+        output.write_header().unwrap();
+
+        let result = encoder.queue_frame(
+            frame::Video::new(format::Pixel::RGBA, 320, 240),
+            Duration::ZERO,
+            &mut output,
+        );
+
+        assert!(
+            matches!(result, Err(QueueFrameError::Encode(_))),
+            "{result:?}"
         );
     }
 }

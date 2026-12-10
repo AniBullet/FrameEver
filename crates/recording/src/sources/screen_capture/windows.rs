@@ -379,10 +379,20 @@ impl WindowsFrameScaler {
 #[cfg(test)]
 impl ScreenFrame {
     pub(crate) fn solid_bgra(device: &ID3D11Device, width: u32, height: u32) -> Self {
-        let pixel_data = vec![128u8; (width * height * 4) as usize];
+        Self::solid_bgra_in_texture(device, width, height, (width, height))
+    }
+
+    pub(crate) fn solid_bgra_in_texture(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        (texture_width, texture_height): (u32, u32),
+    ) -> Self {
+        let pixel_data =
+            vec![128u8; (width.max(texture_width) * height.max(texture_height) * 4) as usize];
         let texture_desc = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
+            Width: texture_width,
+            Height: texture_height,
             MipLevels: 1,
             ArraySize: 1,
             Format: ::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -397,7 +407,7 @@ impl ScreenFrame {
         };
         let subresource_data = D3D11_SUBRESOURCE_DATA {
             pSysMem: pixel_data.as_ptr() as *const _,
-            SysMemPitch: width * 4,
+            SysMemPitch: texture_width * 4,
             SysMemSlicePitch: 0,
         };
         let mut texture = None;

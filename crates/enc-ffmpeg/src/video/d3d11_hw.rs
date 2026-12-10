@@ -18,9 +18,9 @@ use windows::{
             D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
             D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
             D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2DARRAY, ID3D11Device,
-            ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice,
-            ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-            ID3D11VideoProcessorOutputView,
+            ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1,
+            ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+            ID3D11VideoProcessorInputView,
         },
         Dxgi::Common::{
             DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
@@ -60,6 +60,8 @@ pub enum D3D11HwError {
         actual: (u32, u32),
         expected: (u32, u32),
     },
+    #[error("The capture texture has DXGI format {0}, not the encoder's")]
+    TextureFormat(i32),
 }
 
 #[repr(C)]
@@ -94,7 +96,6 @@ struct Nv12Converter {
     processor: ID3D11VideoProcessor,
     input_texture: ID3D11Texture2D,
     input_view: ID3D11VideoProcessorInputView,
-    output_views: Vec<Option<(usize, ID3D11VideoProcessorOutputView)>>,
 }
 
 impl Nv12Converter {
@@ -184,25 +185,16 @@ impl Nv12Converter {
             processor,
             input_texture,
             input_view,
-            output_views: vec![None; POOL_SIZE as usize],
         })
     }
 
-    fn output_view(
-        &mut self,
+    fn convert(
+        &self,
+        source: Option<Source<'_>>,
         surface: &ID3D11Texture2D,
         index: u32,
-    ) -> windows::core::Result<ID3D11VideoProcessorOutputView> {
-        let key = surface.as_raw() as usize;
-        let slot = index as usize;
-        if slot >= self.output_views.len() {
-            self.output_views.resize(slot + 1, None);
-        }
-        if let Some((cached, view)) = &self.output_views[slot]
-            && *cached == key
-        {
-            return Ok(view.clone());
-        }
+    ) -> windows::core::Result<()> {
+        let reads_capture_texture = matches!(source, Some(Source::Texture(..)));
         let desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
             ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
             Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
@@ -222,21 +214,10 @@ impl Nv12Converter {
                 Some(&mut view),
             )
         }?;
-        let view = view.ok_or_else(windows::core::Error::from_thread)?;
-        self.output_views[slot] = Some((key, view.clone()));
-        Ok(view)
-    }
-
-    fn convert(
-        &mut self,
-        source: Source<'_>,
-        surface: &ID3D11Texture2D,
-        index: u32,
-    ) -> windows::core::Result<()> {
-        let output = self.output_view(surface, index)?;
+        let output = view.ok_or_else(windows::core::Error::from_thread)?;
         unsafe {
             match source {
-                Source::Texture(texture, area) => self.context.CopySubresourceRegion(
+                Some(Source::Texture(texture, area)) => self.context.CopySubresourceRegion(
                     &self.input_texture,
                     0,
                     0,
@@ -246,7 +227,7 @@ impl Nv12Converter {
                     0,
                     Some(&area),
                 ),
-                Source::Pixels(pixels, stride) => self.context.UpdateSubresource(
+                Some(Source::Pixels(pixels, stride)) => self.context.UpdateSubresource(
                     &self.input_texture,
                     0,
                     None,
@@ -254,6 +235,7 @@ impl Nv12Converter {
                     stride,
                     0,
                 ),
+                None => {}
             }
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
@@ -266,6 +248,9 @@ impl Nv12Converter {
                     .VideoProcessorBlt(&self.processor, &output, 0, &streams);
             let [mut stream] = streams;
             ManuallyDrop::drop(&mut stream.pInputSurface);
+            if reads_capture_texture {
+                self.context.Flush();
+            }
             result
         }
     }
@@ -277,7 +262,7 @@ pub struct D3D11HwFrames {
     frames_ctx: *mut AVBufferRef,
     converter: Mutex<Nv12Converter>,
     input_size: (u32, u32),
-    input_pixel: ffmpeg::format::Pixel,
+    input_format: DXGI_FORMAT,
 }
 
 unsafe impl Send for D3D11HwFrames {}
@@ -291,9 +276,14 @@ impl D3D11HwFrames {
         output_size: (u32, u32),
         fps: u32,
     ) -> Result<Self, D3D11HwError> {
+        if let Ok(multithread) = device.cast::<ID3D11Multithread>() {
+            unsafe {
+                let _ = multithread.SetMultithreadProtected(true);
+            }
+        }
         let converter = Nv12Converter::new(device, input_format, input_size, output_size, fps)
             .map_err(D3D11HwError::VideoProcessor)?;
-        unsafe {
+        let frames = unsafe {
             let mut device_ctx = av_hwdevice_ctx_alloc(AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA);
             if device_ctx.is_null() {
                 return Err(D3D11HwError::DeviceAllocation);
@@ -327,19 +317,17 @@ impl D3D11HwFrames {
                 return Err(D3D11HwError::FramesInit(init));
             }
 
-            Ok(Self {
+            Self {
                 device: device.clone(),
                 device_ctx,
                 frames_ctx,
                 converter: Mutex::new(converter),
                 input_size,
-                input_pixel: if input_format == DXGI_FORMAT_B8G8R8A8_UNORM {
-                    ffmpeg::format::Pixel::BGRA
-                } else {
-                    ffmpeg::format::Pixel::RGBA
-                },
-            })
-        }
+                input_format,
+            }
+        };
+        frames.encode_source(None)?;
+        Ok(frames)
     }
 
     pub(crate) unsafe fn attach_to_encoder(&self, encoder_ctx: *mut AVCodecContext) {
@@ -365,6 +353,17 @@ impl D3D11HwFrames {
         if !same_device {
             return Err(D3D11HwError::DeviceMismatch);
         }
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { texture.GetDesc(&mut desc) };
+        if desc.Width < width || desc.Height < height {
+            return Err(D3D11HwError::SizeMismatch {
+                actual: (desc.Width, desc.Height),
+                expected: self.input_size,
+            });
+        }
+        if desc.Format != self.input_format {
+            return Err(D3D11HwError::TextureFormat(desc.Format.0));
+        }
         let area = D3D11_BOX {
             left: 0,
             top: 0,
@@ -373,7 +372,7 @@ impl D3D11HwFrames {
             bottom: height,
             back: 1,
         };
-        self.encode_source(Source::Texture(texture, area))
+        self.encode_source(Some(Source::Texture(texture, area)))
     }
 
     pub fn frame_from_pixels(
@@ -387,16 +386,24 @@ impl D3D11HwFrames {
                 expected: self.input_size,
             });
         }
-        if frame.format() != self.input_pixel {
+        let input_pixel = if self.input_format == DXGI_FORMAT_B8G8R8A8_UNORM {
+            ffmpeg::format::Pixel::BGRA
+        } else {
+            ffmpeg::format::Pixel::RGBA
+        };
+        if frame.format() != input_pixel {
             return Err(D3D11HwError::PixelFormat(frame.format()));
         }
         let mut hw_frame =
-            self.encode_source(Source::Pixels(frame.data(0), frame.stride(0) as u32))?;
+            self.encode_source(Some(Source::Pixels(frame.data(0), frame.stride(0) as u32)))?;
         hw_frame.set_pts(frame.pts());
         Ok(hw_frame)
     }
 
-    fn encode_source(&self, source: Source<'_>) -> Result<ffmpeg::frame::Video, D3D11HwError> {
+    fn encode_source(
+        &self,
+        source: Option<Source<'_>>,
+    ) -> Result<ffmpeg::frame::Video, D3D11HwError> {
         let mut frame = ffmpeg::frame::Video::empty();
         let result = unsafe { av_hwframe_get_buffer(self.frames_ctx, frame.as_mut_ptr(), 0) };
         if result < 0 {
@@ -456,6 +463,19 @@ pub fn download(
                 height,
                 ffmpeg::software::scaling::Flags::BILINEAR,
             )?;
+            unsafe {
+                let bt709 = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_ITU709);
+                ffmpeg::ffi::sws_setColorspaceDetails(
+                    converter.as_mut_ptr(),
+                    bt709,
+                    0,
+                    bt709,
+                    1,
+                    0,
+                    1 << 16,
+                    1 << 16,
+                );
+            }
             let mut converted = ffmpeg::frame::Video::empty();
             converter.run(&nv12, &mut converted)?;
             converted
@@ -475,7 +495,7 @@ mod tests {
             D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
             D3D11_USAGE_DEFAULT, ID3D11Texture2D,
         },
-        Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
+        Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
     };
 
     const WIDTH: u32 = 384;
@@ -706,5 +726,93 @@ mod tests {
             frames.frame_from_texture(&texture, WIDTH, HEIGHT),
             Err(super::D3D11HwError::SizeMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn a_texture_smaller_than_the_frame_or_of_another_format_is_refused() {
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = bars_texture(&device);
+        let Ok(larger) = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH * 2, HEIGHT),
+            (WIDTH * 2, HEIGHT),
+            30,
+        ) else {
+            eprintln!("skipped: no D3D11 video processor on this machine");
+            return;
+        };
+        assert!(matches!(
+            larger.frame_from_texture(&texture, WIDTH * 2, HEIGHT),
+            Err(super::D3D11HwError::SizeMismatch { .. })
+        ));
+        let bgra = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            (WIDTH, HEIGHT),
+            (WIDTH, HEIGHT),
+            30,
+        )
+        .unwrap();
+        assert!(matches!(
+            bgra.frame_from_texture(&texture, WIDTH, HEIGHT),
+            Err(super::D3D11HwError::TextureFormat(_))
+        ));
+    }
+
+    #[test]
+    fn a_zero_copy_frame_downloaded_for_a_software_encoder_keeps_its_colours() {
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = bars_texture(&device);
+        let Ok(frames) = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH, HEIGHT),
+            (WIDTH, HEIGHT),
+            30,
+        ) else {
+            eprintln!("skipped: no D3D11 video processor on this machine");
+            return;
+        };
+        let hw_frame = frames.frame_from_texture(&texture, WIDTH, HEIGHT).unwrap();
+        let rgba = super::download(&hw_frame, format::Pixel::RGBA, (WIDTH, HEIGHT)).unwrap();
+        let mut rgb = frame::Video::empty();
+        ffmpeg::software::scaling::Context::get(
+            format::Pixel::RGBA,
+            WIDTH,
+            HEIGHT,
+            format::Pixel::RGB24,
+            WIDTH,
+            HEIGHT,
+            ffmpeg::software::scaling::Flags::POINT,
+        )
+        .unwrap()
+        .run(&rgba, &mut rgb)
+        .unwrap();
+        assert_bars(&rgb);
+    }
+
+    #[test]
+    fn the_encoder_device_is_made_safe_for_the_capture_and_encoder_threads() {
+        use windows::Win32::Graphics::Direct3D11::ID3D11Multithread;
+        use windows::core::Interface;
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        if super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH, HEIGHT),
+            (WIDTH, HEIGHT),
+            30,
+        )
+        .is_err()
+        {
+            eprintln!("skipped: no D3D11 video processor on this machine");
+            return;
+        }
+        let multithread: ID3D11Multithread = device.cast().unwrap();
+        assert!(unsafe { multithread.GetMultithreadProtected() }.as_bool());
     }
 }

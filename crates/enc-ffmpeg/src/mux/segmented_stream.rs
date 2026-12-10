@@ -802,11 +802,17 @@ impl SegmentedVideoEncoder {
         }
         let failed_encoder = self.encoder.codec_name();
         self.encoder.replace_with_software()?;
+        let replacement = self.encoder.codec_name();
         tracing::warn!(
             failed_encoder = %failed_encoder,
-            replacement = %self.encoder.codec_name(),
-            "Capture moved to another D3D11 device; recording continues on the software video encoder"
+            replacement = %replacement,
+            "Zero-copy D3D11 input stopped working; recording continues on the software video encoder"
         );
+        self.pending_fallback = Some(EncoderFallback {
+            failed_encoder,
+            error: ffmpeg::Error::External,
+            replacement,
+        });
         Ok(())
     }
 
@@ -2286,6 +2292,36 @@ mod encoder_fallback_tests {
         decoder.send_eof().unwrap();
         receive(&mut decoder, &mut decoded);
         decoded
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn leaving_the_zero_copy_input_reports_the_replacement_encoder() {
+        ffmpeg::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let mut encoder = SegmentedVideoEncoder::init(
+            temp.path().to_path_buf(),
+            VideoInfo::from_raw_ffmpeg(ffmpeg::format::Pixel::RGBA, 320, 240, 30),
+            SegmentedVideoEncoderConfig {
+                d3d11_hw_input: Some(device),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if !encoder.is_d3d11_hw_input() {
+            eprintln!("skipped: no NVENC zero-copy input on this machine");
+            return;
+        }
+
+        encoder.leave_d3d11_input().unwrap();
+
+        let fallback = encoder
+            .take_encoder_fallback()
+            .expect("leaving the zero-copy input is reported");
+        assert_eq!(fallback.failed_encoder, "h264_nvenc");
+        assert_ne!(fallback.replacement, "h264_nvenc");
+        assert!(!encoder.is_d3d11_hw_input());
     }
 
     #[test]

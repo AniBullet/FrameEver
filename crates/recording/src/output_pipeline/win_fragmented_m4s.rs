@@ -15,7 +15,6 @@ use crate::{
     stop_progress::StopProgress,
 };
 use anyhow::{Context, anyhow};
-use frameever_enc_ffmpeg::d3d11_hw::D3D11HwError;
 use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
 use frameever_enc_ffmpeg::segmented_stream::{
     DiskSpaceCallback, QueueFrameError, SegmentedVideoEncoder, SegmentedVideoEncoderConfig,
@@ -815,6 +814,7 @@ impl WindowsFragmentedM4SMuxer {
                         error!("Encoder mutex poisoned - encoder thread likely panicked, stopping");
                         return Err(e);
                     }
+                    read_back_once_off_d3d11(&mut last_ffmpeg_frame, &encoder_clone, &video_config);
                 }
 
                 if total_frames > 0 {
@@ -870,15 +870,40 @@ fn encoder_frame(
     if pixels_untouched && encoder.is_d3d11_hw_input() {
         match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
             Ok(hw_frame) => return Ok(hw_frame),
-            Err(D3D11HwError::DeviceMismatch) => {
-                warn!("Capture texture is on another D3D11 device, leaving the zero-copy path");
+            Err(error) => {
+                warn!(%error, "Leaving the zero-copy D3D11 path for the readback path");
                 encoder.leave_d3d11_input()?;
             }
-            Err(error) => return Err(error.into()),
         }
     }
     drop(encoder);
     Ok(frame.as_ffmpeg()?)
+}
+
+fn read_back_once_off_d3d11(
+    last: &mut Option<ffmpeg::frame::Video>,
+    encoder: &Mutex<SegmentedVideoEncoder>,
+    video_config: &VideoInfo,
+) {
+    let Some(frame) = last
+        .as_ref()
+        .filter(|frame| frame.format() == ffmpeg::format::Pixel::D3D11)
+    else {
+        return;
+    };
+    if !encoder
+        .lock()
+        .is_ok_and(|encoder| !encoder.is_d3d11_hw_input())
+    {
+        return;
+    }
+    *last = frameever_enc_ffmpeg::d3d11_hw::download(
+        frame,
+        video_config.pixel_format,
+        (video_config.width, video_config.height),
+    )
+    .inspect_err(|error| warn!(%error, "Could not read back the last zero-copy frame"))
+    .ok();
 }
 
 fn hand_to_encoder<T>(
@@ -1549,6 +1574,7 @@ mod tests {
     async fn record_solid_frames(
         encoder_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
         frame_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        texture_size: Option<(u32, u32)>,
     ) -> usize {
         use super::{WindowsFragmentedM4SMuxer, WindowsFragmentedM4SMuxerConfig};
         use crate::{Muxer, TaskPool, VideoMuxer, screen_capture};
@@ -1582,7 +1608,12 @@ mod tests {
             muxer
                 .send_video_frame(
                     screen_capture::VideoFrame {
-                        frame: screen_capture::ScreenFrame::solid_bgra(frame_device, width, height),
+                        frame: screen_capture::ScreenFrame::solid_bgra_in_texture(
+                            frame_device,
+                            width,
+                            height,
+                            texture_size.unwrap_or((width, height)),
+                        ),
                         timestamp: frameever_timestamp::Timestamp::Instant(Instant::now()),
                     },
                     start.elapsed(),
@@ -1626,16 +1657,29 @@ mod tests {
         let device = crate::capture_pipeline::create_d3d_device().unwrap();
         let other_device = crate::capture_pipeline::create_d3d_device().unwrap();
 
-        let same = record_solid_frames(&device, &device).await;
+        let same = record_solid_frames(&device, &device, None).await;
         assert!(
             (36..=44).contains(&same),
             "zero-copy wrote {same} of 40 frames"
         );
 
-        let moved = record_solid_frames(&device, &other_device).await;
+        let moved = record_solid_frames(&device, &other_device, None).await;
         assert!(
             (36..=44).contains(&moved),
             "after a device change {moved} of 40 frames were written"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn studio_frames_the_gpu_cannot_convert_reach_the_file_through_the_readback_path() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+
+        let written = record_solid_frames(&device, &device, Some((320, 180))).await;
+
+        assert!(
+            (36..=44).contains(&written),
+            "with a capture texture smaller than the frame {written} of 40 frames were written"
         );
     }
 
