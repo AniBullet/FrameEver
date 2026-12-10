@@ -73,6 +73,7 @@ mod installer_control;
 #[allow(dead_code)]
 mod instance_control;
 mod jpeg_thumbnail;
+mod launch_at_login;
 mod library;
 mod library_window;
 mod logo;
@@ -402,6 +403,7 @@ fn main() {
         // starts hidden instead of flashing up before onboarding replaces it.
         let first_run =
             !crate::store::has_completed_startup() || !crate::store::has_completed_onboarding();
+        let quiet_launch = first_run || launch_at_login::launched();
         let window_handle = cx
             .open_window(
                 WindowOptions {
@@ -436,8 +438,8 @@ fn main() {
                     },
                     is_resizable: cfg!(target_os = "windows"),
                     is_minimizable: cfg!(target_os = "windows"),
-                    focus: !first_run,
-                    show: !first_run && !cfg!(target_os = "windows"),
+                    focus: !quiet_launch,
+                    show: !quiet_launch && !cfg!(target_os = "windows"),
                     ..Default::default()
                 },
                 {
@@ -475,6 +477,9 @@ fn main() {
             }
         }
         updates::schedule_startup_check(cx);
+        cx.background_executor()
+            .spawn(async { launch_at_login::sync() })
+            .detach();
         app_windows::schedule_launch_font_warmup(cx);
 
         // The app menu (and with it ⌘W/⌘M/⌘Q) and the status-bar item. Both
@@ -627,7 +632,7 @@ fn main() {
                     false,
                 );
             }
-            if !first_run {
+            if !quiet_launch {
                 platform::show_native(&native);
             }
             if let Err(error) = platform::install_main_window_frame_policy(&native) {

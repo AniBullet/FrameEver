@@ -86,6 +86,16 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Open recording bundle", "打开录制文件包"),
     ("Appearance", "外观"),
     ("Always show dock icon", "始终在程序坞显示图标"),
+    ("Startup", "启动"),
+    ("Open FrameEver at login", "开机时启动帧刻"),
+    (
+        "Starts in the tray so shortcuts work right away.",
+        "启动后待在托盘，快捷键随时可用。",
+    ),
+    (
+        "Couldn't change this setting. Try again.",
+        "无法更改这项设置，请重试。",
+    ),
     (
         "Keep FrameEver in the dock even when no windows are open.",
         "即使没有打开任何窗口，也让帧刻留在程序坞中。",

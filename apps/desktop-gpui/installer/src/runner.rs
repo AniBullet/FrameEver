@@ -320,6 +320,7 @@ pub fn uninstall(job: &Job, progress: &mut dyn FnMut(f64)) -> Result<(), String>
     }
     cli(dir, &["agents", "remove", "--yes"]);
     cli(dir, &["desktop", "uninstall-cli"]);
+    system::forget_launch_at_login();
     let at_start = system::files_in(dir).len();
     spawn(&uninstaller, &uninstall_arguments(dir)).and_then(|child| {
         wait(child, |_| {

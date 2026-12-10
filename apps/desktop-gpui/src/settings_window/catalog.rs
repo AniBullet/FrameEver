@@ -23,6 +23,7 @@ pub enum Row {
     ChapterMarkSound,
     KeepDrawings,
     DockIcon,
+    LaunchAtLogin,
     MainWindowStart,
     AfterDelete,
     AfterEditorClose,
@@ -149,6 +150,10 @@ const GENERAL: &[Group] = &[
     Group {
         title: n!("Appearance"),
         rows: &[Row::Theme, Row::Language, Row::DockIcon],
+    },
+    Group {
+        title: n!("Startup"),
+        rows: &[Row::LaunchAtLogin],
     },
     Group {
         title: n!("Notifications and sounds"),
@@ -488,6 +493,7 @@ impl Row {
             Row::ChapterMarkSound => n!("Chapter mark sound"),
             Row::KeepDrawings => n!("Keep drawings on screen"),
             Row::DockIcon => n!("Always show dock icon"),
+            Row::LaunchAtLogin => n!("Open FrameEver at login"),
             Row::MainWindowStart => n!("When recording starts"),
             Row::AfterDelete => n!("After deleting a recording"),
             Row::AfterEditorClose => n!("When you close the editor"),
@@ -558,6 +564,7 @@ impl Row {
                 n!("When off, each drawing fades a few seconds after you draw it.")
             }
             Row::DockIcon => n!("Keep FrameEver in the dock even when no windows are open."),
+            Row::LaunchAtLogin => n!("Starts in the tray so shortcuts work right away."),
             Row::MainWindowStart => n!("What the main window does."),
             Row::AfterEditorClose => n!("Applies once the last editor window closes."),
             Row::AfterCancel => n!("Applies when you press Esc or close the picker."),
@@ -692,6 +699,7 @@ mod tests {
                 &[
                     "Theme",
                     "Language",
+                    "Open FrameEver at login",
                     "Notifications",
                     "Recording sounds",
                     "Chapter mark sound",

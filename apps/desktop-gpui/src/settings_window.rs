@@ -524,6 +524,8 @@ pub struct SettingsWindow {
     flash_task: Option<gpui::Task<()>>,
     instant_quality_save_failed: bool,
     studio_quality_save_failed: bool,
+    launch_at_login: bool,
+    launch_at_login_failed: bool,
     studio_display_size: Option<(u32, u32)>,
     camera_selected: bool,
     _main_window_changes: Option<gpui::Subscription>,
@@ -613,6 +615,8 @@ impl SettingsWindow {
             flash: None,
             flash_task: None,
             instant_quality_save_failed: false,
+            launch_at_login: crate::launch_at_login::enabled(),
+            launch_at_login_failed: false,
             studio_quality_save_failed: false,
             studio_display_size: studio_display_size(cx),
             camera_selected: crate::app_windows::camera_selected(cx),
@@ -1772,6 +1776,38 @@ impl SettingsWindow {
                     },
                 )
                 .aria_label(tr(row.label()))
+                .into_any_element(),
+            Row::LaunchAtLogin => div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(4.))
+                .child(
+                    self.toggle("launch-at-login", self.launch_at_login, cx, |this, cx| {
+                        let on = !this.launch_at_login;
+                        match crate::launch_at_login::set(on) {
+                            Ok(()) => {
+                                this.launch_at_login = on;
+                                this.launch_at_login_failed = false;
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, on, "could not change launch at login");
+                                this.launch_at_login = crate::launch_at_login::enabled();
+                                this.launch_at_login_failed = true;
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .aria_label(tr(row.label())),
+                )
+                .when(self.launch_at_login_failed, |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(Hsla::from(self.theme.warning_text))
+                            .child(t!("Couldn't change this setting. Try again.")),
+                    )
+                })
                 .into_any_element(),
             Row::MainWindowStart => self
                 .select(
