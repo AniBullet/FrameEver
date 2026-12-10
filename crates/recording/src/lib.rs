@@ -8,6 +8,8 @@ pub mod diagnostics;
 pub mod feeds;
 pub mod fragmentation;
 pub mod frame_overlays;
+#[cfg(windows)]
+mod gpu_priority;
 pub mod gamepad;
 pub mod input_reader;
 pub mod instant_recording;

@@ -646,7 +646,9 @@ pub fn create_d3d_device()
                 "capture_pipeline: pinned-adapter D3D11CreateDevice failed, falling back"
             );
         } else {
-            return Ok(device.unwrap());
+            let device = device.unwrap();
+            crate::gpu_priority::raise(&device);
+            return Ok(device);
         }
     }
 
@@ -712,5 +714,7 @@ pub fn create_d3d_device()
         }
     }
 
-    Ok(device.unwrap())
+    let device = device.unwrap();
+    crate::gpu_priority::raise(&device);
+    Ok(device)
 }
