@@ -8,7 +8,14 @@ use super::{
     MainWindow, Mode, Panel, PickerPurpose, ScreenCaptureTarget, ScreenshotButton, TargetType,
     app_windows,
 };
-use crate::{doodle, i18n::t, onboarding_doodles, theme::Theme, ui};
+use crate::{
+    doodle,
+    i18n::t,
+    onboarding_doodles,
+    theme::Theme,
+    ui,
+    updates::{Indicator, SettingsDot},
+};
 
 const CONTENT_GAP: f32 = 10.;
 const CONTENT_PADDING: f32 = 12.;
@@ -39,8 +46,10 @@ pub(crate) fn title_icon(
     theme: Theme,
     id: &'static str,
     path: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
+    let label: SharedString = label.into();
+    let hint = label.clone();
     focus_ring(
         div()
             .id(id)
@@ -57,7 +66,7 @@ pub(crate) fn title_icon(
             .flex_shrink_0()
             .rounded(px(6.))
             .hover(move |style| style.bg(theme.accent))
-            .tooltip(move |_, cx| ui::Tooltip::new(&theme, label).view(cx))
+            .tooltip(move |_, cx| ui::Tooltip::new(&theme, hint.clone()).view(cx))
             .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
             .child(
                 svg()
@@ -70,36 +79,65 @@ pub(crate) fn title_icon(
     )
 }
 
-pub(crate) fn settings_icon(theme: Theme) -> gpui::Stateful<gpui::Div> {
-    let attention = crate::agent_skills::attention();
-    title_icon(theme, "settings", "icons/settings.svg", t!("Settings"))
-        .relative()
-        .when(attention, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(theme.link),
-            )
-        })
-        .on_click(|_, _, cx| {
-            cx.defer(|cx: &mut gpui::App| {
-                let page = if crate::agent_skills::attention() {
-                    crate::settings_window::catalog::Page::Advanced
-                } else {
-                    crate::settings_window::last_page()
-                };
-                app_windows::open_settings(page, cx)
-            });
-        })
+fn settings_hint(dot: Option<SettingsDot>, cx: &gpui::App) -> SharedString {
+    let detail = match dot {
+        None => return t!("Settings").into(),
+        Some(SettingsDot::WhatsNew) => t!(
+            "What's new in {version}",
+            version = crate::updates::current_version_label()
+        ),
+        Some(SettingsDot::Failed) => t!("Update failed").to_string(),
+        Some(SettingsDot::Update) => match crate::updates::current_indicator(cx) {
+            Some(Indicator::Available(version)) => t!("{version} available", version = version),
+            _ => t!("Restart to update").to_string(),
+        },
+    };
+    format!("{} · {detail}", t!("Settings")).into()
+}
+
+pub(crate) fn settings_icon(theme: Theme, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+    let update = crate::updates::settings_attention(cx);
+    let agent = crate::agent_skills::attention();
+    let dot = match update {
+        Some(SettingsDot::Failed) => Some(theme.danger),
+        Some(_) => Some(theme.link),
+        None => agent.then_some(theme.link),
+    };
+    title_icon(
+        theme,
+        "settings",
+        "icons/settings.svg",
+        settings_hint(update, cx),
+    )
+    .relative()
+    .when_some(dot, |this, color| {
+        this.child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .right(px(4.))
+                .size(px(8.))
+                .rounded_full()
+                .bg(color),
+        )
+    })
+    .on_click(|_, _, cx| {
+        cx.defer(|cx: &mut gpui::App| {
+            let page = if crate::updates::settings_attention(cx).is_some() {
+                crate::settings_window::catalog::Page::About
+            } else if crate::agent_skills::attention() {
+                crate::settings_window::catalog::Page::Advanced
+            } else {
+                crate::settings_window::last_page()
+            };
+            app_windows::open_settings(page, cx)
+        });
+    })
 }
 
 impl MainWindow {
-    fn settings_button(&self, _cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        settings_icon(self.theme)
+    fn settings_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        settings_icon(self.theme, cx)
     }
 
     pub(super) fn render_compact_title(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -122,7 +160,6 @@ impl MainWindow {
                     .child("FrameEver"),
             )
             .child(div().flex_1().min_w_0())
-            .children(crate::update_panel::title_pill(theme, cx))
             .child(
                 title_icon(
                     theme,

@@ -593,6 +593,9 @@ impl SettingsWindow {
         let pages = crate::settings_pages::PagesState::new(window, cx);
         let page_scroll = ScrollHandle::new();
         LAST_PAGE.with(|last| last.set(page));
+        if page == Page::About {
+            cx.defer(crate::updates::about_opened);
+        }
 
         Self {
             theme,
@@ -677,6 +680,9 @@ impl SettingsWindow {
         self.shortcuts_cancel(cx);
         self.page = page;
         LAST_PAGE.with(|last| last.set(page));
+        if page == Page::About {
+            cx.defer(crate::updates::about_opened);
+        }
         self.menu = None;
         self.settings = GeneralSettings::load();
         self.page_shown(window, cx);

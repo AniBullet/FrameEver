@@ -106,7 +106,7 @@ pub struct UpdateMemory {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WhatsNewLaunch {
     Open,
-    Pill,
+    Remind,
     Nothing,
 }
 
@@ -167,7 +167,7 @@ impl UpdateMemory {
             self.saw_whats_new(current);
             return WhatsNewLaunch::Nothing;
         }
-        WhatsNewLaunch::Pill
+        WhatsNewLaunch::Remind
     }
 }
 
@@ -196,6 +196,27 @@ pub(crate) fn indicator(status: &UpdateStatus, dismissed: bool) -> Option<Indica
     (!dismissed).then_some(indicator)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsDot {
+    Update,
+    Failed,
+    WhatsNew,
+}
+
+pub(crate) fn settings_dot(
+    indicator: Option<&Indicator>,
+    seen: Option<&Indicator>,
+    whats_new: bool,
+) -> Option<SettingsDot> {
+    let update = match indicator {
+        Some(Indicator::Downloading { .. } | Indicator::Installing(_)) | None => None,
+        Some(current) if seen == Some(current) => None,
+        Some(Indicator::Failed) => Some(SettingsDot::Failed),
+        Some(_) => Some(SettingsDot::Update),
+    };
+    update.or(whats_new.then_some(SettingsDot::WhatsNew))
+}
+
 pub(crate) fn notice(
     status: &UpdateStatus,
     policy: UpdateDownloadPolicy,
@@ -217,6 +238,43 @@ pub(crate) fn notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_dot_lights_for_what_needs_a_look_until_about_has_shown_it() {
+        let available = Indicator::Available(v("1.2.4"));
+        let ready = Indicator::Ready(v("1.2.4"));
+        assert_eq!(
+            settings_dot(Some(&available), None, false),
+            Some(SettingsDot::Update)
+        );
+        assert_eq!(
+            settings_dot(Some(&Indicator::Failed), None, false),
+            Some(SettingsDot::Failed)
+        );
+        assert_eq!(settings_dot(None, None, true), Some(SettingsDot::WhatsNew));
+        assert_eq!(settings_dot(None, None, false), None);
+        for busy in [
+            Indicator::Downloading {
+                version: v("1.2.4"),
+                percent: Some(42),
+            },
+            Indicator::Installing(v("1.2.4")),
+        ] {
+            assert_eq!(settings_dot(Some(&busy), None, false), None);
+        }
+        assert_eq!(
+            settings_dot(Some(&available), Some(&available), false),
+            None
+        );
+        assert_eq!(
+            settings_dot(Some(&ready), Some(&available), false),
+            Some(SettingsDot::Update)
+        );
+        assert_eq!(
+            settings_dot(Some(&available), Some(&available), true),
+            Some(SettingsDot::WhatsNew)
+        );
+    }
 
     fn v(value: &str) -> Version {
         Version::parse(value).unwrap()
@@ -243,17 +301,17 @@ mod tests {
     }
 
     #[test]
-    fn any_other_launch_after_an_update_only_lights_the_pill_until_it_is_opened() {
+    fn any_other_launch_after_an_update_only_lights_the_settings_dot_until_it_is_opened() {
         let mut memory = memory();
         memory.whats_new_seen = Some("1.1.6".into());
         assert_eq!(
             memory.launch_whats_new(&v("1.2.0"), true, true),
-            WhatsNewLaunch::Pill
+            WhatsNewLaunch::Remind
         );
         assert!(!memory.whats_new_seen_for(&v("1.2.0")));
         assert_eq!(
             memory.launch_whats_new(&v("1.2.0"), true, true),
-            WhatsNewLaunch::Pill
+            WhatsNewLaunch::Remind
         );
         memory.saw_whats_new(&v("1.2.0"));
         assert!(memory.whats_new_seen_for(&v("1.2.0")));
@@ -305,7 +363,7 @@ mod tests {
         memory.expect_whats_new(&v("1.3.0"));
         assert_eq!(
             memory.launch_whats_new(&v("1.2.0"), true, true),
-            WhatsNewLaunch::Pill
+            WhatsNewLaunch::Remind
         );
         assert_eq!(memory.whats_new_pending, None);
     }
@@ -318,7 +376,7 @@ mod tests {
         memory.whats_new_seen = Some("1.1.6".into());
         assert_eq!(
             memory.launch_whats_new(&v("1.2.0"), true, true),
-            WhatsNewLaunch::Pill
+            WhatsNewLaunch::Remind
         );
     }
 

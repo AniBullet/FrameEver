@@ -13,8 +13,8 @@ use crate::{
 
 mod offer;
 
-pub(crate) use offer::{Indicator, UpdateFailure, UpdateMemory, UpdateStatus};
-use offer::{Notice, WhatsNewLaunch, indicator, notice, offered};
+pub(crate) use offer::{Indicator, SettingsDot, UpdateFailure, UpdateMemory, UpdateStatus};
+use offer::{Notice, WhatsNewLaunch, indicator, notice, offered, settings_dot};
 
 const STABLE_FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const NIGHTLY_FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
@@ -63,7 +63,8 @@ struct UpdateScheduler {
     dismissed: bool,
     notice_waiting: bool,
     memory: UpdateMemory,
-    whats_new_pill: bool,
+    whats_new_waiting: bool,
+    settings_seen: Option<Indicator>,
 }
 
 impl Global for UpdateScheduler {}
@@ -204,9 +205,26 @@ fn remember(cx: &mut App, change: impl Fn(&mut UpdateMemory) + Send + 'static) {
         .detach();
 }
 
-pub(crate) fn whats_new_pill(cx: &App) -> bool {
-    cx.try_global::<UpdateScheduler>()
-        .is_some_and(|scheduler| scheduler.whats_new_pill)
+pub(crate) fn settings_attention(cx: &App) -> Option<SettingsDot> {
+    let scheduler = cx.try_global::<UpdateScheduler>()?;
+    settings_dot(
+        indicator(&scheduler.status, scheduler.dismissed).as_ref(),
+        scheduler.settings_seen.as_ref(),
+        scheduler.whats_new_waiting,
+    )
+}
+
+pub(crate) fn about_opened(cx: &mut App) {
+    if settings_attention(cx).is_none() {
+        return;
+    }
+    let scheduler = cx.global_mut::<UpdateScheduler>();
+    scheduler.settings_seen = indicator(&scheduler.status, scheduler.dismissed);
+    if scheduler.whats_new_waiting {
+        whats_new_opened(cx);
+    } else {
+        refresh_surfaces(cx);
+    }
 }
 
 pub(crate) fn whats_new_opened(cx: &mut App) {
@@ -216,7 +234,7 @@ pub(crate) fn whats_new_opened(cx: &mut App) {
     if !cx.has_global::<UpdateScheduler>() {
         return;
     }
-    cx.global_mut::<UpdateScheduler>().whats_new_pill = false;
+    cx.global_mut::<UpdateScheduler>().whats_new_waiting = false;
     remember(cx, move |memory| memory.saw_whats_new(&version));
     refresh_surfaces(cx);
 }
@@ -473,7 +491,8 @@ pub(crate) fn schedule_startup_check(cx: &mut App) {
         dismissed: false,
         notice_waiting: false,
         memory: crate::store::load().updates,
-        whats_new_pill: whats_new == WhatsNewLaunch::Pill,
+        whats_new_waiting: whats_new == WhatsNewLaunch::Remind,
+        settings_seen: None,
     });
     if whats_new == WhatsNewLaunch::Open {
         cx.spawn(async move |cx| {

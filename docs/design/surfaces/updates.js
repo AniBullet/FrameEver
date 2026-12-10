@@ -20,22 +20,11 @@ const ring = (percent) => {
 	return `<svg class="ring" viewBox="0 0 14 14" aria-hidden="true"><circle class="track" cx="7" cy="7" r="${r}"/><circle class="fill" cx="7" cy="7" r="${r}" stroke-dasharray="${(length * percent) / 100} ${length}"/></svg>`;
 };
 
-const pill = () => {
-	if (s.state === "available")
-		return `<button class="up-pill">${icon("download", "sm")}${L(`${NEW} available`, `${NEW} 可用`)}</button>`;
-	if (s.state === "downloading")
-		return `<button class="up-pill" title="${pick(`Downloading ${PERCENT}%`, `正在下载 ${PERCENT}%`)}">${icon("download", "sm")}<span class="tnum">${PERCENT}%</span></button>`;
-	if (s.state === "ready")
-		return `<button class="up-pill">${icon("refresh-cw", "sm")}${L("Restart to update", "重启以更新")}</button>`;
-	if (s.state === "installing")
-		return `<button class="up-pill">${icon("refresh-cw", "sm")}${L("Installing…", "正在安装…")}</button>`;
-	if (s.state === "failed")
-		return `<button class="up-pill failed">${icon("triangle-alert", "sm")}${L("Update failed", "更新失败")}</button>`;
-	return "";
-};
+const gear = (lit, failed) =>
+	`<button class="btn ghost icon up-gear" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}${lit ? `<i class="${failed ? "danger" : ""}"></i>` : ""}</button>`;
 
 const titleBar = (en, zh) =>
-	`<div class="bar-row"><span class="grow">${L(en, zh)}</span>${pill()}<button class="btn ghost icon" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}</button></div><div class="up-body"></div>`;
+	`<div class="bar-row"><span class="grow">${L(en, zh)}</span>${gear(s.state === "available" || s.state === "ready" || s.state === "failed", s.state === "failed")}</div><div class="up-body"></div>`;
 
 const trayRow = () => {
 	if (s.state === "available")
@@ -156,13 +145,13 @@ const paint = () => {
 	document.getElementById("place-grid").innerHTML = [
 		figure(
 			titleBar("FrameEver", "FrameEver"),
-			"Main window title bar, left of Settings. Clicking it opens the update panel",
-			"主窗口标题栏，设置按钮左边。点它打开更新面板",
+			"Main window Settings button: a dot, red when it failed; none while downloading. Clicking it opens Settings → About",
+			"主窗口设置按钮：一个点，失败时红色，下载中不显示。点它打开设置 → 关于",
 		),
 		figure(
 			titleBar("Library", "资源库"),
-			"Library title bar, the same pill",
-			"资源库标题栏，同一个标签",
+			"Library title bar, the same Settings button and dot",
+			"资源库标题栏，同一个设置按钮和点",
 		),
 		figure(
 			tray(),
@@ -203,8 +192,8 @@ const copy = () => {
 	text("t-places", "Where an update shows", "更新显示在哪里");
 	text(
 		"l-places",
-		"No dialog pops up by itself. A small pill in the title bar, a dot in the tray and a count in settings say a version is out; each opens the same update panel. Pick a state to see every place change together.",
-		"不再自己弹对话框。标题栏的小标签、托盘上的点和设置里的数字告诉你有新版本，点哪个都打开同一个更新面板。选一个状态，看所有位置一起变化。",
+		"No dialog pops up by itself. A dot on Settings, a dot in the tray and a note in the settings sidebar say a version is out. Settings opens About; the tray row and the notification open the update panel. Pick a state to see every place change together.",
+		"不再自己弹对话框。设置按钮上的点、托盘上的点和设置侧栏里的提示告诉你有新版本。点设置打开“关于”，托盘那一行和系统通知打开更新面板。选一个状态，看所有位置一起变化。",
 	);
 	text("t-panel", "Update panel", "更新面板");
 	text(
@@ -231,22 +220,22 @@ const copy = () => {
 				["Auto", "自动"],
 				["Yes", "是"],
 				[
-					"Downloads in the background; the pill shows the progress",
-					"后台下载，标签显示进度",
+					"Downloads in the background; the tray and About show the progress",
+					"后台下载，托盘和“关于”显示进度",
 				],
 				[
-					"Pill, tray and one notification say Restart to update",
-					"标签、托盘和一条通知提示重启以更新",
+					"Settings dot, tray and one notification say Restart to update",
+					"设置上的点、托盘和一条通知提示重启以更新",
 				],
 			],
 			[
 				["Ask first (default)", "先询问（默认）"],
 				["Yes", "是"],
 				[
-					"Pill, tray, count and one notification. Nothing downloads",
-					"标签、托盘、数字和一条通知，不下载",
+					"Settings dot, tray, sidebar note and one notification. Nothing downloads",
+					"设置上的点、托盘、侧栏提示和一条通知，不下载",
 				],
-				["Pill and tray say Restart to update", "标签和托盘提示重启以更新"],
+				["Settings dot and tray say Restart to update", "设置上的点和托盘提示重启以更新"],
 			],
 			[
 				["Never", "从不"],
@@ -271,8 +260,8 @@ const copy = () => {
 			[
 				["Remind me later", "稍后提醒"],
 				[
-					"The pill, dot and count go away until the next launch or the next scheduled check, whichever comes first",
-					"标签、点和数字消失，到下次启动或下次定时检查（先到者）再出现",
+					"The dots and the sidebar note go away until the next launch or the next scheduled check, whichever comes first",
+					"点和侧栏提示消失，到下次启动或下次定时检查（先到者）再出现",
 				],
 			],
 			[
@@ -295,13 +284,13 @@ const copy = () => {
 					"正在录制、导出、导入或转写",
 				],
 				[
-					"The pill still shows; the notification waits until the work ends. Restart to update waits too and says why",
-					"标签照常显示；通知等工作结束再发。重启以更新也等，并说明原因",
+					"The dot still shows; the notification waits until the work ends. Restart to update waits too and says why",
+					"点照常显示；通知等工作结束再发。重启以更新也等，并说明原因",
 				],
 			],
 			[
 				["The panel's window is closed while downloading", "下载中关掉面板"],
-				["The download goes on; the pill shows it", "下载继续，标签显示进度"],
+				["The download goes on; the tray shows it", "下载继续，托盘显示进度"],
 			],
 			[
 				["The update channel changes", "切换更新通道"],
@@ -350,8 +339,8 @@ const copy = () => {
 					"模态系统对话框（下载 / 以后再说），常被挡住",
 				],
 				[
-					"Title bar pill, tray dot and row, About count, one notification",
-					"标题栏标签、托盘点和菜单行、“关于”数字、一条通知",
+					"Settings dot, tray dot and row, About note, one notification",
+					"设置上的点、托盘点和菜单行、“关于”提示、一条通知",
 				],
 			],
 			[
@@ -366,8 +355,8 @@ const copy = () => {
 				["Highlights of a new version", "新版本的亮点"],
 				["Plain bullets with the headings removed", "去掉小标题的一列圆点"],
 				[
-					"Update panel: headline, highlights, grouped list. After Restart to update: What's new once. Otherwise the title bar pill",
-					"更新面板：一句话概括、亮点、分组列表。点了“重启以更新”后：显示一次“新内容”。其他情况：标题栏标签",
+					"Update panel: headline, highlights, grouped list. After Restart to update: What's new once. Otherwise the Settings dot",
+					"更新面板：一句话概括、亮点、分组列表。点了“重启以更新”后：显示一次“新内容”。其他情况：设置上的点",
 				],
 			],
 			[
@@ -390,16 +379,16 @@ const copy = () => {
 					"设置 → 关于 → 版本，设置侧栏",
 				],
 				[
-					"Pill, tray row, update panel, Settings → About",
-					"标签、托盘行、更新面板、设置 → 关于",
+					"Settings dot, tray row, update panel, Settings → About",
+					"设置上的点、托盘行、更新面板、设置 → 关于",
 				],
 			],
 			[
 				["Restart to update", "重启以更新"],
 				["Settings → About, a dialog when ready", "设置 → 关于，就绪时弹框"],
 				[
-					"Pill, tray row, update panel, Settings → About",
-					"标签、托盘行、更新面板、设置 → 关于",
+					"Settings dot, tray row, update panel, Settings → About",
+					"设置上的点、托盘行、更新面板、设置 → 关于",
 				],
 			],
 			[
@@ -416,8 +405,8 @@ const copy = () => {
 				["Update failed", "更新失败"],
 				["An alert dialog", "警告对话框"],
 				[
-					"Pill and tray say so; the panel offers Try again and Download from GitHub",
-					"标签和托盘显示失败，面板里可以再试一次或从 GitHub 下载",
+					"Red Settings dot and tray say so; the panel offers Try again and Download from GitHub",
+					"设置上的红点和托盘显示失败，面板里可以再试一次或从 GitHub 下载",
 				],
 			],
 		],
@@ -453,8 +442,8 @@ const copy = () => {
 			],
 			[
 				[
-					"A small Update available pill instead of a dialog",
-					"用“有可用更新”小标签代替对话框",
+					"A dot on Settings instead of a dialog",
+					"用设置按钮上的点代替对话框",
 				],
 				[
 					'Rogue Amoeba, <a class="link" href="https://weblog.rogueamoeba.com/2026/04/28/unobtrusive-update-notifications/">Unobtrusive update notifications</a> (28 April 2026)',
@@ -700,7 +689,7 @@ const panelBeforeInstall = () =>
 	`<div class="up-panel" role="dialog"><header><b>FrameEver ${NEW}</b><small class="tnum">${L(`You have ${NOW} · Stable · 28 Nov 2026`, `当前 ${NOW} · 正式版 · 2026-11-28`)}</small><button class="btn ghost icon" aria-label="${pick("Close", "关闭")}">${icon("x", "sm")}</button></header><p class="wn-sum">${L(...HEADLINE)}</p><div class="wn-mini">${HIGHLIGHTS.map((h) => `<div><span class="wn-tile">${icon(h.icon, "sm")}</span><span><b>${L(h.en[0], h.zh[0])}</b><small>${L(h.en[1], h.zh[1])}</small></span></div>`).join("")}</div>${wn.allPanel ? allChanges() : ""}<div class="up-acts">${moreButton(wn.allPanel)}<span class="grow"></span><a class="link">${L("Full changelog", "完整更新日志")}${icon("external-link", "sm")}</a></div><div class="up-acts"><button class="btn ghost">${L("Skip this version", "跳过此版本")}</button><span class="grow"></span><button class="btn">${L("Remind me later", "稍后提醒")}</button><button class="btn primary">${L("Download and install", "下载并安装")}</button></div></div>`;
 
 const updatedPill = (opened) =>
-	`<div class="bar-row"><span class="grow">FrameEver</span>${opened ? "" : `<button class="up-pill">${icon("wand-sparkles", "sm")}${L(`What's new in ${NEW}`, `${NEW} 新内容`)}</button>`}<button class="btn ghost icon" aria-label="${pick("Settings", "设置")}">${icon("settings", "sm")}</button></div><div class="up-body"></div>`;
+	`<div class="bar-row"><span class="grow">FrameEver</span>${gear(!opened, false)}</div><div class="up-body"></div>`;
 
 const wnTool = (key, label, options) =>
 	`<div class="tool"><span>${L(...label)}</span><div class="seg" data-wn-tool="${key}">${options.map(([v, en, zh]) => `<button class="${wn[key] === v ? "on" : ""}" data-v="${v}">${L(en, zh)}</button>`).join("")}</div></div>`;
@@ -858,8 +847,8 @@ const paintWhatsNew = () => {
 				"安装前：更新面板只放文字。一句话概括、每个亮点一个图标加加粗标题和一行说明，“全部改动”保留新增 / 改进 / 修复的小标题，点一下展开。你决定更新之前，除了更新清单什么都不下载",
 			)}</figure>`,
 			`<figure><div class="place" id="wn-pill-host"></div>${caption(
-				"Every launch after the first: nothing opens. The title bar pill says What's new in 1.2.0 until you open it, then it is gone (below)",
-				"之后的每次启动：什么都不弹出。标题栏标签显示“1.2.0 新内容”，直到你打开它，之后消失（下方）",
+				"Every launch after the first: nothing opens. A dot on Settings until you open Settings → About, where the changelog is open at 1.2.0; then it is gone (below)",
+				"之后的每次启动：什么都不弹出。设置按钮上一个点，直到你打开设置 → 关于（更新日志已展开 1.2.0），之后消失（下方）",
 			)}</figure>`,
 		].join("");
 	document.getElementById("wn-panel-host").innerHTML = panelBeforeInstall();
@@ -976,8 +965,8 @@ const copyWhatsNew = () => {
 	text("t-wn", "What's new", "新内容");
 	text(
 		"l-wn",
-		"Decided by the owner (AniBullet/FrameEver#292): the update panel stays text; after you press Restart to update the same window opens once as What's new, a 960 × 540 window with up to five highlights listed in a sidebar and a looping animation for each. Every later launch only lights the title bar pill. The media ships inside the new version: nothing is downloaded for it, nothing is tracked. The text is the 1.2.0 section of CHANGELOG.md.",
-		"产品负责人已定（AniBullet/FrameEver#292）：更新面板只放文字；点了“重启以更新”之后，同一个窗口以“新内容”打开一次，960 × 540 的窗口，左侧栏最多列五个亮点，每个亮点一段循环动画。之后每次启动只点亮标题栏标签。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为。文字就是 CHANGELOG.md 里 1.2.0 那一节。",
+		"Decided by the owner (AniBullet/FrameEver#292): the update panel stays text; after you press Restart to update the same window opens once as What's new, a 960 × 540 window with up to five highlights listed in a sidebar and a looping animation for each. Every later launch only lights the dot on Settings (changed in AniBullet/FrameEver#303). The media ships inside the new version: nothing is downloaded for it, nothing is tracked. The text is the 1.2.0 section of CHANGELOG.md.",
+		"产品负责人已定（AniBullet/FrameEver#292）：更新面板只放文字；点了“重启以更新”之后，同一个窗口以“新内容”打开一次，960 × 540 的窗口，左侧栏最多列五个亮点，每个亮点一段循环动画。之后每次启动只点亮设置按钮上的点（AniBullet/FrameEver#303 改）。媒体随新版本一起安装：不为它下载任何东西，不记录任何行为。文字就是 CHANGELOG.md 里 1.2.0 那一节。",
 	);
 	text("t-wn-measure", "Measurements", "尺寸");
 	table(
@@ -1004,8 +993,8 @@ const copyWhatsNew = () => {
 					"<b>B4. 更新重启后显示一次“新内容”，左侧栏列表、选中行有底色、进度条在行内</b>",
 				],
 				[
-					"The update window, after your own Restart to update; the title bar pill otherwise. Reopened from Settings → About and the command palette",
-					"更新窗口，在你自己点了“重启以更新”之后；否则只在标题栏标签上提示。可从设置 → 关于和命令面板再打开",
+					"The update window, after your own Restart to update; the Settings dot otherwise. Reopened from Settings → About and the command palette",
+					"更新窗口，在你自己点了“重启以更新”之后；否则只在设置按钮的点上提示。可从设置 → 关于和命令面板再打开",
 				],
 				[
 					"Up to five animated WebP clips rendered by pnpm fe whats-new from this site's own pages",
@@ -1378,6 +1367,7 @@ shell({
 	here: "updates",
 	depth: 1,
 	sections: [
+		["entry", "Title bar entry", "标题栏入口"],
 		["places", "Where it shows", "显示位置"],
 		["panel", "Update panel", "更新面板"],
 		["whats-new", "What's new", "新内容"],

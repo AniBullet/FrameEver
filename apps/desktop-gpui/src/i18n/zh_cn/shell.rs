@@ -576,7 +576,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Checking for updates…", "正在检查更新…"),
     ("Download and install", "下载并安装"),
     ("Download from GitHub", "从 GitHub 下载"),
-    ("Downloading {percent}%", "正在下载 {percent}%"),
     (
         "Downloading {version} · {percent}%",
         "正在下载 {version} · {percent}%",
@@ -595,7 +594,6 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "Installing {version}… FrameEver reopens by itself.",
         "正在安装 {version}…帧刻会自动重新打开。",
     ),
-    ("Installing…", "正在安装…"),
     ("Remind me later", "稍后提醒"),
     ("Restart to update to {version}", "重启以更新到 {version}"),
     ("See {version}", "查看 {version}"),

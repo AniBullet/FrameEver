@@ -501,7 +501,7 @@ impl LibraryWindow {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let settings = crate::main_window::surfaces::settings_icon(theme);
+        let settings = crate::main_window::surfaces::settings_icon(theme, cx);
         let header = div()
             .when(cfg!(target_os = "windows"), |header| {
                 header.window_control_area(gpui::WindowControlArea::Drag)
@@ -537,7 +537,6 @@ impl LibraryWindow {
                             .child(t!("Library")),
                     )
                     .child(div().flex_1().min_w_0())
-                    .children(crate::update_panel::title_pill(theme, cx))
                     .child(settings),
             );
 
