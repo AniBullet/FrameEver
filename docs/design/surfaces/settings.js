@@ -997,6 +997,12 @@ const sections = [
 						was: ["CLI", "CLI"],
 						kit: "setting + button",
 					},
+				],
+			},
+			{
+				en: "AI agent skill",
+				zh: "AI agent skill",
+				rows: [
 					{
 						k: "agents",
 						en: "AI agents",
@@ -1852,15 +1858,15 @@ const controls = {
 		`<div class="row-control"><span class="badge pass">${L("On PATH", "已在 PATH")}</span><button class="btn ghost">${L("Uninstall", "卸载")}</button></div>`,
 	agents: () =>
 		`<div class="chips" style="flex-direction:column;align-items:stretch;gap:8px">${[
-			["Claude Code", true],
-			["Codex", false],
-			["Cursor", null],
+			[L("Common folder", "通用目录"), "~/.agents/skills", "Codex · Cursor  +13", true],
+			["Claude Code", "~/.claude/skills", "Claude Code · Cursor  +3", false],
+			["Antigravity", "~/.gemini/config/skills", "Antigravity", false],
 		]
 			.map(
-				([name, on]) =>
-					`<div class="preset-line"><span class="grow">${name}</span><span class="hint" title="${on === null ? pick("Installed through Claude Code", "已通过 Claude Code 安装") : on ? pick("Installed", "已安装") : pick("Not installed", "未安装")}">${icon(on === false ? "circle" : "circle-check")}</span>${on === null ? "" : `<button class="btn${on ? "" : " primary"}">${on ? L("Remove", "移除") : L("Install", "安装")}</button>`}</div>`,
+				([name, path, readers, on]) =>
+					`<div class="preset-line" style="align-items:flex-start"><span class="grow" style="display:flex;flex-direction:column;gap:2px">${name}<span class="hint">${path}</span><span class="hint">${readers}</span></span><span class="hint" title="${on ? pick("Installed", "已安装") : pick("Not installed", "未安装")}">${icon(on ? "circle-check" : "circle")}</span><button class="btn${on ? " ghost" : ""}">${on ? L("Remove", "移除") : L("Install", "安装")}</button></div>`,
 			)
-			.join("")}</div>`,
+			.join("")}<div><button class="btn ghost">${icon("plus")}${L("Add folder…", "添加文件夹…")}</button></div></div>`,
 	hotkey: (row) => {
 		const listening = ui.listening === row.k;
 		const keys = v.hotkeys[row.k];
@@ -1963,7 +1969,8 @@ const rowHtml = (row) => {
 		row.c === "folder" ||
 		row.c === "template" ||
 		row.c === "excluded" ||
-		row.c === "credits";
+		row.c === "credits" ||
+		row.c === "agents";
 	return `<div class="row ${stacked ? "stack" : ""} ${row.dep || row.k === "zoom" ? "dep" : ""} ${off || (row.k === "zoom" && !v.autoZoom) ? "off" : ""} ${ui.flash === row.k ? "flash" : ""}" id="row-${row.k}">${hideLabel ? "" : label}${controls[row.c](row)}</div>`;
 };
 const groupHtml = (group) => {

@@ -163,7 +163,7 @@ An AI program such as Claude Code, Codex or Cursor that runs commands on the use
 _Avoid_: AI assistant, AI 助手, AI 代理, bot
 
 **Skill**:
-The one file, SKILL.md in the open Agent Skills format, that tells an agent when to use the `frameever` command and sends it to `frameever guide --json`. Each agent gets one copy in the folder it reads; Settings › Advanced › Command line installs and removes it, and the installer's option (Let AI agents use FrameEver) asks the app to install it. The word stays English in Chinese text: skill.
+The one file, SKILL.md in the open Agent Skills format, that tells an agent when to use the `frameever` command and sends it to `frameever guide --json`. It is installed per folder, not per agent: one copy in `~/.agents/skills` reaches most agents, `~/.claude/skills` serves Claude Code, `~/.gemini/config/skills` serves Antigravity, and the person can add folders of their own. Settings › Advanced › AI agent skill installs and removes it, and the installer's option (Let AI agents use FrameEver) asks the app to install it. The word stays English in Chinese text: skill.
 _Avoid_: Plugin, extension, MCP server (FrameEver has none), integration
 
 ## Codebase lineage
