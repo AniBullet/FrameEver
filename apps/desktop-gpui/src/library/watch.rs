@@ -44,10 +44,15 @@ fn is_project_path(path: &Path) -> bool {
 }
 
 fn is_project_change(event: &Event) -> bool {
-    matches!(
+    let listing = matches!(
         event.kind,
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-    ) && event.paths.iter().any(|path| is_project_path(path))
+    );
+    let written = matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)));
+    event.paths.iter().any(|path| {
+        (listing && is_project_path(path))
+            || ((listing || written) && super::exports::has_export_extension(path))
+    })
 }
 
 #[cfg(test)]

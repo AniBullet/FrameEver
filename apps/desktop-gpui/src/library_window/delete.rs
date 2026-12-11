@@ -28,6 +28,7 @@ pub(super) enum ButtonTone {
 struct Item {
     path: PathBuf,
     name: String,
+    export: bool,
 }
 
 fn has_two_versions(entry: &Entry) -> bool {
@@ -158,6 +159,7 @@ async fn recycle_item(
 ) -> Result<Option<Deleted>, String> {
     match part {
         Some(version) => library::recycle::recycle_version(&item.path, version).map(Some),
+        None if item.export => library::exports::recycle_file(&item.path).map(Some),
         None => library::recycle_project_retrying(&item.path, executor).await,
     }
 }
@@ -194,6 +196,7 @@ impl LibraryWindow {
             .map(|entry| Item {
                 path: entry.path.clone(),
                 name: entry.name.clone(),
+                export: entry.kind == MediaKind::Export,
             })
             .collect()
     }
@@ -756,6 +759,7 @@ mod tests {
             .map(|index| Item {
                 path: PathBuf::from(format!("{index}.ever")),
                 name: format!("Demo {index}"),
+                export: false,
             })
             .collect()
     }

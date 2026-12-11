@@ -503,7 +503,25 @@ pub fn remove_export(project: &Path, path: &Path) -> std::io::Result<()> {
     write_project_file(project, &document)
 }
 
-pub fn retarget_export(_project: &Path, _from: &Path, _to: &Path) -> std::io::Result<()> {
+pub fn retarget_export(project: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
+    let _turn = project_file_turn();
+    let mut document = read_project_file_for_update(project)?;
+    let Some(serde_json::Value::Array(records)) = document.get_mut(EXPORTS_KEY) else {
+        return Ok(());
+    };
+    let target = serde_json::to_value(to).map_err(std::io::Error::other)?;
+    let mut changed = false;
+    for path in records
+        .iter_mut()
+        .filter_map(|entry| entry.get_mut("path"))
+        .filter(|path| path.as_str().is_some_and(|held| Path::new(held) == from))
+    {
+        *path = target.clone();
+        changed = true;
+    }
+    if changed {
+        write_project_file(project, &document)?;
+    }
     Ok(())
 }
 

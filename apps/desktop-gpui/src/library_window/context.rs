@@ -90,9 +90,11 @@ pub(super) enum Target {
 
 impl Target {
     fn of(entry: &Entry, in_folder: bool) -> Self {
+        let playable_export = entry.kind == MediaKind::Export && !entry.audio_only;
         Self::One(ItemActions {
-            opens: entry.opens_editor || entry.kind == MediaKind::Instant,
-            edits_copy: entry.kind == MediaKind::Instant && entry.screenshot.is_none(),
+            opens: entry.opens_editor || entry.kind == MediaKind::Instant || playable_export,
+            edits_copy: (entry.kind == MediaKind::Instant && entry.screenshot.is_none())
+                || playable_export,
             compressible: entry.compressible,
             saves_gif: library::gif::can_save_as_gif(entry),
             copyable: library::file_to_share(entry).is_some(),
@@ -166,9 +168,14 @@ pub(super) fn commands(target: Target) -> Vec<Option<Command>> {
             compressible,
             copyable,
             in_folder,
+            exports_only,
             ..
         } => {
-            let mut rows = organize_commands(in_folder);
+            let mut rows = if exports_only {
+                Vec::new()
+            } else {
+                organize_commands(in_folder)
+            };
             if compressible {
                 rows.push(Some(Command::Compress));
             }
@@ -186,13 +193,17 @@ pub(super) fn commands(target: Target) -> Vec<Option<Command>> {
                     rows.push(Some(Command::EditCopy));
                 }
                 rows.push(Some(Command::Preview));
-                if actions.copyable {
-                    rows.push(Some(Command::OpenExternally));
-                }
+            }
+            if actions.copyable && (actions.opens || actions.file_only) {
+                rows.push(Some(Command::OpenExternally));
+            }
+            if !rows.is_empty() {
                 rows.push(None);
             }
-            rows.extend(organize_commands(actions.in_folder));
-            if actions.opens {
+            if !actions.file_only {
+                rows.extend(organize_commands(actions.in_folder));
+            }
+            if actions.opens && !actions.file_only {
                 rows.push(Some(Command::Export));
                 if actions.compressible {
                     rows.push(Some(Command::Compress));

@@ -127,7 +127,7 @@ A smaller re-encoded version of an Instant recording kept beside the original, s
 _Avoid_: Compressed version, compact file
 
 **Library**:
-The in-app list of the user's projects and screenshots.
+The in-app list of the user's projects, screenshots and exports.
 _Avoid_: Gallery, recordings list
 
 **Library folder**:

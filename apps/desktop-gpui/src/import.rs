@@ -432,7 +432,10 @@ fn spawn_import(
                 .then(|| update.project_path.clone());
             drain_progress(update, report_failure, cx);
             if let Some(project) = opens {
-                cx.update(|cx| crate::app_windows::open_editor(project, cx));
+                cx.update(|cx| {
+                    crate::app_windows::reveal_in_library(project.clone(), cx);
+                    crate::app_windows::open_editor(project, cx);
+                });
             }
         }
         for mut update in unfinished {

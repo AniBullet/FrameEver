@@ -555,8 +555,11 @@ impl LibraryWindow {
         if self.library.context.is_some() {
             self.close_library_menu(cx);
         }
-        match self.library.selection.lead().map(Path::to_path_buf) {
-            Some(path) => self.open_library_overlay(&path, window, cx),
+        match self.library.lead_entry().cloned() {
+            Some(entry) if entry.kind == MediaKind::Export && entry.audio_only => {
+                self.open_library_file_externally(cx);
+            }
+            Some(entry) => self.open_library_overlay(&entry.path, window, cx),
             None => cx.propagate(),
         }
     }

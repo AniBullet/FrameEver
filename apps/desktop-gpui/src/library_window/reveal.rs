@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use gpui::{Context, Window};
 
-use super::LibraryWindow;
+use super::{LibraryWindow, ViewState};
+use crate::library::places::Place;
 
 impl LibraryWindow {
     pub(crate) fn reveal_library_project(
@@ -21,6 +22,13 @@ impl LibraryWindow {
     pub(super) fn expect_library_reveal(&mut self, path: PathBuf) {
         self.library.pending_selection = Some(path);
         self.library.pending_play = false;
+        self.library.pending_reveal = true;
+    }
+
+    pub(super) fn show_library_everything(&mut self, cx: &mut Context<Self>) {
+        self.library.organizer.place = Place::All;
+        self.change_library_view(cx, ViewState::clear_filters);
+        self.clear_search(cx);
     }
 }
 
@@ -32,7 +40,6 @@ mod tests {
     use crate::{
         library::{
             MediaKind,
-            places::Place,
             view::{Compression, Entry, StatusFilter, Tab},
         },
         session::RecordingSession,

@@ -244,22 +244,37 @@ impl LibraryWindow {
             input.update(cx, |input, cx| input.set_text(name, cx));
             return;
         }
+        let export = entry.kind == MediaKind::Export;
         entry.name = typed.clone();
         self.library.detail.shown_name = typed.clone();
         self.rebuild_library(cx);
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { library::rename_project(&project, &typed) })
+                .spawn(async move {
+                    if export {
+                        library::exports::rename(&project, &typed, &library::known_project_dirs())
+                            .map(Some)
+                    } else {
+                        library::rename_project(&project, &typed).map(|_| None)
+                    }
+                })
                 .await;
-            if let Err(error) = saved {
-                tracing::error!("renaming the project failed: {error}");
-                crate::platform::alert_dialog(
-                    t!("Couldn't rename this project"),
-                    t!("Its files may be in use. Try again."),
-                );
-            }
-            this.update(cx, |_, cx| {
+            let renamed = match saved {
+                Ok(renamed) => renamed,
+                Err(error) => {
+                    tracing::error!("renaming the project failed: {error}");
+                    crate::platform::alert_dialog(
+                        t!("Couldn't rename this project"),
+                        t!("Its files may be in use. Try again."),
+                    );
+                    None
+                }
+            };
+            this.update(cx, |this, cx| {
+                if let Some(renamed) = renamed {
+                    this.expect_library_reveal(renamed);
+                }
                 cx.defer(app_windows::refresh_library_everywhere)
             })
             .ok();
@@ -294,18 +309,15 @@ impl LibraryWindow {
     }
 
     pub(super) fn edit_library_instant(&self, cx: &mut Context<Self>) {
-        let Some(entry) = self
-            .library
-            .lead_entry()
-            .filter(|entry| entry.kind == MediaKind::Instant)
-        else {
+        let Some(entry) = self.library.lead_entry() else {
             return;
         };
-        crate::import::edit_video_copy(
-            library::instant_output_path(&entry.path),
-            entry.name.clone(),
-            cx,
-        );
+        let source = match entry.kind {
+            MediaKind::Instant => library::instant_output_path(&entry.path),
+            MediaKind::Export if !entry.audio_only => entry.path.clone(),
+            _ => return,
+        };
+        crate::import::edit_video_copy(source, entry.name.clone(), cx);
     }
 
     pub(super) fn copy_library_file(&self, cx: &mut Context<Self>) {
@@ -648,6 +660,24 @@ impl LibraryWindow {
                         }),
                     )
             }
+            (None, MediaKind::Export) => row
+                .child(
+                    self.detail_button(
+                        "library-detail-open-default",
+                        t!("Open in default app"),
+                        true,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_library_file_externally(cx);
+                    })),
+                )
+                .when(!entry.audio_only, |row| {
+                    row.child(
+                        self.detail_button("library-detail-edit", t!("Edit"), false, false)
+                            .on_click(cx.listener(|this, _, _, cx| this.edit_library_instant(cx))),
+                    )
+                }),
             _ => row.child(open_button).child(export(self, false, cx)),
         }
     }
@@ -1391,7 +1421,9 @@ impl LibraryWindow {
                         .children(self.render_detail_compress(&entry, cx))
                         .children(self.render_detail_versions(cx))
                         .children(self.render_detail_exports(&entry, cx))
-                        .child(self.render_detail_folders(&entry, cx))
+                        .when(entry.kind != MediaKind::Export, |this| {
+                            this.child(self.render_detail_folders(&entry, cx))
+                        })
                         .children(self.render_detail_info()),
                 )
                 .into_any_element(),
@@ -1444,15 +1476,19 @@ impl LibraryWindow {
         let theme = self.theme;
         let entries = self.library.selected_entries();
         let size: u64 = entries.iter().map(|entry| entry.size).sum();
-        let kinds: Vec<(MediaKind, usize)> =
-            [MediaKind::Studio, MediaKind::Instant, MediaKind::Screenshot]
-                .into_iter()
-                .map(|kind| {
-                    let count = entries.iter().filter(|entry| entry.kind == kind).count();
-                    (kind, count)
-                })
-                .filter(|(_, count)| *count > 0)
-                .collect();
+        let kinds: Vec<(MediaKind, usize)> = [
+            MediaKind::Studio,
+            MediaKind::Instant,
+            MediaKind::Screenshot,
+            MediaKind::Export,
+        ]
+        .into_iter()
+        .map(|kind| {
+            let count = entries.iter().filter(|entry| entry.kind == kind).count();
+            (kind, count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect();
         let compressible = self.library_compressible().len();
         let copyable = !self.library_files_to_share().is_empty();
         let saving = self.library_selection_saving();

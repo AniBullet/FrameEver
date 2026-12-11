@@ -493,13 +493,35 @@ pub fn build_in(
 }
 
 pub fn shows_new(
-    _state: &ViewState,
-    _query: &str,
-    _in_all: bool,
-    _kind: MediaKind,
-    _name: &str,
+    state: &ViewState,
+    query: &str,
+    in_all: bool,
+    kind: MediaKind,
+    name: &str,
 ) -> bool {
-    false
+    let fresh = Entry {
+        path: PathBuf::new(),
+        kind,
+        name: name.to_string(),
+        size: 0,
+        duration: None,
+        created_millis: 0.,
+        exports: Vec::new(),
+        compression: Compression::None,
+        compressible: false,
+        clip_count: 1,
+        thumbnail: None,
+        thumbnail_version: None,
+        screenshot: None,
+        opens_editor: false,
+        audio_only: false,
+        id: None,
+        rebuilt: None,
+    };
+    in_all
+        && state.tab.holds(kind)
+        && (state.statuses.is_empty() || state.statuses.iter().any(|status| status.matches(&fresh)))
+        && matches_search(&fresh, &query.trim().to_lowercase())
 }
 
 fn matches_search(entry: &Entry, needle: &str) -> bool {

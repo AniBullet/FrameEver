@@ -235,6 +235,18 @@ mod tests {
     }
 
     #[test]
+    fn an_export_file_deleted_from_the_library_leaves_it_and_undo_brings_it_back() {
+        let storage = Storage::new();
+
+        let deleted = crate::library::exports::recycle_file(&storage.export).unwrap();
+        assert!(!storage.export.exists());
+        assert!(storage.project.is_dir());
+
+        undo(&[deleted]).unwrap();
+        assert_eq!(std::fs::read(&storage.export).unwrap(), EXPORT);
+    }
+
+    #[test]
     fn only_the_compressed_copy_goes_and_undo_puts_it_back() {
         let storage = Storage::new();
         let content = storage.project.join("content");

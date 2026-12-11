@@ -164,6 +164,12 @@ pub fn known_recordings_dirs() -> Vec<PathBuf> {
     storage().known_dirs(ProjectKind::Recording)
 }
 
+pub fn known_project_dirs() -> Vec<PathBuf> {
+    let mut dirs = known_recordings_dirs();
+    dirs.extend(storage().known_dirs(ProjectKind::Screenshot));
+    dirs
+}
+
 pub fn screenshots_dir() -> PathBuf {
     storage().screenshots_dir()
 }
@@ -618,6 +624,16 @@ fn video_shape(path: &Path) -> Option<((u32, u32), Option<u32>)> {
 }
 
 pub fn project_details(entry: &view::Entry) -> ProjectDetails {
+    if entry.kind == MediaKind::Export {
+        let shape = (!entry.audio_only)
+            .then(|| video_shape(&entry.path))
+            .flatten();
+        return ProjectDetails {
+            resolution: shape.map(|(resolution, _)| resolution),
+            fps: shape.and_then(|(_, fps)| fps),
+            ..ProjectDetails::default()
+        };
+    }
     if let Some(png) = &entry.screenshot {
         return ProjectDetails {
             resolution: image::image_dimensions(png).ok(),
@@ -2010,23 +2026,27 @@ pub fn thumbnail_rgba(path: &Path) -> Option<image::RgbaImage> {
         return Some(rgba);
     }
 
-    let bytes = std::fs::read(path).ok()?;
-    // Sniff rather than trust the extension: `list_screenshots` finds the
-    // preview by extension scan, and a bundle could hold a mislabelled file.
-    let format = image::guess_format(&bytes).ok()?;
-    let (decoded, width, height) = if format == image::ImageFormat::Jpeg {
-        crate::jpeg_thumbnail::decode_jpeg_thumbnail(&bytes, |width, height| {
-            let (_, target_width, target_height) = crate::jpeg_thumbnail::cover_target(
-                width,
-                height,
-                THUMBNAIL_WIDTH,
-                THUMBNAIL_HEIGHT,
-            );
-            (target_width, target_height)
-        })
-        .or_else(|| decode_whole_image(&bytes, format))?
+    let (decoded, width, height) = if exports::has_video_extension(path) {
+        let decoded = image::DynamicImage::ImageRgba8(first_frame_rgba(path)?);
+        let (width, height) = (decoded.width(), decoded.height());
+        (decoded, width, height)
     } else {
-        decode_whole_image(&bytes, format)?
+        let bytes = std::fs::read(path).ok()?;
+        let format = image::guess_format(&bytes).ok()?;
+        if format == image::ImageFormat::Jpeg {
+            crate::jpeg_thumbnail::decode_jpeg_thumbnail(&bytes, |width, height| {
+                let (_, target_width, target_height) = crate::jpeg_thumbnail::cover_target(
+                    width,
+                    height,
+                    THUMBNAIL_WIDTH,
+                    THUMBNAIL_HEIGHT,
+                );
+                (target_width, target_height)
+            })
+            .or_else(|| decode_whole_image(&bytes, format))?
+        } else {
+            decode_whole_image(&bytes, format)?
+        }
     };
     let (scale, target_width, target_height) =
         crate::jpeg_thumbnail::cover_target(width, height, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
@@ -2090,6 +2110,32 @@ pub fn create_screenshot(
             let _ = std::fs::remove_file(&staged);
             e.to_string()
         })
+}
+
+fn first_frame_rgba(input: &Path) -> Option<image::RgbaImage> {
+    let frame = first_video_frame(input).ok()?;
+    let (width, height) = (frame.width(), frame.height());
+    let mut rgba = ffmpeg::frame::Video::empty();
+    ffmpeg::software::scaling::context::Context::get(
+        frame.format(),
+        width,
+        height,
+        ffmpeg::format::Pixel::RGBA,
+        width,
+        height,
+        ffmpeg::software::scaling::flag::Flags::BILINEAR,
+    )
+    .ok()?
+    .run(&frame, &mut rgba)
+    .ok()?;
+    let buffer = frameever_gpui_kernels::frame::copy_rows(
+        rgba.data(0),
+        width as usize * 4,
+        rgba.stride(0),
+        height as usize,
+        false,
+    )?;
+    image::RgbaImage::from_raw(width, height, buffer)
 }
 
 fn first_video_frame(input: &Path) -> Result<ffmpeg::frame::Video, String> {
@@ -2568,8 +2614,11 @@ mod tests {
         assert!(listed.contains(&kept));
         assert_eq!(listed.len(), 2);
 
-        let taken = exports::rename(&renamed, "Demo", &[library.recordings.clone()]);
+        let neighbour = library.file("Desktop/Taken.mp4", b"other");
+        let taken = exports::rename(&renamed, "Taken", &[library.recordings.clone()]);
         assert!(taken.is_err());
+        assert_eq!(std::fs::read(&neighbour).unwrap(), b"other");
+        assert!(renamed.is_file());
         let blank = exports::rename(&renamed, "  ", &[library.recordings.clone()]);
         assert!(blank.is_err());
     }
@@ -2991,6 +3040,29 @@ mod tests {
         .run(&rgb, &mut frame)
         .unwrap();
         frame
+    }
+
+    #[test]
+    fn an_exported_video_is_thumbnailed_from_its_first_frame_and_nothing_lands_beside_it() {
+        ffmpeg::init().unwrap();
+        let root = temp_dir("export-thumbnail");
+        let export = root.join("Demo.mp4");
+        std::fs::write(
+            &export,
+            include_bytes!("../../../crates/video-decode/tests/fixtures/h264-no-reordering.mp4"),
+        )
+        .unwrap();
+
+        let thumbnail = thumbnail_rgba(&export).expect("the first frame is decoded");
+
+        assert!(thumbnail.width() > 0 && thumbnail.height() > 0);
+        assert!(thumbnail.width() <= THUMBNAIL_WIDTH || thumbnail.height() <= THUMBNAIL_HEIGHT);
+        let beside: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().collect();
+        assert_eq!(beside.len(), 1);
+        if let Some(cached) = thumbnail_cache_file(&export) {
+            std::fs::remove_file(cached).ok();
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

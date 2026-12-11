@@ -863,6 +863,16 @@ fn open_library_at(select: Option<PathBuf>, play: bool, cx: &mut App) {
     }
 }
 
+pub fn reveal_in_library(project: PathBuf, cx: &mut App) {
+    if let Some(library) = cx.global::<AppWindows>().library {
+        library
+            .update(cx, |view, window, cx| {
+                view.reveal_library_project(project, window, cx);
+            })
+            .ok();
+    }
+}
+
 pub fn close_library(cx: &mut App) {
     shell_request(Request::CloseLibrary, cx);
 }

@@ -48,7 +48,9 @@ impl ScrubState {
 }
 
 fn scrubbable(entry: &Entry) -> bool {
-    entry.kind != MediaKind::Screenshot && entry.duration.is_some_and(|duration| duration > 0.)
+    entry.kind != MediaKind::Screenshot
+        && !entry.audio_only
+        && entry.duration.is_some_and(|duration| duration > 0.)
 }
 
 fn thumb_fraction(x: Pixels, tile: Bounds<Pixels>) -> f32 {

@@ -1890,8 +1890,8 @@ const titles = {
 	states: [
 		"Library states",
 		"资源库的各种状态",
-		"Each tab opens the library window in one state, and each is still interactive. Compressed copies apply to Instant only; exports show inside their project, never as their own tile. A Studio recording whose stop runs late stays in the library while it saves: its card reads Saving… over a moving bar, and Open in editor, Export, Rename and Delete are off in the details, the right-click menu and the batch panel until the save finishes, with Available once saved as their tooltip; Enter, F2 and the Delete key do nothing. There is no dialog or notice; the card turns into a normal one when the save lands. Sort by date, name, size or duration, either way round, from the sort menu. In the list, click a column to sort by it and again to reverse it; type has the tabs instead. A new sort starts newest, A to Z, largest or longest first, and the sort survives a restart. Only date sorting groups by date.",
-		"每个标签打开资源库窗口的一种状态，都可以继续操作。压缩副本只用于 Instant 录制；导出显示在所属项目里，不单独成卡片。停止较慢的工作室录制在保存期间也留在资源库里：卡片显示“正在保存…”和一条移动的进度条，详情、右键菜单和批量面板里的“在编辑器中打开”“导出”“重命名”和“删除”都关闭，打开、导出和重命名的提示为“保存完成后可用”，删除的提示为“保存完成后可删除”，Enter、F2 和 Delete 键不起作用，保存完成后才恢复。没有对话框或提示，保存好后卡片变回普通卡片。排序菜单可按日期、名称、大小或时长排序，升序降序都行。列表里点列头按这一列排序，再点一次反过来；类型用上面的分段筛选，不排序。换排序依据时默认最新、A 到 Z、最大或最长在前，排序跨启动记住。只有按日期排序时才分组。",
+		"Each tab opens the library window in one state, and each is still interactive. Compressed copies apply to Instant only; each export is its own tile on the Exports tab, whatever project it came from, and also stays in that project's details. A Studio recording whose stop runs late stays in the library while it saves: its card reads Saving… over a moving bar, and Open in editor, Export, Rename and Delete are off in the details, the right-click menu and the batch panel until the save finishes, with Available once saved as their tooltip; Enter, F2 and the Delete key do nothing. There is no dialog or notice; the card turns into a normal one when the save lands. Sort by date, name, size or duration, either way round, from the sort menu. In the list, click a column to sort by it and again to reverse it; type has the tabs instead. A new sort starts newest, A to Z, largest or longest first, and the sort survives a restart. Only date sorting groups by date.",
+		"每个标签打开资源库窗口的一种状态，都可以继续操作。压缩副本只用于 Instant 录制；每个导出在“导出”标签页里是独立的卡片，不管来自哪个项目，也仍然显示在该项目的详情里。停止较慢的工作室录制在保存期间也留在资源库里：卡片显示“正在保存…”和一条移动的进度条，详情、右键菜单和批量面板里的“在编辑器中打开”“导出”“重命名”和“删除”都关闭，打开、导出和重命名的提示为“保存完成后可用”，删除的提示为“保存完成后可删除”，Enter、F2 和 Delete 键不起作用，保存完成后才恢复。没有对话框或提示，保存好后卡片变回普通卡片。排序菜单可按日期、名称、大小或时长排序，升序降序都行。列表里点列头按这一列排序，再点一次反过来；类型用上面的分段筛选，不排序。换排序依据时默认最新、A 到 Z、最大或最长在前，排序跨启动记住。只有按日期排序时才分组。",
 	],
 	hand: [
 		"Hand-drawn touches",
@@ -2451,8 +2451,8 @@ const folderRows = [
 	[
 		"Smart folder rules",
 		"智能文件夹规则",
-		"Type (Studio, Instant, Screenshot, Audio only), Date (in the last / older than), Export state (the Status filters), Size (larger / smaller than 100 MB, 500 MB, 1 GB, 5 GB), Title (contains, does not contain, is, starts with). Match all or any. The dialog counts matches as you edit.",
-		"类型（工作室、即时、截图、仅音频）、日期（最近／早于）、导出状态（即“状态”筛选的几项）、大小（大于／小于 100 MB、500 MB、1 GB、5 GB）、标题（包含、不包含、是、开头是）。符合全部或任一。编辑时对话框实时显示有几项符合。",
+		"Type (Studio, Instant, Screenshot, Audio only, Export), Date (in the last / older than), Export state (the Status filters), Size (larger / smaller than 100 MB, 500 MB, 1 GB, 5 GB), Title (contains, does not contain, is, starts with). Match all or any. The dialog counts matches as you edit.",
+		"类型（工作室、即时、截图、仅音频、导出）、日期（最近／早于）、导出状态（即“状态”筛选的几项）、大小（大于／小于 100 MB、500 MB、1 GB、5 GB）、标题（包含、不包含、是、开头是）。符合全部或任一。编辑时对话框实时显示有几项符合。",
 	],
 	[
 		"Example smart folders",

@@ -775,6 +775,7 @@ impl Marquee {
 pub(super) struct LibraryPage {
     pending_selection: Option<PathBuf>,
     pending_play: bool,
+    pending_reveal: bool,
     entries: Option<Vec<Entry>>,
     state: ViewState,
     view: LibraryView,
@@ -829,6 +830,7 @@ impl LibraryPage {
         Self {
             pending_selection: None,
             pending_play: false,
+            pending_reveal: false,
             entries: None,
             state: crate::store::load().library,
             view: LibraryView::default(),
@@ -1113,13 +1115,17 @@ fn shown_label(count: usize, size: u64) -> String {
     }
 }
 
-fn import_wanted(tab: Tab, kind: crate::import::ImportKind) -> bool {
-    match kind {
-        crate::import::ImportKind::Video | crate::import::ImportKind::Audio => {
-            tab != Tab::Screenshots
-        }
-        crate::import::ImportKind::Image => matches!(tab, Tab::All | Tab::Screenshots),
-    }
+fn import_wanted(
+    state: &ViewState,
+    query: &str,
+    in_all: bool,
+    import: &crate::import::ImportProgress,
+) -> bool {
+    let kind = match import.kind {
+        crate::import::ImportKind::Video | crate::import::ImportKind::Audio => MediaKind::Studio,
+        crate::import::ImportKind::Image => MediaKind::Screenshot,
+    };
+    view::shows_new(state, query, in_all, kind, &import.pretty_name)
 }
 
 impl LibraryWindow {
@@ -1173,7 +1179,11 @@ impl LibraryWindow {
         self.library.detail.stale = true;
         self.rebuild_library(cx);
         let play = std::mem::take(&mut self.library.pending_play);
+        let reveal = std::mem::take(&mut self.library.pending_reveal);
         if let Some(path) = self.library.pending_selection.take() {
+            if reveal && !self.library.order.contains(&path) {
+                self.show_library_everything(cx);
+            }
             if self.library.order.contains(&path) {
                 self.library.reveal_lead = true;
                 self.change_selection(cx, |selection, _| selection.click(&path));
@@ -1264,11 +1274,11 @@ impl LibraryWindow {
         let width = viewport - self.detail_width() - self.sidebar_width();
 
         let columns = view::columns(width - PADDING * 2., self.library.state.tile_size);
-        let tab = self.library.state.tab;
+        let in_all = self.library.organizer.place == library::places::Place::All;
         let imports: Vec<usize> = crate::import::imports_snapshot(cx)
             .iter()
             .enumerate()
-            .filter(|(_, entry)| import_wanted(tab, entry.kind))
+            .filter(|(_, entry)| import_wanted(&self.library.state, &self.search, in_all, entry))
             .map(|(index, _)| index)
             .collect();
         if self.library.layout_stale
@@ -1375,7 +1385,14 @@ impl LibraryWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if entry.kind == MediaKind::Instant && entry.screenshot.is_none() {
+        if entry.kind == MediaKind::Export && entry.audio_only {
+            self.pause_library_preview(cx);
+            library::open_with_system(&entry.path, cx);
+            return;
+        }
+        if matches!(entry.kind, MediaKind::Instant | MediaKind::Export)
+            && entry.screenshot.is_none()
+        {
             self.open_library_overlay(&entry.path, window, cx);
             return;
         }
