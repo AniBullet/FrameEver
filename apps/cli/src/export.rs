@@ -445,6 +445,11 @@ impl Export {
     ) -> Result<(), String> {
         let output = self.resolve_output()?;
         frameever_export::validate_output_path(&self.project_path)?;
+        if frameever_utils::instant_file::has_video_extension(&self.project_path) {
+            return self
+                .run_video_file(output, progress_json, completion_json, stdout)
+                .await;
+        }
         let project_hold = hold_project_for_reading(self.project_path.clone()).await?;
         if let Some(tracks) = self.tracks.clone() {
             return self
@@ -549,6 +554,46 @@ impl Export {
 }
 
 impl Export {
+    async fn run_video_file(
+        self,
+        output: Option<PathBuf>,
+        progress_json: bool,
+        completion_json: bool,
+        stdout: &Arc<Mutex<std::io::Stdout>>,
+    ) -> Result<(), String> {
+        if self.tracks.is_some() {
+            return Err(
+                "Instant recordings are a finished video; track export is for Studio projects"
+                    .to_string(),
+            );
+        }
+        let format = match ChosenFormat::of(self.format) {
+            ChosenFormat::Video(format) => format,
+            ChosenFormat::Audio(_) => {
+                return Err(
+                    "Instant recordings are a finished video; MP3 and WAV export is for Studio projects"
+                        .to_string(),
+                );
+            }
+        };
+        let settings = self.resolve_settings(format)?;
+        if !self.project_path.is_file() {
+            return Err(format!(
+                "{} is not a video file",
+                self.project_path.display()
+            ));
+        }
+        export_instant_file(
+            self.project_path,
+            output,
+            &settings,
+            progress_json,
+            completion_json,
+            stdout,
+        )
+        .await
+    }
+
     fn audio_conflicts(&self) -> Option<&'static str> {
         if self.settings_json.is_some() {
             Some("--settings-json")
@@ -997,6 +1042,31 @@ async fn export_instant_project(
     }
 
     let source_path = prepare_instant_output(project_path).await?;
+    export_instant_file(
+        source_path,
+        output,
+        settings,
+        progress_json,
+        completion_json,
+        stdout,
+    )
+    .await
+}
+
+async fn export_instant_file(
+    source_path: PathBuf,
+    output: Option<PathBuf>,
+    settings: &CliExportSettings,
+    progress_json: bool,
+    completion_json: bool,
+    stdout: &Arc<Mutex<std::io::Stdout>>,
+) -> Result<(), String> {
+    if !instant_export_settings_supported(settings) {
+        return Err(
+            "Instant recordings are already finalized MP4 files; export supports copying them to an mp4 output path"
+                .to_string(),
+        );
+    }
     let output_path = output.unwrap_or_else(|| source_path.clone());
 
     if progress_json {
@@ -1355,6 +1425,45 @@ mod tests {
 
         assert_eq!(std::fs::read(&source).unwrap(), before);
         assert_eq!(std::fs::read(&destination).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn a_video_file_exports_by_copying_and_by_default_stays_where_it_is() {
+        let project = playable_instant_project();
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::copy(project.path().join("content/output.mp4"), &video).unwrap();
+        let before = std::fs::read(&video).unwrap();
+        let stdout = Arc::new(Mutex::new(stdout()));
+        let copy = dir.path().join("Shared.mp4");
+
+        export_args(&[video.to_str().unwrap(), "--output", copy.to_str().unwrap()])
+            .run_inner(false, false, &stdout)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(&copy).unwrap(), before);
+        assert_eq!(std::fs::read(&video).unwrap(), before);
+        export_args(&[video.to_str().unwrap()])
+            .run_inner(false, false, &stdout)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&video).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn a_video_file_refuses_sound_only_and_track_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let stdout = Arc::new(Mutex::new(stdout()));
+
+        let error = export_args(&[video.to_str().unwrap(), "--format", "wav"])
+            .run_inner(false, false, &stdout)
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("Studio"), "{error}");
     }
 
     #[tokio::test]

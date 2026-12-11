@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use frameever_export::versions::{self, CompressError};
+use frameever_export::{
+    loose,
+    versions::{self, CompressError},
+};
 use serde::Serialize;
 
 use crate::{OutputFormat, resolve_format, write_json};
@@ -62,11 +65,64 @@ impl Compress {
     }
 }
 
+fn compress_video_file(
+    video: &Path,
+    keep_only_compressed: bool,
+    progress: &mut dyn FnMut(Event) -> Result<(), String>,
+) -> Result<Event, String> {
+    if !video.is_file() {
+        return Err("It is not a video file".to_string());
+    }
+    let original = std::fs::metadata(video).map_or(0, |metadata| metadata.len());
+    let mut shown = None;
+    let compressed = match loose::compress(video, |done, total| {
+        let percent = done * 100 / total.max(1);
+        if shown != Some(percent / 10) {
+            shown = Some(percent / 10);
+            return progress(Event::Progress {
+                project: video.to_path_buf(),
+                percent,
+            })
+            .is_ok();
+        }
+        true
+    }) {
+        Err(CompressError::AlreadyCompressed) => {
+            return Ok(Event::Skipped {
+                project: video.to_path_buf(),
+                reason: "alreadyCompressed",
+            });
+        }
+        Err(CompressError::Failed(error)) => return Err(error),
+        Ok(compressed) => compressed,
+    };
+    let saved_bytes = original
+        .saturating_sub(std::fs::metadata(&compressed).map_or(original, |metadata| metadata.len()));
+    let saved_percent = if original > 0 {
+        saved_bytes * 100 / original
+    } else {
+        0
+    };
+    if keep_only_compressed {
+        loose::keep_only_compressed(video)
+            .map_err(|error| format!("Could not replace the original: {error}"))?;
+    }
+    Ok(Event::Compressed {
+        project: video.to_path_buf(),
+        saved_bytes,
+        saved_percent,
+        kept_original: !keep_only_compressed,
+    })
+}
+
 fn compress_one(
     project: &Path,
     keep_only_compressed: bool,
     progress: &mut dyn FnMut(Event) -> Result<(), String>,
 ) -> Result<Event, String> {
+    if frameever_utils::instant_file::has_video_extension(project) {
+        return compress_video_file(project, keep_only_compressed, progress);
+    }
     if versions::video_versions(project).is_none() {
         return Err("It is not an Instant recording with a video".to_string());
     }
@@ -146,6 +202,31 @@ mod tests {
     fn a_folder_without_a_recorded_video_is_refused() {
         let empty = tempfile::tempdir().unwrap();
         assert!(compress_one(empty.path(), false, &mut |_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_video_file_that_already_has_a_compressed_copy_is_skipped_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        let copy = dir.path().join("Quick take_compressed.mp4");
+        std::fs::write(&video, b"original").unwrap();
+        std::fs::write(&copy, b"small").unwrap();
+
+        assert_eq!(
+            compress_one(&video, true, &mut |_| Ok(())),
+            Ok(Event::Skipped {
+                project: video.clone(),
+                reason: "alreadyCompressed",
+            })
+        );
+        assert_eq!(std::fs::read(&video).unwrap(), b"original");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"small");
+    }
+
+    #[test]
+    fn a_missing_video_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(compress_one(&dir.path().join("gone.mp4"), false, &mut |_| Ok(())).is_err());
     }
 
     #[test]

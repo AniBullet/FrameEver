@@ -23,34 +23,61 @@ fn recording_type(meta: &RecordingMeta) -> &'static str {
     }
 }
 
-fn collect_rows(projects: Vec<PathBuf>) -> Vec<RecordingRow> {
+fn created_at(path: &std::path::Path) -> SystemTime {
+    path.metadata()
+        .and_then(|m| m.created())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+fn video_file_rows(dirs: &[PathBuf]) -> Vec<(SystemTime, RecordingRow)> {
+    dirs.iter()
+        .flat_map(|dir| frameever_utils::instant_file::files_in(dir))
+        .map(|path| {
+            (
+                created_at(&path),
+                RecordingRow {
+                    name: path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    recording_type: "instant",
+                    output_path: path.clone(),
+                    output_exists: true,
+                    path,
+                },
+            )
+        })
+        .collect()
+}
+
+fn collect_rows(projects: Vec<PathBuf>, dirs: &[PathBuf]) -> Vec<RecordingRow> {
+    let mut dated = video_file_rows(dirs);
     let mut entries: Vec<(PathBuf, SystemTime, RecordingMeta)> = projects
         .into_iter()
         .filter_map(|path| {
             let meta = RecordingMeta::load_for_project(&path).ok()?;
-            let created = path
-                .metadata()
-                .and_then(|m| m.created())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let created = created_at(&path);
             Some((path, created, meta))
         })
         .collect();
 
     entries.sort_by(|a, b| b.1.cmp(&a.1));
 
-    entries
-        .into_iter()
-        .map(|(path, _, meta)| {
-            let output_path = meta.output_path();
+    dated.extend(entries.into_iter().map(|(path, created, meta)| {
+        let output_path = meta.output_path();
+        (
+            created,
             RecordingRow {
                 output_exists: output_path.exists(),
                 recording_type: recording_type(&meta),
                 name: meta.pretty_name,
                 output_path,
                 path,
-            }
-        })
-        .collect()
+            },
+        )
+    }));
+    dated.sort_by(|a, b| b.0.cmp(&a.0));
+    dated.into_iter().map(|(_, row)| row).collect()
 }
 
 pub fn list(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
@@ -68,7 +95,7 @@ pub fn list(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
         }
     };
 
-    let rows = collect_rows(projects);
+    let rows = collect_rows(projects, &dirs);
 
     match format {
         OutputFormat::Json => write_json(&rows),
@@ -95,5 +122,28 @@ pub fn list(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
             }
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_files_in_the_folder_are_listed_as_instant_recordings_with_themselves_as_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        std::fs::write(dir.path().join("Quick take_compressed.mp4"), b"small").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"notes").unwrap();
+
+        let rows = collect_rows(Vec::new(), &[dir.path().to_path_buf()]);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, video);
+        assert_eq!(rows[0].output_path, video);
+        assert_eq!(rows[0].name, "Quick take");
+        assert_eq!(rows[0].recording_type, "instant");
+        assert!(rows[0].output_exists);
     }
 }

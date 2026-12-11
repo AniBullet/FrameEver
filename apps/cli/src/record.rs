@@ -1334,6 +1334,7 @@ impl ActorHandle {
 enum CompletedRecording {
     Studio(Box<studio_recording::CompletedRecording>),
     Instant(instant_recording::CompletedRecording),
+    InstantFile(PathBuf),
 }
 
 impl CompletedRecording {
@@ -1341,6 +1342,38 @@ impl CompletedRecording {
         match self {
             Self::Studio(recording) => &recording.project_path,
             Self::Instant(recording) => &recording.project_path,
+            Self::InstantFile(file) => file,
+        }
+    }
+}
+
+fn publish_if_marked(completed: CompletedRecording) -> CompletedRecording {
+    let CompletedRecording::Instant(recording) = &completed else {
+        return completed;
+    };
+    match publish_workspace(&recording.project_path) {
+        Some(file) => CompletedRecording::InstantFile(file),
+        None => completed,
+    }
+}
+
+fn publish_workspace(workspace: &Path) -> Option<PathBuf> {
+    if !frameever_utils::instant_file::is_marked_for_publishing(workspace) {
+        return None;
+    }
+    let name = workspace
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    match frameever_utils::instant_file::publish(
+        workspace,
+        &workspace.join("content/output.mp4"),
+        name,
+    ) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            tracing::warn!(%error, "Could not publish the Instant recording as a video file; keeping it as a project");
+            None
         }
     }
 }
@@ -1434,6 +1467,11 @@ async fn start_recording(
 
     let project_lock =
         prepare_recording_project(&path, mode, params.mic.is_some() || params.system_audio)?;
+    if mode == RecordMode::Instant
+        && let Err(error) = frameever_utils::instant_file::mark_for_publishing(&path)
+    {
+        tracing::warn!(%error, "Could not mark the Instant recording for publishing");
+    }
 
     match mode {
         RecordMode::Studio => {
@@ -1647,9 +1685,10 @@ async fn finalize_completed(
             finalize_instant_output(recording).await?;
             persist_instant_recording_meta(recording)?;
         }
+        CompletedRecording::InstantFile(_) => {}
     }
 
-    Ok(completed)
+    Ok(publish_if_marked(completed))
 }
 
 async fn finalize_instant_output(
@@ -1814,7 +1853,7 @@ fn emit_stopped(
 fn completed_screen_frames(completed: &CompletedRecording) -> Option<ScreenFrameTotals> {
     match completed {
         CompletedRecording::Studio(recording) => recording.screen_frames,
-        CompletedRecording::Instant(_) => None,
+        CompletedRecording::Instant(_) | CompletedRecording::InstantFile(_) => None,
     }
 }
 
@@ -3340,5 +3379,42 @@ mod tests {
         assert!(error.contains("capture failed"), "{error}");
         assert_eq!(failure_exit_code(), CAPTURE_FAILED_EXIT_CODE);
         assert_eq!(early_stop_code(), Some(CAPTURE_FAILED_CODE));
+    }
+
+    #[test]
+    fn a_marked_workspace_is_published_as_a_video_beside_it_and_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("Quick take.ever");
+        std::fs::create_dir_all(workspace.join("content")).unwrap();
+        std::fs::write(workspace.join("content/output.mp4"), b"video").unwrap();
+        frameever_utils::instant_file::mark_for_publishing(&workspace).unwrap();
+
+        let published = publish_workspace(&workspace).unwrap();
+
+        assert_eq!(published, root.path().join("Quick take.mp4"));
+        assert_eq!(std::fs::read(&published).unwrap(), b"video");
+        assert!(!workspace.exists());
+    }
+
+    #[test]
+    fn an_unmarked_workspace_stays_a_project() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("Old.ever");
+        std::fs::create_dir_all(workspace.join("content")).unwrap();
+        std::fs::write(workspace.join("content/output.mp4"), b"video").unwrap();
+
+        assert_eq!(publish_workspace(&workspace), None);
+        assert!(workspace.join("content/output.mp4").exists());
+    }
+
+    #[test]
+    fn a_marked_workspace_without_a_video_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("Empty.ever");
+        std::fs::create_dir_all(workspace.join("content")).unwrap();
+        frameever_utils::instant_file::mark_for_publishing(&workspace).unwrap();
+
+        assert_eq!(publish_workspace(&workspace), None);
+        assert!(workspace.exists());
     }
 }

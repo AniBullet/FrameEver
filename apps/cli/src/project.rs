@@ -141,7 +141,16 @@ fn refuse_interrupted_cleanup(project_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn is_video_file(path: &Path) -> bool {
+    frameever_utils::instant_file::has_video_extension(path)
+}
+
 pub fn config_get(project_path: PathBuf) -> Result<(), String> {
+    if is_video_file(&project_path) {
+        let config: frameever_project::ProjectConfiguration = serde_json::from_str("{}")
+            .map_err(|e| format!("Failed to build default project config: {e}"))?;
+        return crate::write_json(&config_without_typed_text(&config)?);
+    }
     refuse_interrupted_cleanup(&project_path)?;
     let config = match frameever_project::ProjectConfiguration::load(&project_path) {
         Ok(config) => config,
@@ -159,6 +168,12 @@ pub fn config_set(
     settings_json: &str,
     format: OutputFormat,
 ) -> Result<(), String> {
+    if is_video_file(&project_path) {
+        return Err(
+            "An Instant recording saved as a video file has no project config to change"
+                .to_string(),
+        );
+    }
     let _project = open_project(&project_path, ProjectAccess::Write)?;
     let mut incoming: serde_json::Value = serde_json::from_str(settings_json)
         .map_err(|e| format!("Invalid project config JSON: {e}"))?;
@@ -177,7 +192,74 @@ pub fn config_set(
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoInspection {
+    project_path: PathBuf,
+    output_path: PathBuf,
+    name: String,
+    recording_type: &'static str,
+    compressed_path: Option<PathBuf>,
+}
+
+fn inspect_video_file(path: PathBuf, format: OutputFormat) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("{} is not a video file", path.display()));
+    }
+    let name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let compressed = frameever_utils::instant_file::compressed_sibling(&path);
+    let inspection = VideoInspection {
+        name,
+        recording_type: "instant",
+        compressed_path: compressed.is_file().then_some(compressed),
+        output_path: path.clone(),
+        project_path: path,
+    };
+    match format {
+        OutputFormat::Text => {
+            println!("video: {}", inspection.project_path.display());
+            println!("name: {}", inspection.name);
+            println!("type: {}", inspection.recording_type);
+            if let Some(compressed) = &inspection.compressed_path {
+                println!("compressed: {}", compressed.display());
+            }
+            Ok(())
+        }
+        OutputFormat::Json => write_json(&inspection),
+    }
+}
+
+fn video_file_report(path: &Path) -> ValidationReport {
+    let check = FileCheck {
+        role: "output",
+        exists: std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0),
+        path: path.to_path_buf(),
+        required: true,
+    };
+    let missing: Vec<PathBuf> = (!check.exists)
+        .then(|| path.to_path_buf())
+        .into_iter()
+        .collect();
+    let valid = missing.is_empty();
+    ValidationReport {
+        project_path: path.to_path_buf(),
+        valid,
+        recording_type: Some("instant"),
+        error: (!valid)
+            .then(|| "video validation failed: the video file is missing or empty".to_string()),
+        checks: vec![check],
+        missing,
+        problems: Vec::new(),
+    }
+}
+
 pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String> {
+    if is_video_file(&project_path) {
+        return inspect_video_file(project_path, format);
+    }
     refuse_interrupted_cleanup(&project_path)?;
     let meta = RecordingMeta::load_for_project(&project_path)
         .map_err(|e| format!("Failed to load recording meta: {e}"))?;
@@ -391,6 +473,13 @@ fn build_report(project_path: &Path, meta: &RecordingMeta) -> ValidationReport {
 }
 
 pub(crate) fn validate_project(project_path: &Path) -> Result<(), String> {
+    if is_video_file(project_path) {
+        let report = video_file_report(project_path);
+        return match report.error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+    }
     let meta = RecordingMeta::load_for_project(project_path)
         .map_err(|e| format!("Failed to load recording meta: {e}"))?;
     let report = build_report(project_path, &meta);
@@ -406,6 +495,7 @@ pub(crate) fn validate_project(project_path: &Path) -> Result<(), String> {
 
 pub fn validate(project_path: PathBuf, format: OutputFormat) -> Result<(), String> {
     let report = match RecordingMeta::load_for_project(&project_path) {
+        _ if is_video_file(&project_path) => video_file_report(&project_path),
         Ok(meta) => build_report(&project_path, &meta),
         Err(e) => ValidationReport {
             checks: vec![required_check(
@@ -454,5 +544,36 @@ pub fn validate(project_path: PathBuf, format: OutputFormat) -> Result<(), Strin
         Ok(())
     } else {
         Err("project validation failed".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_file_validates_when_it_has_content_and_not_when_it_is_missing_or_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let empty = dir.path().join("Empty.mp4");
+        std::fs::write(&empty, b"").unwrap();
+
+        assert!(validate_project(&video).is_ok());
+        assert!(validate_project(&empty).is_err());
+        assert!(validate_project(&dir.path().join("Gone.mp4")).is_err());
+    }
+
+    #[test]
+    fn a_video_file_reports_itself_as_the_output_of_an_instant_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+
+        let report = video_file_report(&video);
+
+        assert!(report.valid);
+        assert_eq!(report.recording_type, Some("instant"));
+        assert_eq!(report.checks[0].path, video);
     }
 }
