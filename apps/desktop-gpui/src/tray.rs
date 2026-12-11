@@ -264,7 +264,7 @@ pub fn cover_crop_geometry(orig_w: u32, orig_h: u32, size: u32) -> (u32, u32, u3
 fn load_thumbnail_png(path: &Path) -> Option<Vec<u8>> {
     use image::{GenericImageView, ImageEncoder, RgbaImage, imageops::FilterType};
 
-    let cached = (!source_may_have_alpha(path))
+    let cached = (library::instant_file::is_loose(path) || !source_may_have_alpha(path))
         .then(|| library::thumbnail_rgba(path))
         .flatten();
     let img = match cached {
@@ -1393,6 +1393,29 @@ mod tests {
                     .is_some_and(|name| name.starts_with("thumbnail-"))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_plain_video_gets_a_previous_item_thumbnail_from_its_first_frame() {
+        let root = temp_root("loose-video");
+        std::fs::create_dir_all(&root).unwrap();
+        let video = root.join("Quick take.mp4");
+        std::fs::write(
+            &video,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../crates/video-decode/tests/fixtures/h264-no-reordering.mp4"
+            )),
+        )
+        .unwrap();
+
+        let png = load_thumbnail_png(&video).expect("a thumbnail from the first frame");
+
+        let icon = image::load_from_memory(&png).unwrap();
+        assert_eq!(
+            (icon.width(), icon.height()),
+            (THUMBNAIL_SIZE, THUMBNAIL_SIZE)
+        );
     }
 
     #[test]

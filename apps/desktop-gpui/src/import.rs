@@ -3115,6 +3115,38 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn editing_a_plain_video_makes_a_studio_project_and_leaves_the_video_alone() {
+        let root = temp_dir("edit-plain-video");
+        let store = root.join("store");
+        std::fs::write(&store, "{}").unwrap();
+        crate::store::set_test_tauri_store_path(Some(store));
+        let storage = root.join("storage");
+        crate::store::set_store_setting(
+            crate::store::GENERAL_SETTINGS,
+            frameever_utils::storage::STORAGE_PATH_KEY,
+            serde_json::Value::from(storage.to_string_lossy()),
+        );
+        let source = root.join("Quick take.mp4");
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/video-decode/tests/fixtures/h264-no-reordering.mp4"
+        ));
+        std::fs::write(&source, bytes).unwrap();
+        let (tx, _rx) = flume::unbounded::<ImportProgress>();
+
+        run_video_import(&source, Some("Quick take"), &tx);
+
+        crate::store::set_test_tauri_store_path(None);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        let projects = frameever_utils::storage::projects_in(&storage.join("Recordings"));
+        assert_eq!(projects.len(), 1, "{projects:?}");
+        let meta = frameever_project::RecordingMeta::load_for_project(&projects[0]).unwrap();
+        assert_eq!(meta.pretty_name, "Quick take");
+        assert!(meta.studio_meta().is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "frameever-gpui-import-{tag}-{}-{:?}",

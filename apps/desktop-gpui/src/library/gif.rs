@@ -181,6 +181,43 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_video_can_be_saved_as_a_gif_without_a_record_and_leaves_the_video_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let recordings = directory.path().join("Recordings");
+        let exports = directory.path().join("Exports");
+        let project = instant_recording(&recordings, "Demo");
+        let video = recordings.join("Quick take.mp4");
+        std::fs::copy(project.join("content/output.mp4"), &video).unwrap();
+        let before = std::fs::read(&video).unwrap();
+
+        let entries = crate::library::entries_in(&[recordings.clone()], &[]);
+        let entry = entries.iter().find(|entry| entry.path == video).unwrap();
+        assert!(can_save_as_gif(entry));
+        assert_eq!(
+            source(&video),
+            Ok(GifSource {
+                pixels: (320, 240),
+                seconds: 1.0,
+            })
+        );
+        let saved = save_as_gif(
+            &video,
+            "Quick take",
+            &exports,
+            HALF_A_SECOND,
+            GifSize::Small,
+            GifQualityPreset::High,
+            |_, _| true,
+        )
+        .unwrap();
+
+        assert_eq!(saved, exports.join("Quick take.gif"));
+        assert!(std::fs::metadata(&saved).unwrap().len() > 0);
+        assert_eq!(std::fs::read(&video).unwrap(), before);
+        assert!(frameever_utils::storage::exports(&video).is_empty());
+    }
+
+    #[test]
     fn only_a_finished_instant_recording_with_its_video_can_be_saved_as_a_gif() {
         let directory = tempfile::tempdir().unwrap();
         let recordings = directory.path().join("Recordings");
