@@ -156,11 +156,11 @@ pub fn compress_to_hevc(
 pub const CANCELLED: &str = "Compression cancelled";
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use frameever_enc_ffmpeg::h264::H264Encoder;
 
-    fn write_h264(path: &Path, frames: u64) {
+    pub(crate) fn write_h264(path: &Path, frames: u64) {
         let info = VideoInfo {
             pixel_format: frameever_media_info::Pixel::NV12,
             width: 320,

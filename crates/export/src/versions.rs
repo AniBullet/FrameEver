@@ -6,7 +6,7 @@ pub const ORIGINAL: &str = "content/output_original.mp4";
 pub const COMPRESSING: &str = "content/output_compressing.mp4";
 pub const ORIGINAL_DELETED: &str = "content/original_deleted";
 
-static ONE_COMPRESSION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static ONE_COMPRESSION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoVersions {
