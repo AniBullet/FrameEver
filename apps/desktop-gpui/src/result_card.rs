@@ -118,7 +118,7 @@ impl CardKind {
         match entry.kind {
             MediaKind::Studio if entry.audio_only => Self::Audio,
             MediaKind::Studio => Self::Studio,
-            MediaKind::Instant => Self::Instant,
+            MediaKind::Instant | MediaKind::Export => Self::Instant,
             MediaKind::Screenshot => Self::Screenshot,
         }
     }

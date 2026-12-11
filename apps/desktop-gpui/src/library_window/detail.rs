@@ -289,7 +289,7 @@ impl LibraryWindow {
             MediaKind::Instant => {
                 library::open_recording_folder(&entry.path, library::RecordingMode::Instant, cx);
             }
-            MediaKind::Screenshot => library::reveal_path(&entry.path, cx),
+            MediaKind::Screenshot | MediaKind::Export => library::reveal_path(&entry.path, cx),
         }
     }
 
@@ -332,6 +332,11 @@ impl LibraryWindow {
             .selected_entries()
             .iter()
             .any(|entry| library::saving::is_saving(&entry.path))
+    }
+
+    pub(super) fn library_selection_exports_only(&self) -> bool {
+        let entries = self.library.selected_entries();
+        !entries.is_empty() && entries.iter().all(|entry| entry.kind == MediaKind::Export)
     }
 
     pub(super) fn library_compressible(&self) -> Vec<PathBuf> {

@@ -33,6 +33,7 @@ pub enum KindValue {
     Instant,
     Screenshot,
     Audio,
+    Export,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +263,7 @@ fn compile_rule(rule: &Rule, today: NaiveDate) -> CompiledRule {
 
 fn kind_of(entry: &Entry) -> KindValue {
     match entry.kind {
+        MediaKind::Export => KindValue::Export,
         _ if entry.audio_only => KindValue::Audio,
         MediaKind::Studio => KindValue::Studio,
         MediaKind::Instant => KindValue::Instant,

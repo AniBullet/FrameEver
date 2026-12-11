@@ -7,6 +7,7 @@ use super::versions::{self, DeletedVersion, Version};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deleted {
     Project(PathBuf),
+    File(PathBuf),
     Version(DeletedVersion),
     Export {
         project: PathBuf,
@@ -17,7 +18,7 @@ pub enum Deleted {
 impl Deleted {
     fn path(&self) -> PathBuf {
         match self {
-            Self::Project(path) => path.clone(),
+            Self::Project(path) | Self::File(path) => path.clone(),
             Self::Version(version) => version.file(),
             Self::Export { record, .. } => record.path.clone(),
         }

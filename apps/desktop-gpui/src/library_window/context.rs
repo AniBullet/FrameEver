@@ -68,6 +68,7 @@ pub(super) struct ItemActions {
     copyable: bool,
     in_folder: bool,
     saving: bool,
+    file_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,7 @@ pub(super) enum Target {
         copyable: bool,
         in_folder: bool,
         saving: bool,
+        exports_only: bool,
     },
     Folders(usize),
     Folder {
@@ -96,6 +98,7 @@ impl Target {
             copyable: library::file_to_share(entry).is_some(),
             in_folder,
             saving: library::saving::is_saving(&entry.path),
+            file_only: entry.kind == MediaKind::Export,
         })
     }
 
@@ -292,6 +295,7 @@ impl LibraryWindow {
                 copyable: !self.library_files_to_share().is_empty(),
                 in_folder,
                 saving: self.library_selection_saving(),
+                exports_only: self.library_selection_exports_only(),
             }
         } else {
             self.library
@@ -733,6 +737,7 @@ mod tests {
             copyable,
             in_folder: false,
             saving: false,
+            file_only: false,
         })
     }
 
@@ -746,6 +751,7 @@ mod tests {
             copyable: true,
             in_folder: false,
             saving: false,
+            file_only: false,
         });
         assert_eq!(
             listed(instant),
@@ -917,6 +923,7 @@ mod tests {
             copyable: false,
             in_folder: false,
             saving: true,
+            exports_only: false,
         };
         let greyed: Vec<Command> = listed(several)
             .into_iter()
@@ -952,6 +959,7 @@ mod tests {
                 copyable: false,
                 in_folder: true,
                 saving: false,
+                exports_only: false,
             })
             .contains(&Command::RemoveFromFolder)
         );
@@ -996,6 +1004,7 @@ mod tests {
                 copyable: false,
                 in_folder: false,
                 saving: false,
+                exports_only: false,
             }),
             [
                 Command::Pin,
@@ -1010,6 +1019,7 @@ mod tests {
                 copyable: true,
                 in_folder: false,
                 saving: false,
+                exports_only: false,
             }),
             [
                 Command::Pin,
@@ -1028,6 +1038,84 @@ mod tests {
                 Command::Refresh,
                 Command::OpenStorage,
             ]
+        );
+    }
+
+    fn exported_file(name: &str, audio: bool) -> Entry {
+        Entry {
+            kind: MediaKind::Export,
+            path: std::path::PathBuf::from(name),
+            audio_only: audio,
+            ..recording(name)
+        }
+    }
+
+    #[test]
+    fn an_exported_video_opens_edits_copies_and_leaves_out_what_needs_a_project() {
+        let video = exported_file("Launch.mp4", false);
+        let target = Target::One(ItemActions {
+            opens: true,
+            edits_copy: true,
+            copyable: true,
+            file_only: true,
+            ..ItemActions::default()
+        });
+
+        assert_eq!(
+            listed(target),
+            [
+                Command::Open,
+                Command::EditCopy,
+                Command::Preview,
+                Command::OpenExternally,
+                Command::Rename,
+                Command::CopyFile,
+                Command::Reveal,
+                Command::Delete,
+            ]
+        );
+        assert!(matches!(
+            Target::of(&video, false),
+            Target::One(actions) if actions.file_only && actions.opens && actions.edits_copy
+        ));
+    }
+
+    #[test]
+    fn an_exported_sound_opens_in_the_default_app_and_cannot_be_edited_here() {
+        let sound = exported_file("Voice.mp3", true);
+
+        let Target::One(actions) = Target::of(&sound, false) else {
+            panic!("an export is a single target");
+        };
+
+        assert!(actions.file_only && !actions.opens && !actions.edits_copy);
+        let actions = ItemActions {
+            copyable: true,
+            ..actions
+        };
+        assert_eq!(
+            listed(Target::One(actions)),
+            [
+                Command::OpenExternally,
+                Command::Rename,
+                Command::CopyFile,
+                Command::Reveal,
+                Command::Delete,
+            ]
+        );
+    }
+
+    #[test]
+    fn several_exports_cannot_be_pinned_or_filed_into_folders() {
+        assert_eq!(
+            listed(Target::Many {
+                compressible: false,
+                copyable: true,
+                in_folder: false,
+                saving: false,
+                exports_only: true,
+            }),
+            [Command::CopyFiles, Command::Reveal, Command::Delete]
         );
     }
 

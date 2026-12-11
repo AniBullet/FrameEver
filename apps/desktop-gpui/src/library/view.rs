@@ -22,10 +22,17 @@ pub enum Tab {
     Studio,
     Instant,
     Screenshots,
+    Exports,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::All, Self::Studio, Self::Instant, Self::Screenshots];
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Studio,
+        Self::Instant,
+        Self::Screenshots,
+        Self::Exports,
+    ];
 
     fn holds(self, kind: MediaKind) -> bool {
         match self {
@@ -33,6 +40,7 @@ impl Tab {
             Self::Studio => kind == MediaKind::Studio,
             Self::Instant => kind == MediaKind::Instant,
             Self::Screenshots => kind == MediaKind::Screenshot,
+            Self::Exports => kind == MediaKind::Export,
         }
     }
 }
@@ -57,7 +65,9 @@ impl StatusFilter {
     pub fn matches(self, entry: &Entry) -> bool {
         match self {
             Self::Exported => entry.exported(),
-            Self::NotExported => entry.kind != MediaKind::Screenshot && !entry.exported(),
+            Self::NotExported => {
+                matches!(entry.kind, MediaKind::Studio | MediaKind::Instant) && !entry.exported()
+            }
             Self::CompressedCopy => entry.compression != Compression::None,
             Self::CompressedOnly => {
                 matches!(entry.compression, Compression::CompressedOnly { .. })
@@ -354,7 +364,7 @@ pub struct Section {
 pub struct LibraryView {
     pub total: usize,
     pub in_place: usize,
-    pub tab_counts: [usize; 4],
+    pub tab_counts: [usize; 5],
     pub status_counts: [usize; 4],
     pub sections: Vec<Section>,
     pub shown: usize,
@@ -480,6 +490,16 @@ pub fn build_in(
         shown: items.len(),
         shown_size: items.iter().map(|index| entries[*index].size).sum(),
     }
+}
+
+pub fn shows_new(
+    _state: &ViewState,
+    _query: &str,
+    _in_all: bool,
+    _kind: MediaKind,
+    _name: &str,
+) -> bool {
+    false
 }
 
 fn matches_search(entry: &Entry, needle: &str) -> bool {
@@ -1006,6 +1026,139 @@ mod tests {
         assert_eq!(view.tab_count(Tab::Studio), 1);
         assert_eq!(view.tab_count(Tab::Instant), 2);
         assert_eq!(view.tab_count(Tab::Screenshots), 1);
+    }
+
+    fn library_with_exports() -> Vec<Entry> {
+        let mut entries = library();
+        entries.push(Entry {
+            size: 50,
+            duration: Some(30.),
+            ..entry("Launch final", MediaKind::Export, noon_on(6, 11))
+        });
+        entries.push(Entry {
+            audio_only: true,
+            ..entry("Voice note", MediaKind::Export, noon_on(1, 11))
+        });
+        entries
+    }
+
+    #[test]
+    fn exports_have_their_own_tab_and_no_other_tab_holds_them() {
+        let entries = library_with_exports();
+        let tab = |tab| ViewState {
+            tab,
+            ..ViewState::default()
+        };
+
+        let exports = build(&entries, &tab(Tab::Exports), "", &[], &clock());
+        assert_eq!(names(&exports, &entries), ["Launch final", "Voice note"]);
+        assert_eq!(exports.tab_count(Tab::Exports), 2);
+        assert_eq!(exports.tab_count(Tab::All), 6);
+        assert_eq!(exports.tab_count(Tab::Studio), 1);
+        assert_eq!(exports.tab_count(Tab::Instant), 2);
+        assert_eq!(exports.tab_count(Tab::Screenshots), 1);
+
+        for other in [Tab::Studio, Tab::Instant, Tab::Screenshots] {
+            let view = build(&entries, &tab(other), "", &[], &clock());
+            assert!(
+                !names(&view, &entries).contains(&"Launch final".to_string()),
+                "{other:?}"
+            );
+        }
+        let all = build(&entries, &tab(Tab::All), "", &[], &clock());
+        assert!(names(&all, &entries).contains(&"Launch final".to_string()));
+    }
+
+    #[test]
+    fn exports_are_searched_by_name_and_never_counted_as_not_exported() {
+        let entries = library_with_exports();
+
+        let found = build(&entries, &ViewState::default(), "voice", &[], &clock());
+        assert_eq!(names(&found, &entries), ["Voice note"]);
+
+        let mut state = ViewState::default();
+        state.toggle_status(StatusFilter::NotExported);
+        let view = build(&entries, &state, "", &[], &clock());
+        assert_eq!(names(&view, &entries), ["Bug", "Archive"]);
+        assert_eq!(view.status_count(StatusFilter::NotExported), 2);
+
+        let mut state = ViewState::default();
+        state.toggle_status(StatusFilter::Exported);
+        let view = build(&entries, &state, "", &[], &clock());
+        assert_eq!(names(&view, &entries), ["demo"]);
+    }
+
+    #[test]
+    fn a_new_project_shows_only_in_views_that_would_list_it() {
+        let shown = |state: &ViewState, query: &str, in_all: bool| {
+            shows_new(state, query, in_all, MediaKind::Studio, "Copy of Bug")
+        };
+        let on = |tab| ViewState {
+            tab,
+            ..ViewState::default()
+        };
+        let with = |status| {
+            let mut state = ViewState::default();
+            state.toggle_status(status);
+            state
+        };
+
+        assert!(shown(&ViewState::default(), "", true));
+        assert!(shown(&on(Tab::Studio), "", true));
+        for hidden in [Tab::Instant, Tab::Screenshots, Tab::Exports] {
+            assert!(!shown(&on(hidden), "", true), "{hidden:?}");
+        }
+        assert!(shown(&with(StatusFilter::NotExported), "", true));
+        for hidden in [
+            StatusFilter::Exported,
+            StatusFilter::CompressedCopy,
+            StatusFilter::CompressedOnly,
+        ] {
+            assert!(!shown(&with(hidden), "", true), "{hidden:?}");
+        }
+        assert!(shown(&ViewState::default(), "copy of", true));
+        assert!(!shown(&ViewState::default(), "weekly", true));
+        assert!(!shown(&ViewState::default(), "", false));
+        assert!(shows_new(
+            &on(Tab::Screenshots),
+            "",
+            true,
+            MediaKind::Screenshot,
+            "Shot"
+        ));
+        assert!(!shows_new(
+            &on(Tab::Studio),
+            "",
+            true,
+            MediaKind::Screenshot,
+            "Shot"
+        ));
+    }
+
+    #[test]
+    fn clearing_the_filters_brings_a_hidden_new_project_into_the_list() {
+        let mut entries = library();
+        entries.push(entry("Copy of Bug", MediaKind::Studio, noon_on(7, 11)));
+        let mut state = ViewState {
+            tab: Tab::Instant,
+            ..ViewState::default()
+        };
+        state.toggle_status(StatusFilter::NotExported);
+        let hidden = build(&entries, &state, "", &[], &clock());
+        assert!(
+            !hidden
+                .order(&entries)
+                .contains(&PathBuf::from("Copy of Bug.ever"))
+        );
+
+        state.clear_filters();
+
+        let shown = build(&entries, &state, "", &[], &clock());
+        assert!(
+            shown
+                .order(&entries)
+                .contains(&PathBuf::from("Copy of Bug.ever"))
+        );
     }
 
     #[test]

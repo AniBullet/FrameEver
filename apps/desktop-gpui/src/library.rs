@@ -37,6 +37,7 @@ use gpui::{App, ElementId, RenderImage};
 use crate::i18n::t;
 
 pub mod compress_queue;
+pub mod exports;
 pub mod folders;
 pub mod gif;
 pub mod places;
@@ -63,6 +64,7 @@ pub enum MediaKind {
     Studio,
     Instant,
     Screenshot,
+    Export,
 }
 
 /// One `RecentMediaItem`.
@@ -89,7 +91,7 @@ pub struct RecentItem {
 
 /// `media_sort_time_millis` (`lib.rs:3966-3972`): the filesystem `created()`
 /// time of the path, falling back to `modified()`, then to the epoch.
-fn media_sort_time_millis(path: &Path) -> f64 {
+pub(crate) fn media_sort_time_millis(path: &Path) -> f64 {
     let Ok(metadata) = path.metadata() else {
         return 0.0;
     };
@@ -434,7 +436,7 @@ const MICROSECONDS_PER_SECOND: f64 = 1_000_000.;
 static MEDIA_DURATIONS: LazyLock<Mutex<HashMap<PathBuf, (u128, f64)>>> =
     LazyLock::new(Default::default);
 
-fn media_duration(path: &Path) -> Option<f64> {
+pub(crate) fn media_duration(path: &Path) -> Option<f64> {
     let version = source_mtime_nanos(path)?;
     if let Ok(cache) = MEDIA_DURATIONS.lock()
         && let Some((held, seconds)) = cache.get(path)
@@ -535,6 +537,7 @@ pub fn file_to_share(entry: &view::Entry) -> Option<PathBuf> {
         MediaKind::Screenshot => entry.screenshot.clone(),
         MediaKind::Instant => Some(instant_output_path(&entry.path)).filter(|path| path.is_file()),
         MediaKind::Studio => entry.latest_export().map(|export| export.path.clone()),
+        MediaKind::Export => Some(entry.path.clone()).filter(|path| path.is_file()),
     }
 }
 
@@ -725,12 +728,21 @@ pub fn entry_at(bundle: &Path) -> Option<view::Entry> {
 }
 
 pub fn entries_in(recording_dirs: &[PathBuf], screenshot_dirs: &[PathBuf]) -> Vec<view::Entry> {
-    entries_during(recording_dirs, screenshot_dirs, None)
+    entries_during(recording_dirs, screenshot_dirs, None, None)
+}
+
+pub fn entries_with_exports_in(
+    recording_dirs: &[PathBuf],
+    screenshot_dirs: &[PathBuf],
+    exports_dir: &Path,
+) -> Vec<view::Entry> {
+    entries_during(recording_dirs, screenshot_dirs, Some(exports_dir), None)
 }
 
 fn entries_during(
     recording_dirs: &[PathBuf],
     screenshot_dirs: &[PathBuf],
+    exports_dir: Option<&Path>,
     active_recording: Option<&Path>,
 ) -> Vec<view::Entry> {
     let recordings = list_recordings_in(recording_dirs)
@@ -742,6 +754,10 @@ fn entries_during(
         .map(screenshot_entry);
     let mut entries: Vec<view::Entry> = recordings.chain(screenshots).collect();
     give_copies_their_own_ids(&mut entries);
+    if let Some(folder) = exports_dir {
+        let exports = exports::scan(folder, &entries);
+        entries.extend(exports);
+    }
     entries
 }
 
@@ -782,6 +798,7 @@ pub fn list_entries(active_recording: Option<&Path>) -> Vec<view::Entry> {
     entries_during(
         &storage.known_dirs(ProjectKind::Recording),
         &storage.known_dirs(ProjectKind::Screenshot),
+        Some(&storage.exports_dir()),
         active_recording,
     )
 }
@@ -790,6 +807,7 @@ pub fn watched_dirs() -> Vec<PathBuf> {
     let storage = storage();
     let mut dirs = storage.known_dirs(ProjectKind::Recording);
     dirs.extend(storage.known_dirs(ProjectKind::Screenshot));
+    dirs.push(storage.exports_dir());
     dirs.retain(|dir| dir.is_dir());
     dirs.sort();
     dirs.dedup();
@@ -2371,6 +2389,189 @@ mod tests {
             entries[0].duration,
             Some(frameever_export::audio_project::BLANK_PROJECT_CLIP.as_secs_f64())
         );
+    }
+
+    struct ExportLibrary {
+        dir: tempfile::TempDir,
+        recordings: PathBuf,
+        screenshots: PathBuf,
+        exports: PathBuf,
+        project: PathBuf,
+    }
+
+    impl ExportLibrary {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let recordings = dir.path().join("Recordings");
+            let screenshots = dir.path().join("Screenshots");
+            let exports = dir.path().join("Exports");
+            for folder in [
+                &recordings,
+                &screenshots,
+                &exports,
+                &dir.path().join("Desktop"),
+            ] {
+                std::fs::create_dir_all(folder).unwrap();
+            }
+            let project = write_studio_bundle(&recordings, "Demo", 1);
+            Self {
+                dir,
+                recordings,
+                screenshots,
+                exports,
+                project,
+            }
+        }
+
+        fn file(&self, relative: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.dir.path().join(relative);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+
+        fn record(&self, path: &Path, format: &str) {
+            frameever_utils::storage::record_export(
+                &self.project,
+                &ExportRecord {
+                    path: path.to_path_buf(),
+                    format: format.into(),
+                    codec: None,
+                    exported_at: 1,
+                },
+            )
+            .unwrap();
+        }
+
+        fn scan(&self) -> Vec<view::Entry> {
+            entries_with_exports_in(
+                &[self.recordings.clone()],
+                &[self.screenshots.clone()],
+                &self.exports,
+            )
+        }
+
+        fn exports(&self) -> Vec<view::Entry> {
+            let mut found: Vec<view::Entry> = self
+                .scan()
+                .into_iter()
+                .filter(|entry| entry.kind == MediaKind::Export)
+                .collect();
+            found.sort_by(|a, b| a.path.cmp(&b.path));
+            found
+        }
+    }
+
+    #[test]
+    fn exports_in_the_exports_folder_and_recorded_elsewhere_are_listed_once() {
+        let library = ExportLibrary::new();
+        let video = library.file("Exports/Demo.mp4", b"video");
+        let gif = library.file("Exports/Demo.gif", b"gif");
+        let voice = library.file("Exports/Voice.MP3", b"mp3");
+        let wave = library.file("Exports/Take.wav", b"wav");
+        let elsewhere = library.file("Desktop/Share.mp4", b"shared");
+        library.file("Exports/notes.txt", b"notes");
+        library.file("Exports/Demo.mov", b"mov");
+        std::fs::create_dir(library.exports.join("Tracks.mp4")).unwrap();
+        library.record(&video, "mp4");
+        library.record(&elsewhere, "mp4");
+        library.record(&library.dir.path().join("Desktop/Gone.mp4"), "mp4");
+        library.record(&library.dir.path().join("Desktop"), "tracks");
+
+        let exports = library.exports();
+
+        let mut expected = vec![
+            video.clone(),
+            gif.clone(),
+            voice.clone(),
+            wave.clone(),
+            elsewhere.clone(),
+        ];
+        expected.sort();
+        assert_eq!(
+            exports
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let by_path = |path: &Path| exports.iter().find(|entry| entry.path == path).unwrap();
+        assert_eq!(by_path(&video).name, "Demo");
+        assert_eq!(by_path(&video).size, 5);
+        assert!(!by_path(&video).audio_only);
+        assert!(by_path(&voice).audio_only);
+        assert!(by_path(&wave).audio_only);
+        assert_eq!(by_path(&video).id, None);
+        assert!(by_path(&video).exports.is_empty());
+        assert!(!by_path(&video).opens_editor);
+        assert_eq!(by_path(&video).screenshot, None);
+        let projects = library
+            .scan()
+            .into_iter()
+            .filter(|entry| entry.kind == MediaKind::Studio)
+            .count();
+        assert_eq!(projects, 1);
+    }
+
+    #[test]
+    fn deleting_the_source_project_keeps_the_exports_folder_listing_and_drops_the_rest() {
+        let library = ExportLibrary::new();
+        let kept = library.file("Exports/Demo.mp4", b"video");
+        let elsewhere = library.file("Desktop/Share.mp4", b"shared");
+        library.record(&kept, "mp4");
+        library.record(&elsewhere, "mp4");
+        assert_eq!(library.exports().len(), 2);
+
+        std::fs::remove_dir_all(&library.project).unwrap();
+
+        let exports = library.exports();
+        assert_eq!(
+            exports
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+            vec![kept]
+        );
+        assert!(elsewhere.is_file());
+    }
+
+    #[test]
+    fn the_scan_without_an_exports_folder_lists_projects_and_screenshots_only() {
+        let library = ExportLibrary::new();
+        library.file("Exports/Demo.mp4", b"video");
+
+        let entries = entries_in(
+            &[library.recordings.clone()],
+            &[library.screenshots.clone()],
+        );
+
+        assert!(entries.iter().all(|entry| entry.kind != MediaKind::Export));
+    }
+
+    #[test]
+    fn renaming_an_export_keeps_its_extension_and_its_place_in_the_library() {
+        let library = ExportLibrary::new();
+        let kept = library.file("Exports/Demo.mp4", b"video");
+        let elsewhere = library.file("Desktop/Share.mp4", b"shared");
+        library.record(&elsewhere, "mp4");
+
+        let renamed =
+            exports::rename(&elsewhere, "Launch: v2", &[library.recordings.clone()]).unwrap();
+
+        assert_eq!(renamed, library.dir.path().join("Desktop/Launch v2.mp4"));
+        assert!(!elsewhere.exists());
+        let listed: Vec<PathBuf> = library
+            .exports()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        assert!(listed.contains(&renamed));
+        assert!(listed.contains(&kept));
+        assert_eq!(listed.len(), 2);
+
+        let taken = exports::rename(&renamed, "Demo", &[library.recordings.clone()]);
+        assert!(taken.is_err());
+        let blank = exports::rename(&renamed, "  ", &[library.recordings.clone()]);
+        assert!(blank.is_err());
     }
 
     #[test]

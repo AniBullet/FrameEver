@@ -240,6 +240,7 @@ pub fn type_indicator(kind: MediaKind) -> &'static str {
         MediaKind::Studio => "\u{1f3ac} ",
         MediaKind::Instant => "\u{26a1} ",
         MediaKind::Screenshot => "\u{1f4f7} ",
+        MediaKind::Export => "\u{1f4e4} ",
     }
 }
 

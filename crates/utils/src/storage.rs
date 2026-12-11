@@ -503,6 +503,10 @@ pub fn remove_export(project: &Path, path: &Path) -> std::io::Result<()> {
     write_project_file(project, &document)
 }
 
+pub fn retarget_export(_project: &Path, _from: &Path, _to: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterMarker {
@@ -1320,6 +1324,37 @@ mod tests {
 
         assert_eq!(export_records(&project), vec![kept]);
         assert_eq!(format_version(&project), Some(FORMAT_VERSION));
+    }
+
+    #[test]
+    fn a_renamed_export_keeps_its_record_and_the_others_stay_put() {
+        let tree = Tree::new();
+        let project = create_project(&tree.path("Recordings"), "Demo").unwrap();
+        let first = export_record(tree.path("Elsewhere/Demo.mp4"), "mp4", None, 1);
+        let second = export_record(tree.path("Elsewhere/Other.mp4"), "mp4", None, 2);
+        for record in [&first, &second] {
+            record_export(&project, record).unwrap();
+        }
+        let renamed = tree.path("Elsewhere/Launch.mp4");
+
+        retarget_export(&project, &first.path, &renamed).unwrap();
+
+        assert_eq!(
+            export_records(&project),
+            vec![
+                ExportRecord {
+                    path: renamed.clone(),
+                    ..first.clone()
+                },
+                second.clone()
+            ]
+        );
+        assert_eq!(format_version(&project), Some(FORMAT_VERSION));
+        retarget_export(&project, &first.path, &tree.path("Elsewhere/Again.mp4")).unwrap();
+        assert_eq!(export_records(&project).len(), 2);
+        let unexported = tree.dir("Unexported.ever");
+        retarget_export(&unexported, &first.path, &renamed).unwrap();
+        assert!(export_records(&unexported).is_empty());
     }
 
     #[test]

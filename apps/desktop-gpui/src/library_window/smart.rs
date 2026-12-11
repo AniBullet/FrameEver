@@ -67,6 +67,7 @@ fn kind_value_label(value: KindValue) -> &'static str {
         KindValue::Instant => kind_label(MediaKind::Instant),
         KindValue::Screenshot => kind_label(MediaKind::Screenshot),
         KindValue::Audio => t!("Audio only"),
+        KindValue::Export => kind_label(MediaKind::Export),
     }
 }
 
@@ -162,6 +163,7 @@ pub(super) fn options(rule: &Rule, part: Part) -> Vec<Rule> {
             KindValue::Instant,
             KindValue::Screenshot,
             KindValue::Audio,
+            KindValue::Export,
         ]
         .map(|value| Rule::Kind { op: *op, value })
         .to_vec(),
@@ -736,7 +738,7 @@ mod tests {
     fn the_export_values_are_the_status_filters() {
         let values = options(&Rule::starting(Field::Export), Part::Value);
         assert_eq!(values.len(), StatusFilter::ALL.len());
-        assert_eq!(options(&Rule::starting(Field::Kind), Part::Value).len(), 4);
+        assert_eq!(options(&Rule::starting(Field::Kind), Part::Value).len(), 5);
     }
 
     #[test]

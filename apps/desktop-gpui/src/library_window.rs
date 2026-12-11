@@ -998,6 +998,7 @@ fn tab_label(tab: Tab) -> &'static str {
         Tab::Studio => t!("Studio"),
         Tab::Instant => t!("Instant"),
         Tab::Screenshots => t!("Screenshots"),
+        Tab::Exports => t!("Exports"),
     }
 }
 
@@ -1081,6 +1082,7 @@ fn kind_icon(kind: MediaKind) -> &'static str {
         MediaKind::Studio => "icons/clapperboard.svg",
         MediaKind::Instant => "icons/zap.svg",
         MediaKind::Screenshot => "icons/image.svg",
+        MediaKind::Export => "icons/film.svg",
     }
 }
 
@@ -1097,6 +1099,7 @@ fn kind_label(kind: MediaKind) -> &'static str {
         MediaKind::Studio => t!("Studio"),
         MediaKind::Instant => t!("Instant"),
         MediaKind::Screenshot => t!("Screenshot"),
+        MediaKind::Export => t!("Export"),
     }
 }
 

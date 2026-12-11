@@ -100,6 +100,7 @@ pub fn segments_of(entry: &Entry) -> Result<Vec<Segment>, PlayError> {
     match entry.kind {
         MediaKind::Screenshot => Err(PlayError::Unreadable),
         MediaKind::Instant => Ok(vec![Segment::file(instant_output_path(&entry.path))]),
+        MediaKind::Export => Ok(vec![Segment::file(entry.path.clone())]),
         MediaKind::Studio => {
             if let Some(export) = entry.latest_export() {
                 return Ok(vec![Segment::file(export.path.clone())]);

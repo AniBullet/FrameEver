@@ -75,6 +75,7 @@ impl CommandPalette {
         if self.source.recording {
             return;
         }
+        entries.retain(|entry| entry.kind != MediaKind::Export);
         entries.sort_by(|a, b| b.created_millis.total_cmp(&a.created_millis));
         self.source.projects = entries
             .iter()
@@ -83,6 +84,7 @@ impl CommandPalette {
                     MediaKind::Studio => (t!("Studio"), "icons/clapperboard.svg"),
                     MediaKind::Instant => (t!("Instant"), "icons/zap.svg"),
                     MediaKind::Screenshot => (t!("Screenshot"), "icons/image.svg"),
+                    MediaKind::Export => (t!("Export"), "icons/film.svg"),
                 };
                 Entry::project(
                     entry.path.clone(),
