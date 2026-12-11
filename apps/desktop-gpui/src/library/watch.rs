@@ -83,6 +83,25 @@ mod tests {
     }
 
     #[test]
+    fn export_files_written_renamed_or_deleted_in_a_watched_folder_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let watcher = LibraryWatcher::start(&[dir.path().to_path_buf()]).unwrap();
+
+        let export = dir.path().join("Demo.mp4");
+        std::fs::write(&export, b"video").unwrap();
+        watcher.changes.recv_timeout(WAIT).unwrap();
+        drain(&watcher);
+
+        let renamed = dir.path().join("Renamed.mp4");
+        std::fs::rename(&export, &renamed).unwrap();
+        watcher.changes.recv_timeout(WAIT).unwrap();
+        drain(&watcher);
+
+        std::fs::remove_file(&renamed).unwrap();
+        watcher.changes.recv_timeout(WAIT).unwrap();
+    }
+
+    #[test]
     fn other_files_and_writes_inside_a_project_stay_quiet() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("Demo.ever");
