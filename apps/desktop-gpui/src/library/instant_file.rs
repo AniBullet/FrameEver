@@ -56,6 +56,12 @@ pub fn saving_percent(path: &Path) -> Option<u64> {
     Some(original.saturating_sub(copy) * 100 / original)
 }
 
+pub fn name(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 pub fn entry(path: PathBuf) -> Entry {
     let original = size_of(&path).unwrap_or(0);
     let copy = size_of(&compressed_sibling(&path));
@@ -68,10 +74,7 @@ pub fn entry(path: PathBuf) -> Entry {
     };
     Entry {
         kind: MediaKind::Instant,
-        name: path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        name: name(&path),
         size: original + copy.unwrap_or(0),
         duration: media_duration(&path).filter(|seconds| *seconds > 0.),
         created_millis: media_sort_time_millis(&path),

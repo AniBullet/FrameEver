@@ -1166,3 +1166,174 @@ async fn text_recognition_is_not_run_yet() {
     let ctx = TriggerContext::new().with_image_path(PathBuf::from("shot.png"));
     assert!(host.recognize_text_to_clipboard(&ctx).await.is_err());
 }
+
+fn published_video(root: &Path) -> PathBuf {
+    let video = root.join("Quick take.mp4");
+    std::fs::write(&video, PLAYABLE_MP4).unwrap();
+    video
+}
+
+fn profile(format: ExportFormat) -> ExportProfile {
+    ExportProfile {
+        format,
+        fps: 30,
+        resolution_base: frameever_project::XY { x: 1920, y: 1080 },
+        compression: None,
+        preset_name: None,
+    }
+}
+
+#[test]
+fn a_published_video_is_an_existing_recording_until_it_is_gone() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let ctx = TriggerContext::new().with_project_path(video.clone());
+
+    assert_eq!(existing_project(&ctx, "missing"), Ok(&video));
+
+    std::fs::remove_file(&video).unwrap();
+    assert_eq!(
+        existing_project(&ctx, "missing"),
+        Err("The recording no longer exists".to_string())
+    );
+}
+
+#[test]
+fn an_instant_rule_gets_the_published_video_as_its_output_and_a_bundle_gets_none() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let bundle = root.path().join("Old.ever");
+    std::fs::create_dir(&bundle).unwrap();
+
+    let loose = instant_context(&video);
+    assert_eq!(loose.project_path.as_deref(), Some(video.as_path()));
+    assert_eq!(loose.output_path.as_deref(), Some(video.as_path()));
+    assert_eq!(loose.recording_mode, Some(AutomationRecordingMode::Instant));
+    assert_eq!(instant_context(&bundle).output_path, None);
+}
+
+#[test]
+fn the_editor_action_makes_a_studio_copy_of_a_published_video_and_opens_a_bundle_as_before() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let bundle = root.path().join("Old.ever");
+    std::fs::create_dir(&bundle).unwrap();
+
+    assert!(matches!(
+        editor_request(&TriggerContext::new().with_project_path(video.clone())),
+        Ok(UiRequest::EditVideoCopy(path)) if path == video
+    ));
+    assert!(matches!(
+        editor_request(&TriggerContext::new().with_project_path(bundle.clone())),
+        Ok(UiRequest::OpenEditor(path)) if path == bundle
+    ));
+}
+
+#[tokio::test]
+async fn exporting_a_published_video_to_mp4_copies_it_or_leaves_it_in_place() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let shared = root.path().join("shared");
+    let destination = ExportDestination::CustomPath {
+        dir: shared.to_string_lossy().to_string(),
+    };
+
+    let host = GpuiAutomationHost::default();
+    let ctx = TriggerContext::new().with_project_path(video.clone());
+    host.export(&ctx, &profile(ExportFormat::Mp4), &destination)
+        .await
+        .unwrap();
+    let copy = host.last_output().unwrap();
+    assert_eq!(copy, shared.join("Quick take.mp4"));
+    assert_eq!(std::fs::read(&copy).unwrap(), PLAYABLE_MP4);
+
+    host.export(&ctx, &profile(ExportFormat::Mp4), &destination)
+        .await
+        .unwrap();
+    assert_eq!(host.last_output().unwrap(), shared.join("Quick take_2.mp4"));
+
+    host.export(
+        &ctx,
+        &profile(ExportFormat::Mp4),
+        &ExportDestination::ProjectFolder,
+    )
+    .await
+    .unwrap();
+    assert_eq!(host.last_output().unwrap(), video);
+    assert_eq!(std::fs::read(&video).unwrap(), PLAYABLE_MP4);
+}
+
+#[tokio::test]
+async fn exporting_a_published_video_as_mov_or_when_it_is_gone_fails_without_a_trace() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let shared = root.path().join("shared");
+    let destination = ExportDestination::CustomPath {
+        dir: shared.to_string_lossy().to_string(),
+    };
+    let host = GpuiAutomationHost::default();
+    let ctx = TriggerContext::new().with_project_path(video.clone());
+
+    let error = host
+        .export(&ctx, &profile(ExportFormat::Mov), &destination)
+        .await
+        .unwrap_err();
+    assert!(error.contains("MP4 or GIF"), "{error}");
+    assert_eq!(host.last_output(), None);
+
+    std::fs::remove_file(&video).unwrap();
+    let error = host
+        .export(&ctx, &profile(ExportFormat::Mp4), &destination)
+        .await
+        .unwrap_err();
+    assert_eq!(error, "The recording no longer exists");
+}
+
+#[test]
+fn delete_after_a_published_video_is_copied_out_is_allowed_and_never_after_an_in_place_export() {
+    let root = tempfile::tempdir().unwrap();
+    let video = published_video(root.path());
+    let shared = root.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let copy = shared.join("Quick take.mp4");
+    std::fs::write(&copy, PLAYABLE_MP4).unwrap();
+    let export = export_action();
+
+    assert_eq!(
+        verify_before_delete(&video, succeeded(&export), Some(&copy), None, None),
+        Ok(())
+    );
+    let error =
+        verify_before_delete(&video, succeeded(&export), Some(&video), None, None).unwrap_err();
+    assert!(
+        error.contains("inside the folder that would be deleted"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn the_hold_on_a_workspace_also_covers_the_video_published_from_it() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("Quick take.ever");
+    let video = root.path().join("Quick take.mp4");
+
+    let hold = InstantRulesHold::take(&workspace).also_holding(&video);
+    assert!(instant_rule_holds().is_held(&hold_key(&workspace)));
+    assert!(instant_rule_holds().is_held(&hold_key(&video)));
+    let waiters: Vec<_> = [workspace.clone(), video.clone()]
+        .into_iter()
+        .map(|path| tokio::spawn(async move { instant_rules_finished(&path).await }))
+        .collect();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(waiters.iter().all(|waiter| !waiter.is_finished()));
+
+    drop(hold);
+    for waiter in waiters {
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(!instant_rule_holds().is_held(&hold_key(&workspace)));
+    assert!(!instant_rule_holds().is_held(&hold_key(&video)));
+}

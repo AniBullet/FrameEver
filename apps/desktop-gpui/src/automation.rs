@@ -20,6 +20,7 @@ enum UiRequest {
     Reveal(PathBuf),
     Open(PathBuf),
     OpenEditor(PathBuf),
+    EditVideoCopy(PathBuf),
     OpenScreenshotEditor(PathBuf),
     DeleteScreenshot(PathBuf),
     DeleteRecording(PathBuf),
@@ -87,6 +88,11 @@ fn handle_ui_request(request: UiRequest, cx: &mut App) -> UiOutcome {
         }
         UiRequest::OpenEditor(path) => {
             crate::app_windows::open_editor(path, cx);
+            UiOutcome::Done(Ok(()))
+        }
+        UiRequest::EditVideoCopy(path) => {
+            let name = crate::library::instant_file::name(&path);
+            crate::import::edit_video_copy(path, name, cx);
             UiOutcome::Done(Ok(()))
         }
         UiRequest::OpenScreenshotEditor(path) => {
@@ -307,9 +313,14 @@ fn studio_context(project_dir: &Path, elapsed: Duration) -> TriggerContext {
 }
 
 fn instant_context(project_dir: &Path) -> TriggerContext {
-    TriggerContext::new()
+    let ctx = TriggerContext::new()
         .with_project_path(project_dir.to_path_buf())
-        .with_recording_mode(AutomationRecordingMode::Instant)
+        .with_recording_mode(AutomationRecordingMode::Instant);
+    if crate::library::instant_file::is_loose(project_dir) {
+        ctx.with_output_path(project_dir.to_path_buf())
+    } else {
+        ctx
+    }
 }
 
 pub fn instant_behaviour(
@@ -340,6 +351,7 @@ fn instant_behaviour_for(
 }
 
 pub fn instant_recording_finished(project_dir: PathBuf, hold: Option<InstantRulesHold>) {
+    let hold = hold.map(|hold| hold.also_holding(&project_dir));
     let run = spawn_run(
         Trigger::InstantRecordingFinished,
         event_key(&project_dir),
@@ -381,7 +393,7 @@ fn instant_rule_holds() -> &'static InstantRuleHolds {
 }
 
 pub struct InstantRulesHold {
-    key: String,
+    keys: Vec<String>,
 }
 
 fn hold_key(project_dir: &Path) -> String {
@@ -399,7 +411,16 @@ impl InstantRulesHold {
     fn take(project_dir: &Path) -> Self {
         let key = hold_key(project_dir);
         *instant_rule_holds().lock().entry(key.clone()).or_default() += 1;
-        Self { key }
+        Self { keys: vec![key] }
+    }
+
+    fn also_holding(mut self, published: &Path) -> Self {
+        let key = hold_key(published);
+        if !self.keys.contains(&key) {
+            *instant_rule_holds().lock().entry(key.clone()).or_default() += 1;
+            self.keys.push(key);
+        }
+        self
     }
 }
 
@@ -408,10 +429,12 @@ impl Drop for InstantRulesHold {
         let holds = instant_rule_holds();
         {
             let mut held = holds.lock();
-            if let Some(count) = held.get_mut(&self.key) {
-                *count -= 1;
-                if *count == 0 {
-                    held.remove(&self.key);
+            for key in &self.keys {
+                if let Some(count) = held.get_mut(key) {
+                    *count -= 1;
+                    if *count == 0 {
+                        held.remove(key);
+                    }
                 }
             }
         }
@@ -722,7 +745,11 @@ impl AutomationHost for GpuiAutomationHost {
     ) -> Result<(), String> {
         self.set_last_output(None);
         let project_path = existing_project(ctx, "No project path available for export")?;
-        let output = render(project_path, profile, destination).await?;
+        let output = if crate::library::instant_file::is_loose(project_path) {
+            export_video_file(project_path, profile, destination).await?
+        } else {
+            render(project_path, profile, destination).await?
+        };
         self.remember_output(output);
         Ok(())
     }
@@ -789,6 +816,13 @@ impl AutomationHost for GpuiAutomationHost {
     async fn apply_preset(&self, ctx: &TriggerContext, name: &str) -> Result<(), String> {
         let project_path = existing_project(ctx, "No project path for preset")?;
         let config = preset_config(name)?;
+        if crate::library::instant_file::is_loose(project_path) {
+            tracing::info!(
+                preset = name,
+                "automation: a plain video file has no project to apply a preset to"
+            );
+            return Ok(());
+        }
         tracing::info!(preset = name, project = %project_path.display(), "automation: applying preset");
         let deadline = std::time::Instant::now() + EDITOR_LOAD_WAIT;
         loop {
@@ -844,6 +878,9 @@ fn editor_request(ctx: &TriggerContext) -> Result<UiRequest, String> {
         return Ok(UiRequest::OpenScreenshotEditor(image_path.clone()));
     }
     let path = existing_project(ctx, "No project path for editor")?;
+    if crate::library::instant_file::is_loose(path) {
+        return Ok(UiRequest::EditVideoCopy(path.clone()));
+    }
     Ok(UiRequest::OpenEditor(path.clone()))
 }
 
@@ -852,7 +889,12 @@ fn existing_project<'a>(ctx: &'a TriggerContext, missing: &str) -> Result<&'a Pa
         .project_path
         .as_ref()
         .ok_or_else(|| missing.to_string())?;
-    if !project.is_dir() {
+    let exists = if crate::library::instant_file::is_loose(project) {
+        project.is_file()
+    } else {
+        project.is_dir()
+    };
+    if !exists {
         return Err("The recording no longer exists".to_string());
     }
     Ok(project)
@@ -940,6 +982,67 @@ async fn render(
     reservation.keep();
     tracing::info!(output = %output.display(), "automation: export complete");
     Ok(output)
+}
+
+async fn export_video_file(
+    video: &Path,
+    profile: &ExportProfile,
+    destination: &ExportDestination,
+) -> Result<PathBuf, String> {
+    tracing::info!(video = %video.display(), format = ?profile.format, "automation: exporting a plain video file");
+    let folder = match destination {
+        ExportDestination::CustomPath { dir } => {
+            let folder = chosen_folder(dir)?;
+            frameever_export::validate_output_path(&folder)?;
+            tokio::fs::create_dir_all(&folder)
+                .await
+                .map_err(|error| format!("Failed to create directory: {error}"))?;
+            Some(folder)
+        }
+        ExportDestination::ProjectFolder => None,
+    };
+    match profile.format {
+        ExportFormat::Mp4 => {
+            let Some(folder) = folder else {
+                return Ok(video.to_path_buf());
+            };
+            let wanted = folder.join(format!("{}.mp4", crate::library::instant_file::name(video)));
+            let reserved = reserve_unused_path(&wanted).await?;
+            let reservation = ReservedOutput(Some(reserved.clone()));
+            tokio::fs::copy(video, &reserved)
+                .await
+                .map_err(|error| format!("Export failed: {error}"))?;
+            reservation.keep();
+            Ok(reserved)
+        }
+        ExportFormat::Gif => {
+            let video = video.to_path_buf();
+            let folder = folder.unwrap_or_else(|| crate::library::storage().exports_dir());
+            tokio::task::spawn_blocking(move || {
+                let seconds = crate::library::media_duration(&video)
+                    .filter(|seconds| *seconds > 0.0)
+                    .ok_or_else(|| "The video has no length".to_string())?;
+                crate::library::gif::save_as_gif(
+                    &video,
+                    &crate::library::instant_file::name(&video),
+                    &folder,
+                    frameever_export::ExportRange {
+                        start: 0.0,
+                        end: seconds,
+                    },
+                    crate::library::gif::GifSize::Large,
+                    crate::library::gif::GifQualityPreset::Medium,
+                    |_, _| true,
+                )
+                .map_err(|error| format!("Export failed: {error:?}"))
+            })
+            .await
+            .map_err(|error| format!("Export failed: {error}"))?
+        }
+        ExportFormat::Mov => {
+            Err("A plain video file can be exported as MP4 or GIF, not MOV".to_string())
+        }
+    }
 }
 
 struct ReservedOutput(Option<PathBuf>);
