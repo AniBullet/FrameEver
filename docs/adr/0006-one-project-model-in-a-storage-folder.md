@@ -26,7 +26,7 @@ Originally the library listed only projects and screenshots, and an export was v
 
 - An export is now its own library kind with its own Exports tab, not tied to a source project. Sources: the MP4, GIF, MP3 and WAV files in the storage folder's `Exports` folder, and the files named by the export records of existing projects. Paths are deduplicated and only existing files are listed. There is still no database.
 - Deleting the source project leaves its `Exports` files listed. Exports saved elsewhere drop out of the list with their project; the files are never touched.
-- Tracks exports (a folder of stems) stay in the project's details only.
+- Tracks exports (a folder with one file per track) stay in the project's details only.
 - An export has no project id, so it cannot be pinned or put in a library folder; smart folders can match it with the new Export type.
 - Renaming an export renames the file and rewrites the matching record in any project, so an export saved elsewhere stays listed.
 - The "Exported" status filter and the export list in project details stay.
