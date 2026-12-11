@@ -13,6 +13,7 @@ pub mod brand;
 pub mod diagnostic_writer;
 pub mod disk_space;
 pub mod export_resources;
+pub mod instant_file;
 pub mod local_captions;
 pub mod log_bundle;
 #[cfg(target_os = "macos")]
