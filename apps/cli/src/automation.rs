@@ -111,6 +111,9 @@ impl AutomationHost for CliAutomationHost {
             .as_ref()
             .ok_or("No project path available for export")?;
         frameever_export::validate_output_path(project_path)?;
+        if is_video_file(project_path) {
+            return export_video_file(project_path, profile, destination);
+        }
 
         let output_path = match destination {
             ExportDestination::ProjectFolder => None,
@@ -244,6 +247,9 @@ impl AutomationHost for CliAutomationHost {
         let config: frameever_project::ProjectConfiguration =
             serde_json::from_value(config_value.clone())
                 .map_err(|e| format!("Failed to parse preset config: {e}"))?;
+        if is_video_file(project_path) {
+            return Ok(());
+        }
 
         apply_project_preset(project_path, config)
     }
@@ -253,8 +259,53 @@ impl AutomationHost for CliAutomationHost {
             .project_path
             .as_ref()
             .ok_or("No project path for deletion")?;
+        if is_video_file(path) {
+            return delete_video_file(path);
+        }
         std::fs::remove_dir_all(path).map_err(|e| format!("Failed to delete: {e}"))
     }
+}
+
+fn is_video_file(path: &Path) -> bool {
+    frameever_utils::instant_file::has_video_extension(path)
+}
+
+fn export_video_file(
+    video: &Path,
+    profile: &ExportProfile,
+    destination: &ExportDestination,
+) -> Result<(), String> {
+    if !video.is_file() {
+        return Err("The recording no longer exists".to_string());
+    }
+    if !matches!(profile.format, ExportFormat::Mp4) {
+        return Err("A plain video file can only be exported as MP4".to_string());
+    }
+    let ExportDestination::CustomPath { dir } = destination else {
+        return Ok(());
+    };
+    frameever_export::validate_output_path(Path::new(dir))?;
+    let folder = PathBuf::from(dir);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Failed to create dir: {e}"))?;
+    let wanted = video
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "export.mp4".to_string());
+    let unused = frameever_utils::ensure_unique_filename(&wanted, &folder)
+        .map_err(|e| format!("Failed to choose a file name: {e}"))?;
+    let target = folder.join(unused);
+    std::fs::copy(video, &target).map_err(|e| format!("Failed to copy file: {e}"))?;
+    tracing::info!(output = %target.display(), "automation: export complete");
+    Ok(())
+}
+
+fn delete_video_file(video: &Path) -> Result<(), String> {
+    let compressed = frameever_utils::instant_file::compressed_sibling(video);
+    std::fs::remove_file(video).map_err(|e| format!("Failed to delete: {e}"))?;
+    if compressed.is_file() {
+        std::fs::remove_file(&compressed).map_err(|e| format!("Failed to delete: {e}"))?;
+    }
+    Ok(())
 }
 
 fn map_compression(
@@ -382,6 +433,9 @@ fn recording_finished_context(
     let mut ctx = TriggerContext::new()
         .with_project_path(project_path.to_path_buf())
         .with_recording_mode(mode);
+    if mode == AutomationRecordingMode::Instant && is_video_file(project_path) {
+        ctx = ctx.with_output_path(project_path.to_path_buf());
+    }
 
     let needs_duration = mode == AutomationRecordingMode::Studio
         && store.rules.iter().any(|rule| {
@@ -664,5 +718,79 @@ mod tests {
                 b"owned recording must survive"
             );
         }
+    }
+
+    fn mp4_profile(format: ExportFormat) -> ExportProfile {
+        ExportProfile {
+            format,
+            fps: 30,
+            resolution_base: frameever_project::XY { x: 1920, y: 1080 },
+            compression: None,
+            preset_name: None,
+        }
+    }
+
+    #[test]
+    fn an_instant_rule_gets_the_published_video_as_its_output_and_a_bundle_gets_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let store = AutomationsStore::default();
+
+        let loose = recording_finished_context(&video, AutomationRecordingMode::Instant, &store);
+        let bundle = recording_finished_context(
+            &dir.path().join("Old.ever"),
+            AutomationRecordingMode::Instant,
+            &store,
+        );
+
+        assert_eq!(loose.output_path.as_deref(), Some(video.as_path()));
+        assert_eq!(bundle.output_path, None);
+    }
+
+    #[test]
+    fn exporting_a_published_video_copies_it_and_keeps_every_earlier_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let shared = dir.path().join("shared");
+        let destination = ExportDestination::CustomPath {
+            dir: shared.to_string_lossy().to_string(),
+        };
+        let mp4 = mp4_profile(ExportFormat::Mp4);
+
+        export_video_file(&video, &mp4, &destination).unwrap();
+        export_video_file(&video, &mp4, &destination).unwrap();
+        export_video_file(&video, &mp4, &ExportDestination::ProjectFolder).unwrap();
+
+        let mut copies: Vec<_> = std::fs::read_dir(&shared)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        copies.sort();
+        assert_eq!(copies.len(), 2, "{copies:?}");
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
+        let error =
+            export_video_file(&video, &mp4_profile(ExportFormat::Gif), &destination).unwrap_err();
+        assert!(error.contains("MP4"), "{error}");
+        std::fs::remove_file(&video).unwrap();
+        assert!(export_video_file(&video, &mp4, &destination).is_err());
+    }
+
+    #[test]
+    fn deleting_a_published_video_removes_it_with_its_compressed_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        let copy = dir.path().join("Quick take_compressed.mp4");
+        let other = dir.path().join("Other.mp4");
+        for file in [&video, &copy, &other] {
+            std::fs::write(file, b"video").unwrap();
+        }
+
+        delete_video_file(&video).unwrap();
+
+        assert!(!video.exists() && !copy.exists());
+        assert!(other.exists());
     }
 }

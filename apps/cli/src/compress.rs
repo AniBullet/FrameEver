@@ -65,6 +65,18 @@ impl Compress {
     }
 }
 
+fn replace_with_compressed(
+    video: &Path,
+    recycle: &mut dyn FnMut(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    recycle(video).map_err(|error| {
+        format!("Could not move the original to the Recycle Bin, so it was kept: {error}")
+    })?;
+    loose::keep_only_compressed(video).map_err(|error| {
+        format!("The original is in the Recycle Bin but the compressed copy could not take its place: {error}")
+    })
+}
+
 fn compress_video_file(
     video: &Path,
     keep_only_compressed: bool,
@@ -104,8 +116,12 @@ fn compress_video_file(
         0
     };
     if keep_only_compressed {
-        loose::keep_only_compressed(video)
-            .map_err(|error| format!("Could not replace the original: {error}"))?;
+        replace_with_compressed(video, &mut |original| {
+            let original = original.to_path_buf();
+            std::thread::spawn(move || trash::delete(&original).map_err(|error| error.to_string()))
+                .join()
+                .unwrap_or_else(|_| Err("the Recycle Bin call panicked".to_string()))
+        })?;
     }
     Ok(Event::Compressed {
         project: video.to_path_buf(),
@@ -219,6 +235,48 @@ mod tests {
                 reason: "alreadyCompressed",
             })
         );
+        assert_eq!(std::fs::read(&video).unwrap(), b"original");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"small");
+    }
+
+    #[test]
+    fn keeping_only_the_compressed_copy_recycles_the_original_and_never_deletes_it_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        let copy = dir.path().join("Quick take_compressed.mp4");
+        std::fs::write(&video, b"original").unwrap();
+        std::fs::write(&copy, b"small").unwrap();
+        let mut recycled = Vec::new();
+        let binned = dir.path().join("bin");
+        std::fs::create_dir(&binned).unwrap();
+
+        replace_with_compressed(&video, &mut |path| {
+            recycled.push(path.to_path_buf());
+            std::fs::rename(path, binned.join("Quick take.mp4")).map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        assert_eq!(recycled, vec![video.clone()]);
+        assert_eq!(std::fs::read(&video).unwrap(), b"small");
+        assert!(!copy.exists());
+        assert_eq!(
+            std::fs::read(binned.join("Quick take.mp4")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn when_the_recycle_bin_refuses_the_original_and_its_copy_are_both_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Quick take.mp4");
+        let copy = dir.path().join("Quick take_compressed.mp4");
+        std::fs::write(&video, b"original").unwrap();
+        std::fs::write(&copy, b"small").unwrap();
+
+        let error =
+            replace_with_compressed(&video, &mut |_| Err("no bin".to_string())).unwrap_err();
+
+        assert!(error.contains("kept"), "{error}");
         assert_eq!(std::fs::read(&video).unwrap(), b"original");
         assert_eq!(std::fs::read(&copy).unwrap(), b"small");
     }
