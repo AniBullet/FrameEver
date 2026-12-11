@@ -1053,7 +1053,11 @@ impl LibraryWindow {
 }
 
 fn plays_in_place(entry: &Entry) -> bool {
-    entry.kind != MediaKind::Screenshot
+    match entry.kind {
+        MediaKind::Screenshot => false,
+        MediaKind::Export => !entry.audio_only,
+        MediaKind::Studio | MediaKind::Instant => true,
+    }
 }
 
 #[cfg(test)]
