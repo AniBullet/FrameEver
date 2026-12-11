@@ -33,7 +33,6 @@ struct Item {
 
 fn has_two_versions(entry: &Entry) -> bool {
     entry.kind == MediaKind::Instant
-        && !library::instant_file::is_loose(&entry.path)
         && matches!(entry.compression, Compression::CompressedCopy { .. })
 }
 
@@ -166,6 +165,9 @@ async fn recycle_item(
     executor: &gpui::BackgroundExecutor,
 ) -> Result<Option<Deleted>, String> {
     match part {
+        Some(version) if library::instant_file::is_loose(&item.path) => {
+            library::instant_file::recycle_version(&item.path, version).map(Some)
+        }
         Some(version) => library::recycle::recycle_version(&item.path, version).map(Some),
         None if item.export => library::exports::recycle_file(&item.path).map(Some),
         None if library::instant_file::is_loose(&item.path) => {
@@ -231,6 +233,18 @@ impl LibraryWindow {
         self.library.delete.dialog = Some(DeleteDialog::new(items, three_way));
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    pub(super) fn delete_library_version(
+        &mut self,
+        version: Version,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.selected_items();
+        if items.len() == 1 && !self.library_selection_saving() {
+            self.run_library_delete(items, Some(version), window, cx);
+        }
     }
 
     pub(super) fn delete_library_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -773,6 +787,20 @@ mod tests {
                 export: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_compressed_pair_of_loose_videos_gets_the_three_way_choice_and_a_single_video_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Demo.mp4");
+        std::fs::write(&path, b"original-video").unwrap();
+        assert!(!has_two_versions(&library::instant_file::entry(
+            path.clone()
+        )));
+
+        std::fs::write(dir.path().join("Demo_compressed.mp4"), b"small").unwrap();
+
+        assert!(has_two_versions(&library::instant_file::entry(path)));
     }
 
     #[test]

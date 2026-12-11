@@ -103,6 +103,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Delete file", "删除文件"),
     ("Couldn't delete the file", "无法删除文件"),
     ("Compressed copy", "压缩副本"),
+    ("Delete copy", "删除压缩副本"),
     ("Not made yet", "还没有"),
     ("Today", "今天"),
     ("Yesterday", "昨天"),

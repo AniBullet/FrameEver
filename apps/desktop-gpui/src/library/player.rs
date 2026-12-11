@@ -33,6 +33,8 @@ const DRAIN_WAIT: Duration = Duration::from_millis(10);
 const AUDIO_READY_WAIT: Duration = Duration::from_secs(3);
 const END_TOLERANCE: f64 = 0.01;
 const RELEASE_WAIT: Duration = Duration::from_secs(2);
+const IN_USE_WAIT: Duration = Duration::from_secs(4);
+const IN_USE_RETRY: Duration = Duration::from_millis(100);
 
 pub type AudioTap = Box<dyn FnMut(&[f32], Instant) + Send>;
 
@@ -259,6 +261,28 @@ pub fn release(project: &Path) {
         .unwrap_or_else(PoisonError::into_inner);
     if holding(&players) {
         tracing::warn!(path = %project.display(), "the library preview is still closing");
+    }
+}
+
+fn in_use(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+pub fn retry_while_in_use<T>(
+    files: &[&Path],
+    mut change: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let give_up = Instant::now() + IN_USE_WAIT;
+    loop {
+        for file in files {
+            release(file);
+        }
+        match change() {
+            Err(error) if in_use(&error) && Instant::now() < give_up => {
+                std::thread::sleep(IN_USE_RETRY);
+            }
+            result => return result,
+        }
     }
 }
 

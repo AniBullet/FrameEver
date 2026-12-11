@@ -7,8 +7,8 @@ use std::{
 use frameever_utils::instant_file::{self as file, compressed_sibling};
 
 use super::{
-    Deleted, MediaKind, folders, media_duration, media_sort_time_millis, player, recycle,
-    source_version,
+    Deleted, MediaKind, Version, VideoVersions, folders, media_duration, media_sort_time_millis,
+    player, recycle, source_version,
     view::{Compression, Entry},
 };
 
@@ -106,9 +106,9 @@ pub fn rename(path: &Path, name: &str, library_file: &Path) -> Result<PathBuf, S
     if name.is_empty() {
         return Err("a recording needs a name".to_string());
     }
-    player::release(path);
-    player::release(&compressed_sibling(path));
-    let renamed = file::rename(path, name).map_err(|error| error.to_string())?;
+    let copy = compressed_sibling(path);
+    let renamed = player::retry_while_in_use(&[path, &copy], || file::rename(path, name))
+        .map_err(|error| error.to_string())?;
     if renamed != path {
         let (from, to) = (key(path), key(&renamed));
         if let Err(error) = folders::update(library_file, |library| library.retarget(&from, &to)) {
@@ -157,6 +157,42 @@ pub fn replace_with_compressed(path: &Path) -> Result<(), String> {
     }
     recycle::recycle(path)?;
     frameever_export::loose::keep_only_compressed(path).map_err(|error| error.to_string())
+}
+
+pub fn versions(path: &Path) -> Option<VideoVersions> {
+    Some(VideoVersions::CompressedCopy {
+        original: size_of(path)?,
+        compressed: size_of(&compressed_sibling(path))?,
+    })
+}
+
+pub fn recycle_version(path: &Path, version: Version) -> Result<Deleted, String> {
+    match version {
+        Version::Compressed => {
+            let copy = compressed_sibling(path);
+            player::release(&copy);
+            if !copy.is_file() {
+                return Err("there is no compressed copy to delete".to_string());
+            }
+            recycle::recycle(&copy)?;
+            Ok(Deleted::File(copy))
+        }
+        Version::Original => {
+            replace_with_compressed(path)?;
+            Ok(Deleted::KeptCompressed(path.to_path_buf()))
+        }
+    }
+}
+
+pub fn move_compressed_aside(path: &Path) -> std::io::Result<()> {
+    player::release(path);
+    std::fs::rename(path, compressed_sibling(path))
+}
+
+pub fn put_compressed_back(path: &Path) {
+    if let Err(error) = std::fs::rename(compressed_sibling(path), path) {
+        tracing::warn!(path = %path.display(), "could not put the compressed copy back: {error}");
+    }
 }
 
 pub fn compress(
@@ -380,5 +416,148 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"small");
         assert!(!compressed_sibling(&path).exists());
         purge(&[&path]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_video_open_in_the_preview_can_still_be_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
+        let path = root.join("Demo.mp4");
+        write_h264(&path);
+        let library_file = root.join("library.json");
+        let shown = entry(path.clone());
+        let (player, events) = player::Player::open(
+            &path,
+            {
+                let shown = shown.clone();
+                move || player::segments_of(&shown)
+            },
+            player::Start {
+                position: 0.,
+                muted: true,
+                volume: 1.,
+                looping: false,
+                bounds: (320, 240),
+            },
+            None,
+        )
+        .unwrap();
+        loop {
+            match events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+            {
+                player::Event::Frame => break,
+                player::Event::Failed(error) => panic!("{error:?}"),
+                _ => {}
+            }
+        }
+
+        let renamed = rename(&path, "Renamed", &library_file).unwrap();
+
+        assert_eq!(renamed, root.join("Renamed.mp4"));
+        assert!(renamed.is_file() && !path.exists());
+        drop(player);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_waits_for_a_reader_that_lets_go_a_moment_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
+        let path = write(&root, "Demo.mp4", b"video");
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x3)
+            .open(&path)
+            .unwrap();
+        assert!(std::fs::rename(&path, root.join("Probe.mp4")).is_err());
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(reader);
+        });
+
+        let renamed = rename(&path, "Renamed", &root.join("library.json")).unwrap();
+
+        letting_go.join().unwrap();
+        assert_eq!(renamed, root.join("Renamed.mp4"));
+        assert_eq!(std::fs::read(&renamed).unwrap(), b"video");
+    }
+
+    #[test]
+    fn a_pair_reports_both_sizes_and_a_single_video_reports_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "Demo.mp4", b"original-video");
+        assert_eq!(versions(&path), None);
+
+        write(dir.path(), "Demo_compressed.mp4", b"small");
+
+        let pair = versions(&path).unwrap();
+        assert_eq!(
+            pair,
+            VideoVersions::CompressedCopy {
+                original: 14,
+                compressed: 5
+            }
+        );
+        assert_eq!(pair.saving_percent(), Some(64));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deleting_the_original_keeps_the_copy_as_the_video_and_undo_puts_the_pair_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
+        let path = write(&root, "Demo.mp4", b"original-video");
+        let copy = write(&root, "Demo_compressed.mp4", b"small");
+
+        let deleted = recycle_version(&path, Version::Original).unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"small");
+        assert!(!copy.exists());
+        assert_eq!(versions(&path), None);
+
+        recycle::undo(&[deleted]).unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"original-video");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"small");
+        purge(&[&path]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deleting_the_copy_leaves_the_original_and_undo_brings_the_copy_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
+        let path = write(&root, "Demo.mp4", b"original-video");
+        let copy = write(&root, "Demo_compressed.mp4", b"small");
+
+        let deleted = recycle_version(&path, Version::Compressed).unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"original-video");
+        assert!(!copy.exists());
+
+        recycle::undo(&[deleted]).unwrap();
+
+        assert_eq!(std::fs::read(&copy).unwrap(), b"small");
+        assert_eq!(std::fs::read(&path).unwrap(), b"original-video");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn undo_after_the_original_left_the_recycle_bin_keeps_the_copy_as_the_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
+        let path = write(&root, "Demo.mp4", b"original-video");
+        write(&root, "Demo_compressed.mp4", b"small");
+        let deleted = recycle_version(&path, Version::Original).unwrap();
+        purge(&[&path]);
+
+        assert!(recycle::undo(&[deleted]).is_err());
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"small");
+        assert!(!compressed_sibling(&path).exists());
     }
 }

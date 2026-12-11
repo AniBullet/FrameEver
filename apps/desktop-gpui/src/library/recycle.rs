@@ -9,6 +9,7 @@ pub enum Deleted {
     Project(PathBuf),
     File(PathBuf),
     Files(Vec<PathBuf>),
+    KeptCompressed(PathBuf),
     Version(DeletedVersion),
     Export {
         project: PathBuf,
@@ -19,7 +20,9 @@ pub enum Deleted {
 impl Deleted {
     fn paths(&self) -> Vec<PathBuf> {
         match self {
-            Self::Project(path) | Self::File(path) => vec![path.clone()],
+            Self::Project(path) | Self::File(path) | Self::KeptCompressed(path) => {
+                vec![path.clone()]
+            }
             Self::Files(paths) => paths.clone(),
             Self::Version(version) => vec![version.file()],
             Self::Export { record, .. } => vec![record.path.clone()],
@@ -102,7 +105,25 @@ pub fn recycle_export(project: &Path, export: &Path) -> Result<Deleted, String> 
 }
 
 pub fn undo(deleted: &[Deleted]) -> Result<(), String> {
-    let missing = restore(deleted.iter().flat_map(Deleted::paths).collect())?;
+    let aside: Vec<&PathBuf> = deleted
+        .iter()
+        .filter_map(|deleted| match deleted {
+            Deleted::KeptCompressed(path) => Some(path),
+            _ => None,
+        })
+        .collect();
+    for path in &aside {
+        super::instant_file::move_compressed_aside(path).map_err(|error| error.to_string())?;
+    }
+    let missing = match restore(deleted.iter().flat_map(Deleted::paths).collect()) {
+        Ok(missing) => missing,
+        Err(error) => {
+            for path in aside {
+                super::instant_file::put_compressed_back(path);
+            }
+            return Err(error);
+        }
+    };
     for deleted in deleted {
         match deleted {
             Deleted::Version(version) if !missing.contains(&version.file()) => {
@@ -111,6 +132,9 @@ pub fn undo(deleted: &[Deleted]) -> Result<(), String> {
             Deleted::Export { project, record } if !missing.contains(&record.path) => {
                 frameever_utils::storage::record_export(project, record)
                     .map_err(|error| error.to_string())?;
+            }
+            Deleted::KeptCompressed(path) if missing.contains(path) => {
+                super::instant_file::put_compressed_back(path);
             }
             _ => {}
         }

@@ -104,8 +104,8 @@ pub fn rename(path: &Path, name: &str, project_dirs: &[PathBuf]) -> Result<PathB
     if renamed.exists() {
         return Err(format!("{} already exists", renamed.display()));
     }
-    super::player::release(path);
-    std::fs::rename(path, &renamed).map_err(|error| error.to_string())?;
+    super::player::retry_while_in_use(&[path], || std::fs::rename(path, &renamed))
+        .map_err(|error| error.to_string())?;
     for project in super::project_paths_in(project_dirs) {
         if let Err(error) = frameever_utils::storage::retarget_export(&project, path, &renamed) {
             tracing::warn!(%error, project = %project.display(), "Could not update an export record");

@@ -634,6 +634,9 @@ pub fn project_details(entry: &view::Entry) -> ProjectDetails {
         return ProjectDetails {
             resolution: shape.map(|(resolution, _)| resolution),
             fps: shape.and_then(|(_, fps)| fps),
+            versions: (entry.kind == MediaKind::Instant)
+                .then(|| instant_file::versions(&entry.path))
+                .flatten(),
             ..ProjectDetails::default()
         };
     }

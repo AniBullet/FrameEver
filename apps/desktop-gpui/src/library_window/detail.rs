@@ -11,7 +11,7 @@ use super::{
     focus_ring, kind_label, library, preview, t, ui, view,
 };
 use crate::library::{
-    MediaKind, ProjectDetails, ProjectTracks, VideoVersions, compress_queue, view::Entry,
+    MediaKind, ProjectDetails, ProjectTracks, Version, VideoVersions, compress_queue, view::Entry,
 };
 
 fn until_saved(
@@ -246,9 +246,14 @@ impl LibraryWindow {
         }
         let export = entry.kind == MediaKind::Export;
         let loose = library::instant_file::is_loose(&project);
-        entry.name = typed.clone();
+        let previous = std::mem::replace(&mut entry.name, typed.clone());
         self.library.detail.shown_name = typed.clone();
+        if export || loose {
+            self.library.detail.preview.stop();
+            self.clear_library_scrub(cx);
+        }
         self.rebuild_library(cx);
+        let project_path = project.clone();
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_executor()
@@ -268,6 +273,7 @@ impl LibraryWindow {
                     }
                 })
                 .await;
+            let failed = saved.is_err();
             let renamed = match saved {
                 Ok(renamed) => renamed,
                 Err(error) => {
@@ -280,6 +286,9 @@ impl LibraryWindow {
                 }
             };
             this.update(cx, |this, cx| {
+                if failed {
+                    this.show_library_name(&project_path, previous, cx);
+                }
                 if let Some(renamed) = renamed {
                     this.expect_library_reveal(renamed);
                 }
@@ -288,6 +297,25 @@ impl LibraryWindow {
             .ok();
         })
         .detach();
+    }
+
+    fn show_library_name(&mut self, project: &Path, name: String, cx: &mut Context<Self>) {
+        if let Some(entry) = self
+            .library
+            .entries
+            .as_mut()
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.path == project))
+        {
+            entry.name = name.clone();
+        }
+        if self.library.detail.project.as_deref() == Some(project) {
+            self.library.detail.shown_name = name.clone();
+            self.library
+                .detail
+                .name_input
+                .update(cx, |input, cx| input.set_text(name, cx));
+        }
+        self.rebuild_library(cx);
     }
 
     pub(super) fn reveal_library_selection(&self, cx: &mut Context<Self>) {
@@ -863,6 +891,78 @@ impl LibraryWindow {
         )
     }
 
+    fn render_detail_loose_versions(
+        &self,
+        original: u64,
+        compressed: u64,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let cell = |label: &'static str, size: String| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .h(px(crate::theme::CONTROL_HEIGHT - 6.))
+                .text_size(px(12.))
+                .text_color(theme.foreground)
+                .child(label)
+                .child(div().text_color(theme.muted_foreground).child(size))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(self.subhead(t!("Version")))
+            .child(
+                div()
+                    .flex()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(6.))
+                    .bg(theme.muted)
+                    .child(cell(t!("Original"), view::format_size(original)))
+                    .child(cell(
+                        t!("Compressed"),
+                        format!(
+                            "{} · −{}%",
+                            view::format_size(compressed),
+                            saved_percent(original, compressed)
+                        ),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(
+                        self.detail_button(
+                            "library-version-keep-compressed",
+                            t!("Keep only the copy"),
+                            false,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.delete_library_version(Version::Original, window, cx);
+                        })),
+                    )
+                    .child(
+                        self.detail_button(
+                            "library-version-delete-compressed",
+                            t!("Delete copy"),
+                            false,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.delete_library_version(Version::Compressed, window, cx);
+                        })),
+                    ),
+            )
+    }
+
     fn render_detail_versions(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let theme = self.theme;
         let (original, compressed, using_compressed) = match self.library.detail.details.versions? {
@@ -880,6 +980,15 @@ impl LibraryWindow {
                 compressed,
             } => (original, compressed, true),
         };
+        if self
+            .library
+            .detail
+            .project
+            .as_deref()
+            .is_some_and(library::instant_file::is_loose)
+        {
+            return Some(self.render_detail_loose_versions(original, compressed, cx));
+        }
         let option = |this: &Self,
                       id: &'static str,
                       label: &'static str,
@@ -1641,6 +1750,84 @@ impl LibraryWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pair(dir: &Path, with_copy: bool) -> Entry {
+        let path = dir.join("Demo.mp4");
+        std::fs::write(&path, b"original-video").unwrap();
+        if with_copy {
+            std::fs::write(dir.join("Demo_compressed.mp4"), b"small").unwrap();
+        }
+        library::instant_file::entry(path)
+    }
+
+    fn window_with(
+        entry: Entry,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<LibraryWindow>, &mut gpui::VisualTestContext) {
+        let session = cx.update(crate::session::RecordingSession::init);
+        let (library, cx) =
+            cx.add_window_view(move |window, cx| LibraryWindow::new(session, window, cx));
+        let path = entry.path.clone();
+        library.update_in(cx, |library, _, cx| {
+            library.shown = true;
+            library.library.entries = Some(vec![entry]);
+            library.rebuild_library(cx);
+            library.library.detail.project = Some(path);
+        });
+        (library, cx)
+    }
+
+    #[gpui::test]
+    fn a_loose_pair_shows_the_version_section_and_a_single_video_does_not(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = pair(dir.path(), true);
+        let details = library::project_details(&entry);
+        assert_eq!(
+            details.versions,
+            Some(VideoVersions::CompressedCopy {
+                original: 14,
+                compressed: 5
+            })
+        );
+        let (library, cx) = window_with(entry, cx);
+
+        library.update(cx, |library, cx| {
+            assert!(library.render_detail_versions(cx).is_none());
+            library.library.detail.details = details;
+            assert!(library.render_detail_versions(cx).is_some());
+        });
+
+        let alone = tempfile::tempdir().unwrap();
+        let single = pair(alone.path(), false);
+        assert_eq!(library::project_details(&single).versions, None);
+    }
+
+    #[gpui::test]
+    fn a_rename_that_failed_puts_the_real_name_back_on_the_card_and_in_the_panel(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = pair(dir.path(), false);
+        let path = entry.path.clone();
+        let (library, cx) = window_with(entry, cx);
+        library.update(cx, |library, _| {
+            library.library.entries.as_mut().unwrap()[0].name = "Typed".into();
+        });
+
+        library.update(cx, |library, cx| {
+            library.library.detail.project = Some(path.clone());
+            library.library.detail.shown_name = "Typed".into();
+            library.show_library_name(&path, "Demo".into(), cx);
+        });
+
+        library.read_with(cx, |library, cx| {
+            assert_eq!(library.library.entries.as_ref().unwrap()[0].name, "Demo");
+            assert_eq!(library.library.detail.shown_name, "Demo");
+            assert_eq!(library.library.detail.name_input.read(cx).text(), "Demo");
+        });
+    }
 
     #[test]
     fn the_meta_line_leaves_out_a_missing_duration() {
