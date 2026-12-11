@@ -17,7 +17,7 @@ A recording captured as separate editable tracks (display, camera, audio, cursor
 _Avoid_: Studio mode file, raw recording
 
 **Instant recording**:
-A recording captured straight to a single playable video, without an editing step.
+A recording captured straight to a single playable video, without an editing step. It is saved as a plain MP4 in the Recordings folder; Instant projects (`.ever`) made before that stay supported.
 _Avoid_: Quick recording, fast mode
 
 **Recording mode**:
@@ -123,7 +123,7 @@ The small card that appears in a corner of the display after a recording or a sc
 _Avoid_: Recordings overlay, toast, popup
 
 **Compressed copy**:
-A smaller re-encoded version of an Instant recording kept beside the original, so the user can switch between or delete either one.
+A smaller re-encoded version of an Instant recording kept beside the original, so the user can switch between or delete either one. For a plain video file it is a `_compressed` file beside it, with no switching.
 _Avoid_: Compressed version, compact file
 
 **Library**:

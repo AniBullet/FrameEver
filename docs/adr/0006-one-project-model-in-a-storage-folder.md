@@ -30,3 +30,14 @@ Originally the library listed only projects and screenshots, and an export was v
 - An export has no project id, so it cannot be pinned or put in a library folder; smart folders can match it with the new Export type.
 - Renaming an export renames the file and rewrites the matching record in any project, so an export saved elsewhere stays listed.
 - The "Exported" status filter and the export list in project details stay.
+
+## Amendment: Instant recordings are plain video files (2026-12-11, #305)
+
+An Instant recording is already one finished video, so a project folder around it only added a rename, a lock and a thumbnail to manage. New Instant recordings are published as a plain MP4 in the `Recordings` folder, and the library lists both forms under the Instant tab. Studio projects and screenshots are unchanged.
+
+- Both forms coexist. An existing Instant `.ever` project keeps working exactly as before: listing, playback, rename, delete, compression with version switching, edit copy, export and the CLI. Nothing is migrated and the converter is unchanged.
+- When an Instant recording stops, its working folder publishes the video as `Recordings/<name>.mp4` (a taken name gets ` (2)`, ` (3)`) and the folder is removed. If publishing fails, the project is kept as before. A recording that was started before this change and then recovered stays a project, because only a workspace created after the change is marked for publishing.
+- A loose video has no project id. Pins and library folders are keyed by its path, and renaming it in the library updates them. Its thumbnail is decoded from the first frame into the app cache folder, like an export's.
+- Compression writes `<name>_compressed.mp4` beside the original, and the pair is one library item. There is no version switching: Delete original after compressing sends the original to the recycle bin and renames the compressed file to `<name>.mp4`. A video that is already HEVC is not compressed again.
+- Renaming a loose video renames its `_compressed` sibling too. A file whose name ends in `_compressed` and has its original beside it is never listed on its own.
+- `frameever` accepts a loose video wherever it accepts an Instant project: `recordings`, `project inspect` and `validate`, `export` (copy to an mp4 path) and `compress`.
