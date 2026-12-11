@@ -5,6 +5,7 @@ mod drag_out;
 mod gif;
 mod overlay;
 mod preview;
+mod reveal;
 mod scrub;
 mod sidebar;
 mod smart;
