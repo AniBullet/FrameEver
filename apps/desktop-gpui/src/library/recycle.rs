@@ -8,6 +8,7 @@ use super::versions::{self, DeletedVersion, Version};
 pub enum Deleted {
     Project(PathBuf),
     File(PathBuf),
+    Files(Vec<PathBuf>),
     Version(DeletedVersion),
     Export {
         project: PathBuf,
@@ -16,11 +17,12 @@ pub enum Deleted {
 }
 
 impl Deleted {
-    fn path(&self) -> PathBuf {
+    fn paths(&self) -> Vec<PathBuf> {
         match self {
-            Self::Project(path) | Self::File(path) => path.clone(),
-            Self::Version(version) => version.file(),
-            Self::Export { record, .. } => record.path.clone(),
+            Self::Project(path) | Self::File(path) => vec![path.clone()],
+            Self::Files(paths) => paths.clone(),
+            Self::Version(version) => vec![version.file()],
+            Self::Export { record, .. } => vec![record.path.clone()],
         }
     }
 }
@@ -100,7 +102,7 @@ pub fn recycle_export(project: &Path, export: &Path) -> Result<Deleted, String> 
 }
 
 pub fn undo(deleted: &[Deleted]) -> Result<(), String> {
-    let missing = restore(deleted.iter().map(Deleted::path).collect())?;
+    let missing = restore(deleted.iter().flat_map(Deleted::paths).collect())?;
     for deleted in deleted {
         match deleted {
             Deleted::Version(version) if !missing.contains(&version.file()) => {

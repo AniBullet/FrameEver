@@ -298,6 +298,18 @@ impl LibraryFile {
         }
     }
 
+    pub fn retarget(&mut self, from: &str, to: &str) {
+        let swap = |ids: &mut Vec<String>| {
+            for id in ids.iter_mut().filter(|id| id.as_str() == from) {
+                *id = to.to_string();
+            }
+        };
+        swap(&mut self.pins);
+        for folder in &mut self.folders {
+            swap(&mut folder.members);
+        }
+    }
+
     pub fn toggle_pins(&mut self, items: &[String]) {
         toggle(&mut self.pins, items);
     }

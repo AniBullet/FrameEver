@@ -652,6 +652,13 @@ fn open_previous_item(path: PathBuf, cx: &mut App) {
         return;
     }
 
+    if library::instant_file::is_loose(&path) {
+        if path.is_file() {
+            open_with_finder(&path.to_string_lossy());
+        }
+        return;
+    }
+
     let meta = match RecordingMeta::load_for_project(&path) {
         Ok(meta) => meta,
         Err(error) => {

@@ -245,6 +245,7 @@ impl LibraryWindow {
             return;
         }
         let export = entry.kind == MediaKind::Export;
+        let loose = library::instant_file::is_loose(&project);
         entry.name = typed.clone();
         self.library.detail.shown_name = typed.clone();
         self.rebuild_library(cx);
@@ -255,6 +256,13 @@ impl LibraryWindow {
                     if export {
                         library::exports::rename(&project, &typed, &library::known_project_dirs())
                             .map(Some)
+                    } else if loose {
+                        library::instant_file::rename(
+                            &project,
+                            &typed,
+                            &library::storage().library_file(),
+                        )
+                        .map(Some)
                     } else {
                         library::rename_project(&project, &typed).map(|_| None)
                     }
@@ -393,11 +401,13 @@ impl LibraryWindow {
                 .background_executor()
                 .spawn(async move {
                     library::copy_file_to_path(&source, &dest)?;
-                    library::record_export(
-                        &project,
-                        &library::export_record(dest, "mp4", None),
-                        true,
-                    );
+                    if !library::instant_file::is_loose(&project) {
+                        library::record_export(
+                            &project,
+                            &library::export_record(dest, "mp4", None),
+                            true,
+                        );
+                    }
                     Ok::<(), String>(())
                 })
                 .await;

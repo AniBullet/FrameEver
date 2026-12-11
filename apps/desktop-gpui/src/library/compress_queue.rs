@@ -397,6 +397,13 @@ pub fn compress(projects: impl IntoIterator<Item = PathBuf>, request: Request) {
 }
 
 fn compress_one(job: &Job, keep_going: &mut dyn FnMut(u64) -> bool) -> Result<u64, String> {
+    if super::instant_file::is_loose(&job.project) {
+        return super::instant_file::compress(
+            &job.project,
+            || COMPRESSIONS.queue().drop_original(),
+            |done, total| keep_going(done * 100 / total.max(1)),
+        );
+    }
     super::versions::compress(&job.project, |done, total| {
         keep_going(done * 100 / total.max(1))
     })?;

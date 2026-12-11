@@ -206,10 +206,14 @@ impl Item {
                 .map(|seconds| library::view::format_clock(seconds).into()),
             thumbnail: entry.thumbnail.clone(),
             compressible: kind == CardKind::Instant
-                && matches!(
-                    library::video_versions(&entry.path),
-                    Some(library::VideoVersions::Single { .. })
-                )
+                && if library::instant_file::is_loose(&entry.path) {
+                    entry.compressible
+                } else {
+                    matches!(
+                        library::video_versions(&entry.path),
+                        Some(library::VideoVersions::Single { .. })
+                    )
+                }
                 && !crate::store::GeneralSettings::load().auto_compress_instant,
             file,
         }
@@ -719,7 +723,13 @@ impl ResultCardView {
                 .flatten();
             changed |= card.follow_compression(
                 job,
-                |bundle| library::video_versions(bundle).and_then(|v| v.saving_percent()),
+                |bundle| {
+                    if library::instant_file::is_loose(bundle) {
+                        library::instant_file::saving_percent(bundle)
+                    } else {
+                        library::video_versions(bundle).and_then(|v| v.saving_percent())
+                    }
+                },
                 now,
             );
         }

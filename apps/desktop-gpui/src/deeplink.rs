@@ -519,6 +519,14 @@ impl DeepLinkAction {
                     return Ok(());
                 }
 
+                if library::instant_file::is_loose(&project_path) {
+                    if project_path.is_file() {
+                        library::open_with_system(&project_path, cx);
+                        app_windows::hide_main_window(cx);
+                    }
+                    return Ok(());
+                }
+
                 let meta =
                     RecordingMeta::load_for_project(&project_path).map_err(|v| v.to_string())?;
                 match &meta.inner {

@@ -38,6 +38,11 @@ impl LibraryWatcher {
     }
 }
 
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
 fn is_project_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == PROJECT_EXTENSION)
@@ -49,10 +54,14 @@ fn is_project_change(event: &Event) -> bool {
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     );
     let written = matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)));
-    event.paths.iter().any(|path| {
-        (listing && is_project_path(path))
-            || ((listing || written) && super::exports::has_export_extension(path))
-    })
+    event
+        .paths
+        .iter()
+        .filter(|path| !is_hidden(path))
+        .any(|path| {
+            (listing && is_project_path(path))
+                || ((listing || written) && super::exports::has_export_extension(path))
+        })
 }
 
 #[cfg(test)]

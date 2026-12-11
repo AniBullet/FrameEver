@@ -51,7 +51,9 @@ fn is_hidden(path: &Path) -> bool {
 pub fn is_instant_file(path: &Path) -> bool {
     has_video_extension(path)
         && !is_hidden(path)
-        && path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
         && !original_of(path).is_some_and(|original| original.is_file())
 }
 
@@ -200,6 +202,7 @@ mod tests {
         video(dir.path(), "Pair_compressed.mp4", b"b");
         video(dir.path(), "Alone_compressed.mp4", b"c");
         video(dir.path(), ".staging.mp4", b"d");
+        video(dir.path(), "Empty.mp4", b"");
         video(dir.path(), "notes.txt", b"e");
         std::fs::create_dir(dir.path().join("Folder.mp4")).unwrap();
 

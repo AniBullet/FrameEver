@@ -40,6 +40,7 @@ pub mod compress_queue;
 pub mod exports;
 pub mod folders;
 pub mod gif;
+pub mod instant_file;
 pub mod places;
 pub mod player;
 pub mod recycle;
@@ -624,7 +625,9 @@ fn video_shape(path: &Path) -> Option<((u32, u32), Option<u32>)> {
 }
 
 pub fn project_details(entry: &view::Entry) -> ProjectDetails {
-    if entry.kind == MediaKind::Export {
+    if entry.kind == MediaKind::Export
+        || (entry.kind == MediaKind::Instant && instant_file::is_loose(&entry.path))
+    {
         let shape = (!entry.audio_only)
             .then(|| video_shape(&entry.path))
             .flatten();
@@ -726,6 +729,11 @@ fn screenshot_entry(item: ScreenshotItem) -> view::Entry {
 }
 
 pub fn entry_at(bundle: &Path) -> Option<view::Entry> {
+    if instant_file::is_loose(bundle) {
+        return bundle
+            .is_file()
+            .then(|| instant_file::entry(bundle.to_path_buf()));
+    }
     let meta = RecordingMeta::load_for_project(bundle).ok()?;
     let sort_time_millis = media_sort_time_millis(bundle);
     Some(match screenshot_png(bundle) {
@@ -772,6 +780,7 @@ fn entries_during(
         .map(screenshot_entry);
     let mut entries: Vec<view::Entry> = recordings.chain(screenshots).collect();
     give_copies_their_own_ids(&mut entries);
+    entries.extend(instant_file::scan(recording_dirs));
     if let Some(folder) = exports_dir {
         let exports = exports::scan(folder, &entries);
         entries.extend(exports);
@@ -1286,6 +1295,11 @@ pub fn recycle_project_in(dirs: &[PathBuf], path: &Path) -> Result<Option<Delete
 }
 
 pub fn recycle_project(path: &Path) -> Result<Option<Deleted>, String> {
+    if instant_file::is_loose(path) {
+        let deleted = instant_file::recycle_files(path)?;
+        crate::automation::recording_deleted(path.to_path_buf());
+        return Ok(Some(deleted));
+    }
     let mut dirs = known_recordings_dirs();
     dirs.extend(storage().known_dirs(ProjectKind::Screenshot));
     let screenshot = is_screenshot_project(path);
@@ -1322,6 +1336,9 @@ pub async fn recycle_project_retrying(
 /// The Tauri command also emits `RecordingDeleted`, which the page listens for
 /// to refetch; here the caller refreshes its own list instead.
 pub fn delete_recording_directory(path: &Path) -> Result<(), String> {
+    if instant_file::is_loose(path) {
+        return instant_file::delete_files(path);
+    }
     delete_recording_directory_in(&known_recordings_dirs(), path)
 }
 
@@ -1349,6 +1366,9 @@ pub fn open_recording_folder(path: &Path, mode: RecordingMode, cx: &App) {
 }
 
 pub fn instant_output_path(project: &Path) -> PathBuf {
+    if instant_file::is_loose(project) {
+        return project.to_path_buf();
+    }
     project.join("content").join("output.mp4")
 }
 
@@ -1586,7 +1606,14 @@ fn screenshot_items_in(dirs: &[PathBuf]) -> impl Iterator<Item = ScreenshotItem>
 
 pub fn project_count() -> usize {
     let storage = storage();
-    storage.projects(ProjectKind::Recording).len() + storage.projects(ProjectKind::Screenshot).len()
+    let loose: usize = storage
+        .known_dirs(ProjectKind::Recording)
+        .iter()
+        .map(|dir| frameever_utils::instant_file::files_in(dir).len())
+        .sum();
+    storage.projects(ProjectKind::Recording).len()
+        + storage.projects(ProjectKind::Screenshot).len()
+        + loose
 }
 
 /// Delete the `.ever` bundle that owns `path` (the PNG or the directory).
@@ -1666,6 +1693,28 @@ fn scan_screenshots(dirs: &[PathBuf], out: &mut Vec<RecentItem>) {
     );
 }
 
+fn scan_instant_files(dirs: &[PathBuf], out: &mut Vec<RecentItem>) {
+    let mut items: Vec<RecentItem> = dirs
+        .iter()
+        .flat_map(|dir| frameever_utils::instant_file::files_in(dir))
+        .map(|path| RecentItem {
+            kind: MediaKind::Instant,
+            pretty_name: path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            clip_count: 1,
+            sort_time_millis: media_sort_time_millis(&path),
+            thumbnail_version: source_version(&path),
+            thumbnail: Some(path.clone()),
+            bundle: path,
+        })
+        .collect();
+    newest_first(&mut items);
+    items.truncate(RECENT_MEDIA_LIMIT);
+    out.extend(items);
+}
+
 fn newest_first(items: &mut [RecentItem]) {
     items.sort_by(|a, b| b.sort_time_millis.total_cmp(&a.sort_time_millis));
 }
@@ -1680,6 +1729,9 @@ fn newest_first(items: &mut [RecentItem]) {
 pub fn recent_media_in(recording_dirs: &[PathBuf], screenshot_dirs: &[PathBuf]) -> Vec<RecentItem> {
     let mut recordings = Vec::new();
     scan_recordings(recording_dirs, &mut recordings);
+    scan_instant_files(recording_dirs, &mut recordings);
+    newest_first(&mut recordings);
+    recordings.truncate(RECENT_MEDIA_LIMIT);
 
     let mut screenshots = Vec::new();
     scan_screenshots(screenshot_dirs, &mut screenshots);
@@ -2507,6 +2559,58 @@ mod tests {
             found.sort_by(|a, b| a.path.cmp(&b.path));
             found
         }
+    }
+
+    #[test]
+    fn a_video_in_the_recordings_folder_is_an_instant_item_beside_the_bundles_and_not_an_export() {
+        let library = ExportLibrary::new();
+        let video = library.file("Recordings/Quick take.mp4", b"video");
+        library.file("Recordings/Quick take_compressed.mp4", b"small");
+        library.file("Exports/Share.mp4", b"shared");
+
+        let entries = library.scan();
+
+        let instant: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == MediaKind::Instant)
+            .collect();
+        assert_eq!(instant.len(), 1);
+        assert_eq!(instant[0].path, video);
+        assert_eq!(instant[0].name, "Quick take");
+        assert_eq!(instant_output_path(&video), video);
+        assert_eq!(file_to_share(instant[0]), Some(video.clone()));
+        assert!(entries.iter().any(|entry| entry.path == library.project));
+        assert_eq!(library.exports().len(), 1);
+        assert_eq!(entry_at(&video).map(|entry| entry.path), Some(video));
+    }
+
+    #[test]
+    fn a_video_in_the_recordings_folder_is_among_the_recent_items_and_counts_toward_the_limit() {
+        let library = ExportLibrary::new();
+        let video = library.file("Recordings/Quick take.mp4", b"video");
+
+        let recent = recent_media_in(
+            &[library.recordings.clone()],
+            &[library.screenshots.clone()],
+        );
+
+        let found = recent.iter().find(|item| item.bundle == video).unwrap();
+        assert_eq!(found.kind, MediaKind::Instant);
+        assert_eq!(found.pretty_name, "Quick take");
+        assert_eq!(found.thumbnail, Some(video));
+        assert!(recent.len() <= RECENT_MEDIA_LIMIT);
+    }
+
+    #[test]
+    fn deleting_a_video_item_removes_it_and_its_compressed_copy_for_good() {
+        let library = ExportLibrary::new();
+        let video = library.file("Recordings/Quick take.mp4", b"video");
+        let copy = library.file("Recordings/Quick take_compressed.mp4", b"small");
+
+        delete_recording_directory(&video).unwrap();
+
+        assert!(!video.exists() && !copy.exists());
+        assert!(library.project.is_dir());
     }
 
     #[test]

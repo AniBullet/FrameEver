@@ -33,6 +33,7 @@ struct Item {
 
 fn has_two_versions(entry: &Entry) -> bool {
     entry.kind == MediaKind::Instant
+        && !library::instant_file::is_loose(&entry.path)
         && matches!(entry.compression, Compression::CompressedCopy { .. })
 }
 
@@ -130,7 +131,7 @@ impl DeleteDialog {
     fn exports_note(&self) -> Option<&'static str> {
         self.items
             .iter()
-            .any(|item| !item.export)
+            .any(|item| !item.export && !library::instant_file::is_loose(&item.path))
             .then(|| t!("Exports stay where they are."))
     }
 }
@@ -167,6 +168,9 @@ async fn recycle_item(
     match part {
         Some(version) => library::recycle::recycle_version(&item.path, version).map(Some),
         None if item.export => library::exports::recycle_file(&item.path).map(Some),
+        None if library::instant_file::is_loose(&item.path) => {
+            library::instant_file::recycle_files(&item.path).map(Some)
+        }
         None => library::recycle_project_retrying(&item.path, executor).await,
     }
 }
