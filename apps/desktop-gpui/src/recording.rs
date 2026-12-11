@@ -1014,25 +1014,30 @@ impl ActiveRecording {
                         return Err(anyhow!("instant recording has no finalized output"));
                     }
 
-                    persist_instant_meta(&completed, &metadata_lock)?;
-
-                    // The Tauri app builds the instant thumbnail by concatenating
-                    // `content/display`'s init segment with the first media
-                    // segment (`create_screenshot_source_from_segments`); by this
-                    // point `finalize_instant_output` has already muxed the whole
-                    // thing into `content/output.mp4`, which is the same first
-                    // frame without the temporary file. The blur bridge is *not*
-                    // applied here: `project_config_from_recording` is the studio
-                    // arm of `handle_recording_finish` only.
-                    let project_path = completed.project_path.clone();
-                    tokio::task::spawn_blocking(move || {
-                        write_bundle_thumbnail(&project_path, &output_path);
+                    let published = tokio::task::spawn_blocking({
+                        let workspace = completed.project_path.clone();
+                        let output = output_path.clone();
+                        move || publish_instant_workspace(&workspace, &output)
                     })
                     .await
-                    .context("instant thumbnail task")?;
+                    .context("instant publish task")?;
+                    let finished = match published {
+                        Ok(file) => file,
+                        Err(error) => {
+                            tracing::warn!(%error, "could not publish the Instant recording as a video file; keeping it as a project");
+                            persist_instant_meta(&completed, &metadata_lock)?;
+                            let project_path = completed.project_path.clone();
+                            tokio::task::spawn_blocking(move || {
+                                write_bundle_thumbnail(&project_path, &output_path);
+                            })
+                            .await
+                            .context("instant thumbnail task")?;
+                            completed.project_path.clone()
+                        }
+                    };
 
-                    compress_after_instant_recording(completed.project_path.clone());
-                    Ok(completed.project_path)
+                    compress_after_instant_recording(completed.project_path.clone(), finished.clone());
+                    Ok(finished)
                 }
                 .await;
                 result
@@ -1041,14 +1046,21 @@ impl ActiveRecording {
     }
 }
 
-fn compress_after_instant_recording(project_path: PathBuf) {
+pub(crate) fn publish_instant_workspace(
+    workspace: &std::path::Path,
+    muxed: &std::path::Path,
+) -> std::io::Result<PathBuf> {
+    frameever_utils::instant_file::publish(workspace, muxed, &project_pretty_name(workspace))
+}
+
+fn compress_after_instant_recording(workspace: PathBuf, project_path: PathBuf) {
     let settings = crate::store::GeneralSettings::load();
     if !settings.auto_compress_instant {
         return;
     }
     let keep_only_compressed = settings.auto_compress_delete_original;
     tokio::spawn(async move {
-        crate::automation::instant_rules_finished(&project_path).await;
+        crate::automation::instant_rules_finished(&workspace).await;
         crate::library::compress_queue::compress(
             [project_path],
             crate::library::compress_queue::Request {
@@ -1179,6 +1191,14 @@ pub fn recover_instant_recording(project_path: &std::path::Path) -> anyhow::Resu
         &project_path.join("content/audio"),
         &output,
     )?;
+    if frameever_utils::instant_file::is_marked_for_publishing(project_path) {
+        match publish_instant_workspace(project_path, &output) {
+            Ok(file) => return Ok(file),
+            Err(error) => {
+                tracing::warn!(%error, "could not publish the recovered Instant recording as a video file; keeping it as a project");
+            }
+        }
+    }
     let input = ffmpeg::format::input(&output)?;
     let video = input
         .streams()
@@ -1825,12 +1845,19 @@ pub async fn start(mut config: StartConfig) -> anyhow::Result<ActiveRecording> {
         )));
     }
     let project_dir = create_project_dir(&config.target, config.mode)?;
+    let instant = config.mode == RecordingMode::Instant;
 
     let started = start_attempt(config, project_dir.clone()).await;
     if started.is_err()
         && let Err(error) = frameever_utils::storage::discard_if_unused(&project_dir)
     {
         tracing::warn!(dir = %project_dir.display(), "could not remove unused project: {error}");
+    }
+    if started.is_ok()
+        && instant
+        && let Err(error) = frameever_utils::instant_file::mark_for_publishing(&project_dir)
+    {
+        tracing::warn!(dir = %project_dir.display(), "could not mark the workspace for publishing: {error}");
     }
     started
 }
