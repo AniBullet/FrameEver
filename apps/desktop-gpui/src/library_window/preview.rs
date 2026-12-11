@@ -279,6 +279,9 @@ impl LibraryWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !plays_in_place(entry) {
+            return false;
+        }
         let preview = &mut self.library.detail.preview;
         preview.failed = None;
         let load = {
@@ -1021,7 +1024,7 @@ impl LibraryWindow {
             .flex_shrink_0()
             .gap(px(6.))
             .child(stage)
-            .when(entry.kind != MediaKind::Screenshot, |this| {
+            .when(plays_in_place(entry), |this| {
                 this.child(self.render_preview_bar(entry, cx))
             })
     }
@@ -1049,9 +1052,44 @@ impl LibraryWindow {
     }
 }
 
+fn plays_in_place(entry: &Entry) -> bool {
+    entry.kind != MediaKind::Screenshot
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(kind: MediaKind, audio_only: bool) -> Entry {
+        Entry {
+            path: std::path::PathBuf::from("Demo"),
+            kind,
+            name: "Demo".to_string(),
+            size: 0,
+            duration: Some(3.),
+            created_millis: 0.,
+            exports: Vec::new(),
+            compression: crate::library::view::Compression::None,
+            compressible: false,
+            clip_count: 1,
+            thumbnail: None,
+            thumbnail_version: None,
+            screenshot: None,
+            opens_editor: false,
+            audio_only,
+            id: None,
+            rebuilt: None,
+        }
+    }
+
+    #[test]
+    fn an_audio_export_has_no_preview_player_because_it_opens_in_the_system_app() {
+        assert!(plays_in_place(&entry(MediaKind::Export, false)));
+        assert!(plays_in_place(&entry(MediaKind::Instant, false)));
+        assert!(plays_in_place(&entry(MediaKind::Studio, true)));
+        assert!(!plays_in_place(&entry(MediaKind::Screenshot, false)));
+        assert!(!plays_in_place(&entry(MediaKind::Export, true)));
+    }
 
     #[test]
     fn the_stage_decodes_at_the_pixels_it_covers() {
