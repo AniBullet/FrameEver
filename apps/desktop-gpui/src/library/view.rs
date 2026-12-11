@@ -416,6 +416,7 @@ impl LibraryView {
     }
 }
 
+#[cfg(test)]
 pub fn build(
     entries: &[Entry],
     state: &ViewState,

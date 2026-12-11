@@ -743,10 +743,12 @@ pub fn entry_at(bundle: &Path) -> Option<view::Entry> {
     })
 }
 
+#[cfg(test)]
 pub fn entries_in(recording_dirs: &[PathBuf], screenshot_dirs: &[PathBuf]) -> Vec<view::Entry> {
     entries_during(recording_dirs, screenshot_dirs, None, None)
 }
 
+#[cfg(test)]
 pub fn entries_with_exports_in(
     recording_dirs: &[PathBuf],
     screenshot_dirs: &[PathBuf],
