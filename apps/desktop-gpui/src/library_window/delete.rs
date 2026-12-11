@@ -126,6 +126,10 @@ impl DeleteDialog {
             many => t!("Delete {count} items?", count = many.len()).into(),
         }
     }
+
+    fn exports_note(&self) -> Option<&'static str> {
+        Some(t!("Exports stay where they are."))
+    }
 }
 
 struct UndoToast {
@@ -633,12 +637,12 @@ impl LibraryWindow {
                                     )),
                             )
                         })
-                        .child(
+                        .children(dialog.exports_note().map(|note| {
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
-                                .child(t!("Exports stay where they are.")),
-                        )
+                                .child(note)
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -839,6 +843,29 @@ mod tests {
             "Deleted the compressed copy of “Demo 0”"
         );
         assert_eq!(deleted_text(&items(2), None), "Deleted 2 items");
+    }
+
+    #[test]
+    fn deleting_only_exports_does_not_promise_that_exports_stay() {
+        let export = Item {
+            path: PathBuf::from("Demo.mp4"),
+            name: "Demo".to_string(),
+            export: true,
+        };
+        assert_eq!(
+            DeleteDialog::new(items(1), false).exports_note(),
+            Some("Exports stay where they are.")
+        );
+        assert_eq!(
+            DeleteDialog::new(vec![export.clone()], false).exports_note(),
+            None
+        );
+        let mut mixed = items(1);
+        mixed.push(export);
+        assert_eq!(
+            DeleteDialog::new(mixed, false).exports_note(),
+            Some("Exports stay where they are.")
+        );
     }
 
     #[test]
