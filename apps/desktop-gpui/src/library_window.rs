@@ -3091,7 +3091,7 @@ impl LibraryWindow {
                     })
                     .child(
                         svg()
-                            .path(kind_icon(entry.kind))
+                            .path(entry_icon(entry))
                             .size(px(16.))
                             .flex_shrink_0()
                             .text_color(theme.muted_foreground),
