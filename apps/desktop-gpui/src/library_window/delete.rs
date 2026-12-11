@@ -128,7 +128,10 @@ impl DeleteDialog {
     }
 
     fn exports_note(&self) -> Option<&'static str> {
-        Some(t!("Exports stay where they are."))
+        self.items
+            .iter()
+            .any(|item| !item.export)
+            .then(|| t!("Exports stay where they are."))
     }
 }
 
