@@ -3,7 +3,7 @@ name = "frameever-verify-stimulus"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Helper process of the real-capture recording oracle (crates/verify/tests/recording.rs): shows screen markers and plays system-audio markers"
+description = "Helper processes for recording tests: the real-capture oracle stimulus (screen and system-audio markers) and a GPU-saturating window for recording smoothness checks"
 
 [lints]
 workspace = true
@@ -11,6 +11,10 @@ workspace = true
 [[bin]]
 name = "frameever-verify-stimulus"
 path = "src/main.rs"
+
+[[bin]]
+name = "frameever-gpu-load"
+path = "src/gpu_load.rs"
 
 [dependencies]
 frameever-verify = { path = "../verify" }
@@ -29,6 +33,8 @@ winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
 cpal = { workspace = true }
+pollster = "0.4.0"
+wgpu = { workspace = true }
 winit = "0.30"
 windows = { workspace = true, features = [
 	"Win32_Foundation",
