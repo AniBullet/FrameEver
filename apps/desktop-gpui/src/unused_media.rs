@@ -159,7 +159,7 @@ fn segment_paths(segment: &MultipleSegment) -> Vec<String> {
         .collect()
 }
 
-fn segment_folder(segment: &MultipleSegment) -> Option<String> {
+pub(crate) fn segment_folder(segment: &MultipleSegment) -> Option<String> {
     let mut folder: Option<&str> = None;
     let paths = segment_paths(segment);
     for path in &paths {

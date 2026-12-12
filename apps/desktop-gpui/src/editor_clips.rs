@@ -2119,15 +2119,16 @@ impl PreparedMp4Import {
         }
         let mut config = latest.clone();
         let inner = ensure_multiple_segments(&mut self.meta)?;
-        let index = u32::try_from(inner.segments.len()).map_err(|error| error.to_string())?;
-        let blank = inner.blank;
-        inner.segments.push(self.segment.clone());
         if config.timeline.is_none() {
             config.timeline = self.fallback_timeline.clone();
         }
-        if self.destination == ImportDestination::Main {
-            clear_untouched_canvas(&mut config, blank, index as usize);
-        }
+        let placeholder = if self.destination == ImportDestination::Main {
+            replace_untouched_canvas(&mut config, inner)
+        } else {
+            None
+        };
+        let index = u32::try_from(inner.segments.len()).map_err(|error| error.to_string())?;
+        inner.segments.push(self.segment.clone());
         let timeline = config.timeline.as_mut().ok_or("Missing project timeline")?;
         match self.destination {
             ImportDestination::Main => timeline.segments.push(TimelineSegment {
@@ -2200,6 +2201,9 @@ impl PreparedMp4Import {
         }
         if let Err(error) = std::fs::remove_file(&backup_path) {
             tracing::warn!(%error, path = %backup_path.display(), "could not remove completed import backup");
+        }
+        if let Some(placeholder) = placeholder {
+            remove_blank_placeholder(&self.target, &placeholder);
         }
         Ok(config)
     }
@@ -2569,7 +2573,52 @@ fn source_asset_path(
     Ok(Some(canonical))
 }
 
-fn clear_untouched_canvas(config: &mut ProjectConfiguration, blank: bool, recordings: usize) {
+fn replace_untouched_canvas(
+    config: &mut ProjectConfiguration,
+    inner: &mut MultipleSegments,
+) -> Option<MultipleSegment> {
+    if !clear_untouched_canvas(config, inner.blank, inner.segments.len()) {
+        return None;
+    }
+    let timeline = config.timeline.as_mut()?;
+    if inner.segments.is_empty()
+        || timeline
+            .video
+            .clips
+            .iter()
+            .any(|clip| clip.recording_clip == 0)
+    {
+        return None;
+    }
+    for clip in &mut timeline.video.clips {
+        clip.recording_clip -= 1;
+    }
+    config.clips.retain_mut(|clip| {
+        let Some(index) = clip.index.checked_sub(1) else {
+            return false;
+        };
+        clip.index = index;
+        true
+    });
+    inner.blank = false;
+    Some(inner.segments.remove(0))
+}
+
+fn remove_blank_placeholder(project: &Path, placeholder: &MultipleSegment) {
+    let Some(folder) = crate::unused_media::segment_folder(placeholder) else {
+        return;
+    };
+    let path = project.join(&folder);
+    if let Err(error) = std::fs::remove_dir_all(&path) {
+        tracing::warn!(%error, path = %path.display(), "could not remove the blank canvas placeholder");
+    }
+}
+
+fn clear_untouched_canvas(
+    config: &mut ProjectConfiguration,
+    blank: bool,
+    recordings: usize,
+) -> bool {
     let mut main_only = config.clone();
     let mut video_only = std::collections::BTreeSet::new();
     if let Some(timeline) = main_only.timeline.as_mut() {
@@ -2581,12 +2630,14 @@ fn clear_untouched_canvas(config: &mut ProjectConfiguration, blank: bool, record
     }
     let recordings = recordings.saturating_sub(video_only.len());
     if !crate::editor_window::blank_canvas_untouched(&main_only, blank, false, recordings, false) {
-        return;
+        return false;
     }
-    if let Some(timeline) = config.timeline.as_mut() {
-        timeline.segments.clear();
-        timeline.transitions.clear();
-    }
+    let Some(timeline) = config.timeline.as_mut() else {
+        return false;
+    };
+    timeline.segments.clear();
+    timeline.transitions.clear();
+    true
 }
 
 /// `ensure_multiple_segments` (`import.rs:273-303`): normalise a
@@ -3524,13 +3575,10 @@ pub(crate) fn append_cap_project_with(
         StudioRecordingStatus::Complete | StudioRecordingStatus::NeedsRemux => {}
     }
 
-    let (target_audio_only, target_blank) = RecordingMeta::load_for_project(target_project_path)
+    let target_audio_only = RecordingMeta::load_for_project(target_project_path)
         .ok()
-        .and_then(|meta| {
-            meta.studio_meta()
-                .map(|studio| (studio.is_audio_only(), studio.is_blank()))
-        })
-        .unwrap_or((false, false));
+        .and_then(|meta| meta.studio_meta().map(|studio| studio.is_audio_only()))
+        .unwrap_or(false);
     if source_studio_meta.is_audio_only() != target_audio_only {
         return Err(
             t!("Audio only recordings and video clips can't be combined in one project.")
@@ -3562,9 +3610,11 @@ pub(crate) fn append_cap_project_with(
         inner.segments.clone()
     };
     ensure_project_timeline(&mut config, target_project_path, &existing_segments)?;
-    if destination == ImportDestination::Main {
-        clear_untouched_canvas(&mut config, target_blank, existing_segments.len());
-    }
+    let placeholder = if destination == ImportDestination::Main {
+        replace_untouched_canvas(&mut config, ensure_multiple_segments(&mut target_meta)?)
+    } else {
+        None
+    };
 
     let (base_index, copied_segments, source_to_target_index) = {
         let inner = ensure_multiple_segments(&mut target_meta)?;
@@ -3672,6 +3722,9 @@ pub(crate) fn append_cap_project_with(
     config
         .write(target_project_path)
         .map_err(|e| t!("Failed to save project config: {error}", error = e))?;
+    if let Some(placeholder) = placeholder {
+        remove_blank_placeholder(target_project_path, &placeholder);
+    }
 
     Ok(copied_segments.len())
 }
@@ -4754,6 +4807,22 @@ mod tests {
         }
     }
 
+    fn first_recording(project: &Path) -> (bool, String) {
+        let meta = RecordingMeta::load_for_project(project).unwrap();
+        let studio = meta.studio_meta().unwrap();
+        let StudioRecordingMeta::MultipleSegments { inner } = studio else {
+            panic!("not a multi-segment project");
+        };
+        (
+            studio.is_blank(),
+            inner.segments[0].display.path.as_str().replace('\\', "/"),
+        )
+    }
+
+    fn placeholder_exists(project: &Path) -> bool {
+        project.join("content/segments/segment-0").exists()
+    }
+
     #[test]
     fn the_first_clip_replaces_an_untouched_blank_canvas() {
         let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
@@ -4763,13 +4832,49 @@ mod tests {
             append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
             1
         );
-        assert_eq!(clip_order(&blank), [1]);
-        assert_eq!(recording_count(&blank), 2);
+        assert_eq!(clip_order(&blank), [0]);
+        assert_eq!(recording_count(&blank), 1);
+        let (still_blank, first) = first_recording(&blank);
+        assert!(!still_blank);
+        assert_ne!(first, "content/segments/segment-0/display.mp4");
+        assert!(!placeholder_exists(&blank));
         assert_eq!(
             append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
             1
         );
-        assert_eq!(clip_order(&blank), [1, 2]);
+        assert_eq!(clip_order(&blank), [0, 1]);
+    }
+
+    #[test]
+    fn an_mp4_into_an_untouched_blank_canvas_becomes_the_canvas() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let blank = blank_target(&fixture);
+        let latest = ProjectConfiguration::load(&blank).unwrap();
+        let prepared = PreparedMp4Import::prepare(
+            &blank,
+            &fixture.source,
+            &latest,
+            Arc::new(AtomicBool::new(false)),
+            crate::import::InFlightImport::begin(),
+        )
+        .unwrap();
+        let config = prepared.commit(&latest).unwrap();
+        let order: Vec<u32> = config
+            .timeline
+            .as_ref()
+            .unwrap()
+            .segments
+            .iter()
+            .map(|segment| segment.recording_clip)
+            .collect();
+        assert_eq!(order, [0]);
+        assert_eq!(clip_order(&blank), [0]);
+        assert_eq!(recording_count(&blank), 1);
+        let (still_blank, first) = first_recording(&blank);
+        assert!(!still_blank);
+        assert_ne!(first, "content/segments/segment-0/display.mp4");
+        assert!(!placeholder_exists(&blank));
+        assert!(config.clips.iter().all(|clip| clip.index == 0));
     }
 
     #[test]
@@ -4794,10 +4899,11 @@ mod tests {
             append_cap_project_to_editor(&blank, &fixture.project).unwrap(),
             1
         );
-        assert_eq!(clip_order(&blank), [2]);
+        assert_eq!(clip_order(&blank), [1]);
+        assert_eq!(recording_count(&blank), 2);
         let config = ProjectConfiguration::load(&blank).unwrap();
         let video = config.timeline.unwrap().video;
-        assert_eq!(video.clips[0].recording_clip, 1);
+        assert_eq!(video.clips[0].recording_clip, 0);
     }
 
     #[test]
