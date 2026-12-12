@@ -574,7 +574,10 @@ mod tests {
         }
         decoder.send_eof().unwrap();
         drain(&mut decoder);
-        let decoded = last.expect("a decoded frame");
+        as_rgb(last.expect("a decoded frame"))
+    }
+
+    fn as_rgb(decoded: frame::Video) -> frame::Video {
         assert_eq!(decoded.color_space(), ffmpeg::color::Space::BT709);
         assert_eq!(decoded.color_range(), ffmpeg::color::Range::MPEG);
         let mut converter = ffmpeg::software::scaling::Context::get(
@@ -685,6 +688,76 @@ mod tests {
         let Some(decoded) = encode_bars(None) else {
             return;
         };
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
+        assert_bars(&decoded);
+    }
+
+    #[test]
+    fn the_standalone_encoder_for_the_muxer_process_takes_a_capture_texture_without_a_cpu_copy() {
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = bars_texture(&device);
+        let config = VideoInfo::from_raw_ffmpeg(format::Pixel::RGBA, WIDTH, HEIGHT, 30);
+        let mut encoder = match H264EncoderBuilder::new(config)
+            .with_preset(H264Preset::Ultrafast)
+            .with_bpp(2.0)
+            .build_standalone_d3d11_hw_input(&device)
+        {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                eprintln!("skipped: no NVENC zero-copy input on this machine ({error})");
+                return;
+            }
+        };
+        assert!(encoder.is_d3d11_hw_input());
+        let mut packets = Vec::new();
+        for index in 0..30u64 {
+            let frame = encoder.d3d11_frame(&texture, WIDTH, HEIGHT).unwrap();
+            encoder
+                .encode_frame(frame, Duration::from_millis(index * 33), |packet| {
+                    packets.push(packet);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        encoder
+            .flush(|packet| {
+                packets.push(packet);
+                Ok(())
+            })
+            .unwrap();
+        assert!(!packets.is_empty());
+
+        let extradata = encoder.extradata();
+        let mut context = ffmpeg::codec::context::Context::new_with_codec(
+            ffmpeg::decoder::find(ffmpeg::codec::Id::H264).unwrap(),
+        );
+        unsafe {
+            let raw = context.as_mut_ptr();
+            let buffer = ffmpeg::ffi::av_mallocz(
+                extradata.len() + ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize,
+            ) as *mut u8;
+            std::ptr::copy_nonoverlapping(extradata.as_ptr(), buffer, extradata.len());
+            (*raw).extradata = buffer;
+            (*raw).extradata_size = extradata.len() as i32;
+        }
+        let mut decoder = context.decoder().video().unwrap();
+        let mut last = None;
+        let mut drain = |decoder: &mut ffmpeg::decoder::Video| {
+            let mut decoded = frame::Video::empty();
+            while decoder.receive_frame(&mut decoded).is_ok() {
+                last = Some(decoded.clone());
+            }
+        };
+        for packet in &packets {
+            decoder
+                .send_packet(&ffmpeg::Packet::copy(&packet.data))
+                .unwrap();
+            drain(&mut decoder);
+        }
+        decoder.send_eof().unwrap();
+        drain(&mut decoder);
+        let decoded = as_rgb(last.expect("a decoded frame"));
         assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
         assert_bars(&decoded);
     }

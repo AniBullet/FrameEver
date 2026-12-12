@@ -65,6 +65,8 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
         resize_after: Option<f64>,
     }
 
+    const MAX_WORK_PER_FRAME: u64 = 2_000_000_000;
+
     fn options() -> anyhow::Result<Options> {
         let mut options = Options {
             iterations: 200,
@@ -92,6 +94,14 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
                 }
                 other => return Err(anyhow!("unknown argument {other}")),
             }
+        }
+        let (width, height) = options.size.unwrap_or((3840, 2160));
+        let work = u64::from(width) * u64::from(height) * u64::from(options.iterations);
+        if work > MAX_WORK_PER_FRAME {
+            return Err(anyhow!(
+                "{width}x{height} at {} iterations is past {MAX_WORK_PER_FRAME} shader steps a frame, which can reset the display driver",
+                options.iterations
+            ));
         }
         Ok(options)
     }
@@ -129,15 +139,14 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
             let surface = instance.create_surface(window.clone())?;
-            let adapter = pollster::block_on(instance.request_adapter(
-                &wgpu::RequestAdapterOptions {
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
                     ..Default::default()
-                },
-            ))
-            .context("no GPU adapter")?;
+                }))
+                .context("no GPU adapter")?;
             println!("adapter {}", adapter.get_info().name);
             let (device, queue) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;

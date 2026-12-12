@@ -530,11 +530,10 @@ impl H264EncoderBuilder {
     }
 
     #[cfg(windows)]
-    pub fn build_d3d11_hw_input(
-        self,
-        output: &mut format::context::Output,
+    fn open_d3d11_hw_input(
+        &self,
         device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
-    ) -> Result<H264Encoder, H264EncoderError> {
+    ) -> Result<D3D11HwOpened, H264EncoderError> {
         let unavailable = |reason: String| H264EncoderError::D3D11HwInput(reason);
         let input_config = self.input_config;
         let texture_format = match input_config.pixel_format {
@@ -593,7 +592,6 @@ impl H264EncoderBuilder {
             fps as u32,
         )
         .map_err(|error| unavailable(error.to_string()))?;
-        let software_fallback = self.clone();
 
         let encoder = {
             let mut encoder_ctx = context::Context::new_with_codec(codec);
@@ -622,6 +620,34 @@ impl H264EncoderBuilder {
             unsafe { hw_frames.attach_to_encoder(encoder.as_mut_ptr()) };
             encoder.open_as_with(codec, encoder_options)?
         };
+
+        Ok(D3D11HwOpened {
+            codec,
+            encoder,
+            hw_frames,
+            hardware_session,
+            width,
+            height,
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn build_d3d11_hw_input(
+        self,
+        output: &mut format::context::Output,
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    ) -> Result<H264Encoder, H264EncoderError> {
+        let D3D11HwOpened {
+            codec,
+            encoder,
+            hw_frames,
+            hardware_session,
+            width,
+            height,
+        } = self.open_d3d11_hw_input(device)?;
+        let input_config = self.input_config;
+        let input_size = (input_config.width, input_config.height);
+        let software_fallback = self.clone();
 
         let mut output_stream = output.add_stream(codec)?;
         let stream_index = output_stream.index();
@@ -712,6 +738,45 @@ impl H264EncoderBuilder {
                 Ok(videotoolbox_recording_options(false))
             }
         }
+    }
+
+    #[cfg(windows)]
+    pub fn build_standalone_d3d11_hw_input(
+        self,
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    ) -> Result<H264PacketEncoder, H264EncoderError> {
+        let D3D11HwOpened {
+            codec,
+            encoder,
+            hw_frames,
+            hardware_session,
+            width,
+            height,
+        } = self.open_d3d11_hw_input(device)?;
+        let input_config = &self.input_config;
+        info!(
+            width,
+            height, "Selected standalone hardware H264 encoder with zero-copy D3D11 input"
+        );
+        let mut packet_encoder = H264PacketEncoder::from_opened(
+            OpenedVideoEncoder {
+                encoder,
+                converter: None,
+                converted_frame_pool: None,
+                output_format: ffmpeg::format::Pixel::D3D11,
+                output_width: width,
+                output_height: height,
+                input_format: input_config.pixel_format,
+                input_width: input_config.width,
+                input_height: input_config.height,
+            },
+            codec.name().to_string(),
+            input_config.time_base,
+            input_config.frame_rate,
+        );
+        packet_encoder.hardware_session = Some(hardware_session);
+        packet_encoder.d3d11_hw = Some(Arc::new(hw_frames));
+        Ok(packet_encoder)
     }
 
     pub fn build_standalone(self) -> Result<H264PacketEncoder, H264EncoderError> {
@@ -846,6 +911,16 @@ impl H264EncoderBuilder {
             input_config.frame_rate,
         ))
     }
+}
+
+#[cfg(windows)]
+struct D3D11HwOpened {
+    codec: Codec,
+    encoder: encoder::Video,
+    hw_frames: D3D11HwFrames,
+    hardware_session: HardwareEncoderSession,
+    width: u32,
+    height: u32,
 }
 
 pub(crate) struct OpenedVideoEncoder {

@@ -19,8 +19,7 @@ mod win {
     use anyhow::{Context, anyhow, bail};
     use clap::Parser;
     use frameever_recording::{
-        RecordingDefaults, instant_recording, screen_capture::ScreenCaptureTarget,
-        studio_recording,
+        RecordingDefaults, instant_recording, screen_capture::ScreenCaptureTarget, studio_recording,
     };
     use scap_targets::{
         Display,
@@ -391,16 +390,10 @@ mod win {
             .with_writer(std::io::stderr)
             .try_init();
         ffmpeg::init()?;
-        if std::env::var_os(frameever_recording::oop_muxer::ENV_BIN_PATH).is_none()
-        {
+        if std::env::var_os(frameever_recording::oop_muxer::ENV_BIN_PATH).is_none() {
             let muxer = release_dir()?.join("frameever-muxer.exe");
             if muxer.exists() {
-                unsafe {
-                    std::env::set_var(
-                        frameever_recording::oop_muxer::ENV_BIN_PATH,
-                        muxer,
-                    )
-                };
+                unsafe { std::env::set_var(frameever_recording::oop_muxer::ENV_BIN_PATH, muxer) };
             }
         }
 

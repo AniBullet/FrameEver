@@ -315,6 +315,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                     WindowsOOPFragmentedM4SMuxer, WindowsOOPFragmentedM4SMuxerConfig,
                 };
 
+                let zero_copy_device = screen_capture.d3d_device.clone();
                 OutputPipeline::builder(fragments_dir)
                     .with_video::<screen_capture::VideoSource>(screen_capture)
                     .with_timestamps(start_time)
@@ -328,6 +329,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         shared_pause_state,
                         disk_space_callback: None,
                         segment_tx: None,
+                        zero_copy_device: Some(zero_copy_device),
                         ..Default::default()
                     })
                     .await

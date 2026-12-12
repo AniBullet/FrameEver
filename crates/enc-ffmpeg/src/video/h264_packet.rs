@@ -27,6 +27,8 @@ pub struct H264PacketEncoder {
     frame_rate: Rational,
     codec_name: String,
     pub(crate) hardware_session: Option<crate::video::hardware_crash::HardwareEncoderSession>,
+    #[cfg(windows)]
+    pub(crate) d3d11_hw: Option<std::sync::Arc<crate::video::d3d11_hw::D3D11HwFrames>>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +73,27 @@ impl H264PacketEncoder {
             frame_rate,
             codec_name,
             hardware_session: None,
+            #[cfg(windows)]
+            d3d11_hw: None,
         }
+    }
+
+    #[cfg(windows)]
+    pub fn is_d3d11_hw_input(&self) -> bool {
+        self.d3d11_hw.is_some()
+    }
+
+    #[cfg(windows)]
+    pub fn d3d11_frame(
+        &self,
+        texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    ) -> Result<frame::Video, crate::video::d3d11_hw::D3D11HwError> {
+        self.d3d11_hw
+            .as_ref()
+            .ok_or(crate::video::d3d11_hw::D3D11HwError::NotZeroCopy)?
+            .frame_from_texture(texture, width, height)
     }
 
     pub fn codec_name(&self) -> &str {
@@ -135,6 +157,15 @@ impl H264PacketEncoder {
     where
         F: FnMut(EncodedPacket) -> Result<(), EncodePacketError>,
     {
+        #[cfg(windows)]
+        if let Some(hw_frames) = &self.d3d11_hw
+            && frame.format() != format::Pixel::D3D11
+        {
+            frame = hw_frames
+                .frame_from_pixels(&frame)
+                .map_err(|_| EncodePacketError::Encode(ffmpeg::Error::External))?;
+        }
+
         self.update_pts(&mut frame, timestamp);
 
         let frame_to_send = if let Some(converter) = &mut self.converter {

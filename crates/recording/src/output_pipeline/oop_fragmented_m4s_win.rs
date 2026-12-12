@@ -126,6 +126,7 @@ pub struct WindowsOOPFragmentedM4SMuxerConfig {
     pub disk_space_callback: Option<DiskSpaceCallback>,
     pub segment_tx: Option<std::sync::mpsc::Sender<SegmentCompletedEvent>>,
     pub max_respawns: u32,
+    pub zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
 }
 
 impl Default for WindowsOOPFragmentedM4SMuxerConfig {
@@ -140,6 +141,7 @@ impl Default for WindowsOOPFragmentedM4SMuxerConfig {
             disk_space_callback: None,
             segment_tx: None,
             max_respawns: DEFAULT_MAX_RESPAWNS,
+            zero_copy_device: None,
         }
     }
 }
@@ -159,6 +161,7 @@ pub struct WindowsOOPFragmentedM4SMuxer {
     segment_tx: Option<std::sync::mpsc::Sender<SegmentCompletedEvent>>,
     health_tx: SharedHealthSender,
     max_respawns: u32,
+    zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
 }
 
 impl Muxer for WindowsOOPFragmentedM4SMuxer {
@@ -201,6 +204,7 @@ impl Muxer for WindowsOOPFragmentedM4SMuxer {
             segment_tx: config.segment_tx,
             health_tx: SharedHealthSender::new(),
             max_respawns: config.max_respawns,
+            zero_copy_device: config.zero_copy_device,
         };
 
         muxer.start_encoder()?;
@@ -273,6 +277,7 @@ impl WindowsOOPFragmentedM4SMuxer {
         let segment_tx = self.segment_tx.clone();
         let health_tx = self.health_tx.clone();
         let max_respawns = self.max_respawns;
+        let zero_copy_device = self.zero_copy_device.clone();
 
         let encoder_handle = std::thread::Builder::new()
             .name("win-oop-m4s-segment-encoder".to_string())
@@ -295,7 +300,16 @@ impl WindowsOOPFragmentedM4SMuxer {
                     }
                 }
 
-                let mut encoder = match builder.build_standalone() {
+                let zero_copy = zero_copy_device.and_then(|device| {
+                    builder
+                        .clone()
+                        .build_standalone_d3d11_hw_input(&device)
+                        .inspect_err(|error| {
+                            info!(%error, "Windows OOP encoder reads frames back to the CPU")
+                        })
+                        .ok()
+                });
+                let mut encoder = match zero_copy.map_or_else(|| builder.build_standalone(), Ok) {
                     Ok(e) => e,
                     Err(e) => {
                         let err = anyhow!("Failed to open standalone H264 encoder: {e:?}");
@@ -471,7 +485,7 @@ impl WindowsOOPFragmentedM4SMuxer {
                     let (ffmpeg_frame, timestamp) = match pacer.next(&video_rx, &pause_flag) {
                         Paced::Frame(frame, ts) => {
                             last_timestamp = Some(ts);
-                            match frame.as_ffmpeg() {
+                            match encoder_frame(&encoder, &frame) {
                                 Ok(f) => {
                                     last_ffmpeg_frame = Some(reference_video_frame(&f));
                                     (Some(f), ts)
@@ -497,7 +511,7 @@ impl WindowsOOPFragmentedM4SMuxer {
                             loop {
                                 match video_rx.recv_timeout(Duration::from_millis(10)) {
                                     Ok(Some((frame, ts))) => {
-                                        if let Ok(f) = frame.as_ffmpeg() {
+                                        if let Ok(f) = encoder_frame(&encoder, &frame) {
                                             let normalized_ts = normalize_timestamp(
                                                 ts,
                                                 &mut first_timestamp,
@@ -704,6 +718,21 @@ impl AudioMuxer for WindowsOOPFragmentedM4SMuxer {
     fn send_audio_frame(&mut self, _frame: AudioFrame, _timestamp: Duration) -> anyhow::Result<()> {
         Ok(())
     }
+}
+
+fn encoder_frame(
+    encoder: &frameever_enc_ffmpeg::h264_packet::H264PacketEncoder,
+    frame: &screen_capture::ScreenFrame,
+) -> anyhow::Result<ffmpeg::frame::Video> {
+    if encoder.is_d3d11_hw_input() {
+        match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
+            Ok(hw_frame) => return Ok(hw_frame),
+            Err(error) => {
+                trace!(%error, "Windows OOP frame took the readback path")
+            }
+        }
+    }
+    Ok(frame.as_ffmpeg()?)
 }
 
 #[cfg(test)]

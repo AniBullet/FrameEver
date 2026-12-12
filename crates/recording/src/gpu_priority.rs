@@ -94,7 +94,10 @@ mod tests {
     #[test]
     fn hardware_scheduling_takes_high_and_the_legacy_scheduler_takes_realtime() {
         assert_eq!(priority_class(true), D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH);
-        assert_eq!(priority_class(false), D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
+        assert_eq!(
+            priority_class(false),
+            D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME
+        );
     }
 
     #[test]
