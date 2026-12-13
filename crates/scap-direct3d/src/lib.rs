@@ -708,8 +708,25 @@ impl Capturer {
                                 staging_pool: staging_pool.clone(),
                                 recycle: Some(Box::new(move || bridge.give_back(slot))),
                             }
-                        } else if let Some(crop) = crop_data {
-                            let cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
+                        } else {
+                            let mut desc = D3D11_TEXTURE2D_DESC::default();
+                            unsafe { texture.GetDesc(&mut desc) };
+                            let crop = crop_data.unwrap_or(D3D11_BOX {
+                                left: 0,
+                                top: 0,
+                                right: (size.Width.max(0) as u32).min(desc.Width),
+                                bottom: (size.Height.max(0) as u32).min(desc.Height),
+                                front: 0,
+                                back: 1,
+                            });
+                            let mut cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
+                            let mut own = D3D11_TEXTURE2D_DESC::default();
+                            unsafe { cropped_texture.GetDesc(&mut own) };
+                            if own.Width != crop.right - crop.left
+                                || own.Height != crop.bottom - crop.top
+                            {
+                                cropped_texture = create_crop_texture(crop)?;
+                            }
                             unsafe {
                                 d3d_context.CopySubresourceRegion(
                                     &cropped_texture,
@@ -723,6 +740,7 @@ impl Capturer {
                                 );
                             }
 
+                            drop(frame);
                             let crop_pool = crop_pool.clone();
                             let returned = cropped_texture.clone();
                             Frame {
@@ -730,7 +748,7 @@ impl Capturer {
                                 height: crop.bottom - crop.top,
                                 pixel_format: settings.pixel_format,
                                 time,
-                                held: Some(frame),
+                                held: None,
                                 ready: None,
                                 waited: AtomicBool::new(false),
                                 texture: cropped_texture,
@@ -738,21 +756,6 @@ impl Capturer {
                                 d3d_device: d3d_device.clone(),
                                 staging_pool: staging_pool.clone(),
                                 recycle: Some(Box::new(move || crop_pool.give(returned))),
-                            }
-                        } else {
-                            Frame {
-                                width: size.Width as u32,
-                                height: size.Height as u32,
-                                pixel_format: settings.pixel_format,
-                                time,
-                                held: Some(frame),
-                                ready: None,
-                                waited: AtomicBool::new(false),
-                                texture,
-                                d3d_context: d3d_context.clone(),
-                                d3d_device: d3d_device.clone(),
-                                staging_pool: staging_pool.clone(),
-                                recycle: None,
                             }
                         };
 

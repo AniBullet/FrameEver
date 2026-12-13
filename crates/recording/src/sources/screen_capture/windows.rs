@@ -527,6 +527,9 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 Some(display) if single_display => {
                     wgc_min_update_interval(self.config.fps, display.refresh_rate())
                 }
+                _ if crate::capture_engine::smooth() => {
+                    Duration::from_secs_f64(0.5 / f64::from(self.config.fps.max(1)))
+                }
                 _ => EVERY_COMPOSITOR_UPDATE,
             });
         }
