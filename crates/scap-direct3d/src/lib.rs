@@ -640,16 +640,15 @@ impl Capturer {
                 texture.ok_or_else(windows::core::Error::from_thread)
             }
         };
-        if let Some(crop) = crop_data {
-            if let Some(texture) = copy_pool
+        if let Some(crop) = crop_data
+            && let Some(texture) = copy_pool
                 .take_where(
                     |_| true,
                     || create_copy_texture(crop.right - crop.left, crop.bottom - crop.top),
                 )
                 .map_err(NewCapturerError::CropTexture)?
-            {
-                copy_pool.give(texture);
-            }
+        {
+            copy_pool.give(texture);
         }
 
         let frame_arrived_token = frame_pool
