@@ -866,6 +866,34 @@ impl SegmentedVideoEncoder {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn is_native_nvenc(&self) -> bool {
+        self.encoder.is_native_nvenc()
+    }
+
+    #[cfg(windows)]
+    pub fn queue_texture(
+        &mut self,
+        picture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        timestamp: Duration,
+    ) -> Result<crate::video::nvenc::Queued, QueueFrameError> {
+        let mut sink = SinkProbe::new(&mut self.output, self.storage_call.as_ref());
+        let result = self.encoder.queue_texture_to(picture, timestamp, &mut sink);
+        self.packets_written
+            .fetch_add(sink.written, Ordering::Relaxed);
+        let queued = result?;
+        self.frames_since_segment_scan += 1;
+        let scan = self.frames_since_segment_scan >= 10;
+        if scan {
+            self.frames_since_segment_scan = 0;
+        }
+        let inline = matches!(self.bookkeeping, Bookkeeping::Inline(_));
+        StorageCall::around(self.storage_call.as_ref().filter(|_| inline), || {
+            self.bookkeeping.frame_queued(scan)
+        });
+        Ok(queued)
+    }
+
     fn recover_from_codec_failure(&mut self, error: ffmpeg::Error) -> bool {
         self.codec_failures.record(true);
         if !self.runtime_fallback

@@ -736,6 +736,12 @@ mod tests {
         }
         output.write_header().unwrap();
         for index in 0..30u64 {
+            if native {
+                encoder
+                    .queue_texture_to(&texture, Duration::from_millis(index * 33), &mut output)
+                    .unwrap();
+                continue;
+            }
             let frame = if pixels {
                 bars_frame()
             } else {
@@ -768,18 +774,10 @@ mod tests {
 
     #[test]
     fn nvenc_on_its_own_device_encodes_frames_handed_over_through_the_shared_ring_like_obs() {
-        use crate::video::nvenc::{NativeNvenc, NativeSettings, SLOTS};
+        use crate::video::nvenc::{ENCODE_TEXTURES, NativeNvenc, NativeSettings, Queued};
         ffmpeg::init().unwrap();
         let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
         let texture = bars_texture(&device);
-        let frames = super::D3D11HwFrames::new(
-            &device,
-            DXGI_FORMAT_R8G8B8A8_UNORM,
-            (WIDTH, HEIGHT),
-            (WIDTH, HEIGHT),
-            30,
-        )
-        .unwrap();
         let mut native = match NativeNvenc::new(
             &device,
             NativeSettings {
@@ -789,6 +787,7 @@ mod tests {
                 bitrate: 4_000_000,
                 gop: 30,
             },
+            1,
         ) {
             Ok(native) => native,
             Err(error) => {
@@ -797,11 +796,9 @@ mod tests {
             }
         };
         let mut encoded = Vec::new();
-        let count = SLOTS as i64 * 3;
+        let count = ENCODE_TEXTURES as i64 * 3;
         for pts in 0..count {
-            let hw_frame = frames.frame_from_texture(&texture, WIDTH, HEIGHT).unwrap();
-            let (surface, index) = super::hw_surface(&hw_frame).unwrap();
-            native.submit(&surface, index, pts).unwrap();
+            assert_ne!(native.queue(&texture, pts).unwrap(), Queued::Dropped);
             encoded.extend(native.ready().unwrap());
         }
         encoded.extend(native.finish().unwrap());

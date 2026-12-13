@@ -11,7 +11,10 @@ mod sys;
 use std::{
     collections::VecDeque,
     ffi::c_void,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Condvar, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -36,12 +39,16 @@ use windows::{
     core::{Interface, s, w},
 };
 
-pub(crate) const SLOTS: usize = 16;
-const OUTPUT_DELAY: usize = 8;
+use super::nv12_shader::ShaderNv12;
+
+pub(crate) const ENCODE_TEXTURES: usize = 10;
+const NVENC_BUFFERS: usize = 4;
+const OUTPUT_DELAY: usize = NVENC_BUFFERS - 1;
 const MINIMUM_API: u32 = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
 const KEY_FOR_ENCODER: u64 = 1;
-const KEY_FOR_CONVERTER: u64 = 0;
-const HANDOVER_TIMEOUT_MS: u32 = 0;
+const KEY_FOR_RENDERER: u64 = 0;
+const INFINITE: u32 = u32::MAX;
+const FINISH_LIMIT: Duration = Duration::from_secs(5);
 
 const H264: GUID = GUID {
     Data1: 0x6bc82762,
@@ -72,8 +79,6 @@ pub enum NativeNvencError {
     Call { call: &'static str, status: i32 },
     #[error("D3D11 for NVENC: {0}")]
     D3D11(#[from] windows::core::Error),
-    #[error("Every NVENC frame slot is still waiting to be encoded")]
-    SlotBusy,
     #[error("The NVENC encoder thread stopped")]
     Stopped,
 }
@@ -94,29 +99,53 @@ pub(crate) struct EncodedFrame {
     pub keyframe: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Queued {
+    Encoded,
+    Repeated,
+    Dropped,
+}
+
 struct Api(NV_ENCODE_API_FUNCTION_LIST);
 
 unsafe impl Send for Api {}
 
-enum Job {
-    Frame { slot: usize, pts: i64 },
-    End,
-}
-
-struct SharedSlot {
+struct EncodeTexture {
     texture: ID3D11Texture2D,
     mutex: IDXGIKeyedMutex,
 }
 
+#[derive(Clone, Copy)]
+struct QueuedFrame {
+    index: usize,
+    pts: i64,
+    count: u32,
+    again: bool,
+}
+
+#[derive(Default)]
+struct Queues {
+    avail: VecDeque<usize>,
+    released: Vec<bool>,
+    queued: VecDeque<QueuedFrame>,
+    stopping: bool,
+}
+
+struct Handoff {
+    queues: Mutex<Queues>,
+    posted: Condvar,
+}
+
 pub(crate) struct NativeNvenc {
     context: ID3D11DeviceContext,
-    slots: Vec<SharedSlot>,
-    next: usize,
-    jobs: Sender<Job>,
+    shader: ShaderNv12,
+    textures: Vec<EncodeTexture>,
+    handoff: Arc<Handoff>,
     packets: Receiver<Result<EncodedFrame, NativeNvencError>>,
     worker: Option<JoinHandle<()>>,
     header: Vec<u8>,
-    submitted: u64,
+    interval: i64,
+    repeated: u64,
 }
 
 unsafe impl Send for NativeNvenc {}
@@ -125,12 +154,14 @@ impl NativeNvenc {
     pub(crate) fn new(
         device: &ID3D11Device,
         settings: NativeSettings,
+        interval: i64,
     ) -> Result<Self, NativeNvencError> {
         let api = Api(load_api()?);
         let context = unsafe { device.GetImmediateContext() }?;
-        let mut slots = Vec::with_capacity(SLOTS);
-        let mut handles = Vec::with_capacity(SLOTS);
-        for _ in 0..SLOTS {
+        let shader = ShaderNv12::new(device, (settings.width, settings.height))?;
+        let mut textures = Vec::with_capacity(ENCODE_TEXTURES);
+        let mut handles = Vec::with_capacity(ENCODE_TEXTURES);
+        for _ in 0..ENCODE_TEXTURES {
             let texture = nv12_texture(
                 device,
                 settings,
@@ -140,23 +171,31 @@ impl NativeNvenc {
             let handle = unsafe { texture.cast::<IDXGIResource>()?.GetSharedHandle() }?;
             handles.push(handle.0 as isize);
             let mutex = texture.cast::<IDXGIKeyedMutex>()?;
-            slots.push(SharedSlot { texture, mutex });
+            unsafe { mutex.AcquireSync(KEY_FOR_RENDERER, INFINITE) }?;
+            textures.push(EncodeTexture { texture, mutex });
         }
+        let handoff = Arc::new(Handoff {
+            queues: Mutex::new(Queues {
+                avail: (0..ENCODE_TEXTURES).collect(),
+                released: vec![false; ENCODE_TEXTURES],
+                ..Default::default()
+            }),
+            posted: Condvar::new(),
+        });
         let adapter = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter() }?;
         let adapter_raw = adapter.into_raw() as isize;
-        let (jobs, job_rx) = mpsc::channel();
         let (packet_tx, packets) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let worker_handoff = handoff.clone();
         let worker = std::thread::Builder::new()
             .name("nvenc-native".into())
             .spawn(move || {
                 let adapter = unsafe { IDXGIAdapter::from_raw(adapter_raw as *mut c_void) };
                 let api = api;
-                let session = Session::open(api.0, &adapter, settings, &handles);
-                match session {
+                match Session::open(api.0, &adapter, settings, &handles) {
                     Ok(mut session) => {
                         let _ = ready_tx.send(Ok(session.header.clone()));
-                        session.run(job_rx, packet_tx);
+                        session.run(&worker_handoff, interval, packet_tx);
                     }
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -177,19 +216,21 @@ impl NativeNvenc {
             height = settings.height,
             fps = settings.fps,
             bitrate = settings.bitrate,
-            slots = SLOTS,
+            encode_textures = ENCODE_TEXTURES,
+            nvenc_buffers = NVENC_BUFFERS,
             output_delay = OUTPUT_DELAY,
-            "Encoding with NVENC directly on its own D3D11 device"
+            "Encoding with NVENC directly on its own D3D11 device, handing frames over like OBS"
         );
         Ok(Self {
             context,
-            slots,
-            next: 0,
-            jobs,
+            shader,
+            textures,
+            handoff,
             packets,
             worker: Some(worker),
             header,
-            submitted: 0,
+            interval,
+            repeated: 0,
         })
     }
 
@@ -197,55 +238,76 @@ impl NativeNvenc {
         &self.header
     }
 
-    pub(crate) fn submit(
+    pub(crate) fn queue(
         &mut self,
-        nv12: &ID3D11Texture2D,
-        index: u32,
+        picture: &ID3D11Texture2D,
         pts: i64,
-    ) -> Result<(), NativeNvencError> {
-        let slot = self.next;
-        self.next = (self.next + 1) % SLOTS;
-        let shared = &self.slots[slot];
-        let acquired = unsafe {
-            (Interface::vtable(&shared.mutex).AcquireSync)(
-                shared.mutex.as_raw(),
-                KEY_FOR_CONVERTER,
-                HANDOVER_TIMEOUT_MS,
-            )
+    ) -> Result<Queued, NativeNvencError> {
+        let (index, released) = {
+            let mut queues = self.lock();
+            if queues.stopping {
+                return Ok(Queued::Dropped);
+            }
+            let Some(index) = queues.avail.pop_front() else {
+                return Ok(match queues.queued.back_mut() {
+                    Some(last) => {
+                        last.count += 1;
+                        drop(queues);
+                        self.handoff.posted.notify_one();
+                        self.repeated += 1;
+                        if self.repeated.is_power_of_two() {
+                            tracing::warn!(
+                                repeated = self.repeated,
+                                "NVENC is behind; encoding the previous frame again like OBS"
+                            );
+                        }
+                        Queued::Repeated
+                    }
+                    None => Queued::Dropped,
+                });
+            };
+            (index, queues.released[index])
         };
-        if acquired.is_err() {
-            return Err(windows::core::Error::from_hresult(acquired).into());
-        }
-        if acquired.0 != 0 {
-            return Err(NativeNvencError::SlotBusy);
-        }
-        unsafe {
-            let mut desc = D3D11_TEXTURE2D_DESC::default();
-            shared.texture.GetDesc(&mut desc);
-            self.context.CopySubresourceRegion(
-                &shared.texture,
-                0,
-                0,
-                0,
-                0,
-                nv12,
-                index,
-                Some(&D3D11_BOX {
+        let target = &self.textures[index];
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { picture.GetDesc(&mut desc) };
+        let converted = (|| -> Result<(), NativeNvencError> {
+            if released {
+                unsafe { target.mutex.AcquireSync(KEY_FOR_RENDERER, INFINITE) }?;
+            }
+            let result = self.shader.convert(
+                picture,
+                D3D11_BOX {
                     left: 0,
                     top: 0,
                     front: 0,
                     right: desc.Width,
                     bottom: desc.Height,
                     back: 1,
-                }),
+                },
+                &target.texture,
+                0,
             );
-            shared.mutex.ReleaseSync(KEY_FOR_ENCODER)?;
-            self.context.Flush();
+            unsafe { target.mutex.ReleaseSync(KEY_FOR_ENCODER) }?;
+            unsafe { self.context.Flush() };
+            result.map_err(Into::into)
+        })();
+        let mut queues = self.lock();
+        queues.released[index] = true;
+        if let Err(error) = converted {
+            queues.avail.push_back(index);
+            queues.released[index] = false;
+            return Err(error);
         }
-        self.submitted += 1;
-        self.jobs
-            .send(Job::Frame { slot, pts })
-            .map_err(|_| NativeNvencError::Stopped)
+        queues.queued.push_back(QueuedFrame {
+            index,
+            pts,
+            count: 1,
+            again: false,
+        });
+        drop(queues);
+        self.handoff.posted.notify_one();
+        Ok(Queued::Encoded)
     }
 
     pub(crate) fn ready(&mut self) -> Result<Vec<EncodedFrame>, NativeNvencError> {
@@ -257,22 +319,49 @@ impl NativeNvenc {
     }
 
     pub(crate) fn finish(&mut self) -> Result<Vec<EncodedFrame>, NativeNvencError> {
-        let _ = self.jobs.send(Job::End);
+        self.stop();
+        let deadline = std::time::Instant::now() + FINISH_LIMIT;
         let mut ready = Vec::new();
-        while let Ok(packet) = self.packets.recv_timeout(Duration::from_secs(10)) {
-            ready.push(packet?);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match self.packets.recv_timeout(left) {
+                Ok(packet) => ready.push(packet?),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    tracing::error!(
+                        limit_secs = FINISH_LIMIT.as_secs(),
+                        "NVENC did not finish in time; saving what it encoded"
+                    );
+                    self.worker.take();
+                    return Ok(ready);
+                }
+            }
         }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
         Ok(ready)
     }
+
+    fn stop(&self) {
+        self.lock().stopping = true;
+        self.handoff.posted.notify_all();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queues> {
+        self.handoff
+            .queues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl Drop for NativeNvenc {
     fn drop(&mut self) {
-        let _ = self.jobs.send(Job::End);
-        if let Some(worker) = self.worker.take() {
+        self.stop();
+        if let Some(worker) = self.worker.take()
+            && worker.is_finished()
+        {
             let _ = worker.join();
         }
     }
@@ -345,16 +434,19 @@ fn load_api() -> Result<NV_ENCODE_API_FUNCTION_LIST, NativeNvencError> {
     Ok(api)
 }
 
-struct Input {
-    shared: ID3D11Texture2D,
+struct Shared {
+    texture: ID3D11Texture2D,
     mutex: IDXGIKeyedMutex,
+}
+
+struct Input {
     texture: ID3D11Texture2D,
     registered: NV_ENC_REGISTERED_PTR,
     bitstream: NV_ENC_OUTPUT_PTR,
 }
 
 struct Pending {
-    slot: usize,
+    buffer: usize,
     mapped: NV_ENC_INPUT_PTR,
     pts: i64,
 }
@@ -364,7 +456,9 @@ struct Session {
     encoder: *mut c_void,
     _device: ID3D11Device,
     context: ID3D11DeviceContext,
+    shared: Vec<Shared>,
     inputs: Vec<Input>,
+    next_buffer: usize,
     pending: VecDeque<Pending>,
     settings: NativeSettings,
     header: Vec<u8>,
@@ -406,7 +500,9 @@ impl Session {
             encoder: std::ptr::null_mut(),
             _device: device.clone(),
             context,
+            shared: Vec::new(),
             inputs: Vec::new(),
+            next_buffer: 0,
             pending: VecDeque::new(),
             settings,
             header: Vec::new(),
@@ -486,8 +582,11 @@ impl Session {
         for handle in shared_handles {
             let mut shared: Option<ID3D11Texture2D> = None;
             unsafe { device.OpenSharedResource(HANDLE(*handle as *mut c_void), &mut shared) }?;
-            let shared = shared.ok_or_else(windows::core::Error::from_thread)?;
-            let mutex = shared.cast::<IDXGIKeyedMutex>()?;
+            let texture = shared.ok_or_else(windows::core::Error::from_thread)?;
+            let mutex = texture.cast::<IDXGIKeyedMutex>()?;
+            session.shared.push(Shared { texture, mutex });
+        }
+        for _ in 0..NVENC_BUFFERS {
             let texture = nv12_texture(&device, settings, D3D11_BIND_RENDER_TARGET.0 as u32, 0)?;
             let mut register = NV_ENC_REGISTER_RESOURCE {
                 version: version(4),
@@ -510,8 +609,6 @@ impl Session {
                 (session.api.nvEncCreateBitstreamBuffer.unwrap())(session.encoder, &mut bitstream)
             })?;
             session.inputs.push(Input {
-                shared,
-                mutex,
                 texture,
                 registered: register.registeredResource,
                 bitstream: bitstream.bitstreamBuffer,
@@ -537,17 +634,60 @@ impl Session {
 
     fn run(
         &mut self,
-        jobs: Receiver<Job>,
+        handoff: &Handoff,
+        interval: i64,
         packets: Sender<Result<EncodedFrame, NativeNvencError>>,
     ) {
-        while let Ok(Job::Frame { slot, pts }) = jobs.recv() {
-            let result = self.encode(slot, pts).and_then(|()| {
-                while self.pending.len() > OUTPUT_DELAY {
-                    let frame = self.collect()?;
-                    let _ = packets.send(Ok(frame));
+        loop {
+            let frame = {
+                let mut queues = handoff
+                    .queues
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                loop {
+                    if let Some(frame) = queues.queued.pop_front() {
+                        break Some(frame);
+                    }
+                    if queues.stopping {
+                        break None;
+                    }
+                    queues = handoff
+                        .posted
+                        .wait(queues)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            };
+            let Some(frame) = frame else {
+                break;
+            };
+            let key = if frame.again {
+                KEY_FOR_RENDERER
+            } else {
+                KEY_FOR_ENCODER
+            };
+            let result = self.encode(frame.index, key, frame.pts).and_then(|()| {
+                if self.pending.len() >= OUTPUT_DELAY {
+                    let encoded = self.collect()?;
+                    let _ = packets.send(Ok(encoded));
                 }
                 Ok(())
             });
+            {
+                let mut queues = handoff
+                    .queues
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if frame.count > 1 && !queues.stopping {
+                    queues.queued.push_front(QueuedFrame {
+                        index: frame.index,
+                        pts: frame.pts + interval,
+                        count: frame.count - 1,
+                        again: true,
+                    });
+                } else {
+                    queues.avail.push_back(frame.index);
+                }
+            }
             if let Err(error) = result {
                 tracing::error!(%error, "NVENC could not encode a frame");
                 let _ = packets.send(Err(error));
@@ -573,14 +713,17 @@ impl Session {
         }
     }
 
-    fn encode(&mut self, slot: usize, pts: i64) -> Result<(), NativeNvencError> {
+    fn encode(&mut self, index: usize, key: u64, pts: i64) -> Result<(), NativeNvencError> {
         let started = std::time::Instant::now();
-        let input = &self.inputs[slot];
+        let buffer = self.next_buffer;
+        self.next_buffer = (self.next_buffer + 1) % NVENC_BUFFERS;
+        let shared = &self.shared[index];
+        let input = &self.inputs[buffer];
         unsafe {
-            input.mutex.AcquireSync(KEY_FOR_ENCODER, u32::MAX)?;
-            slow_step("taking a frame from the converter", started);
-            self.context.CopyResource(&input.texture, &input.shared);
-            input.mutex.ReleaseSync(KEY_FOR_CONVERTER)?;
+            shared.mutex.AcquireSync(key, INFINITE)?;
+            slow_step("taking a frame from the renderer", started);
+            self.context.CopyResource(&input.texture, &shared.texture);
+            shared.mutex.ReleaseSync(KEY_FOR_RENDERER)?;
         }
         let mut map = NV_ENC_MAP_INPUT_RESOURCE {
             version: version(4),
@@ -614,7 +757,7 @@ impl Session {
             return check("nvEncEncodePicture", status);
         }
         self.pending.push_back(Pending {
-            slot,
+            buffer,
             mapped: map.mappedResource,
             pts,
         });
@@ -623,7 +766,7 @@ impl Session {
 
     fn collect(&mut self) -> Result<EncodedFrame, NativeNvencError> {
         let pending = self.pending.pop_front().ok_or(NativeNvencError::Stopped)?;
-        let input = &self.inputs[pending.slot];
+        let input = &self.inputs[pending.buffer];
         let mut lock = NV_ENC_LOCK_BITSTREAM {
             version: version(1) | (1 << 31),
             outputBitstream: input.bitstream,

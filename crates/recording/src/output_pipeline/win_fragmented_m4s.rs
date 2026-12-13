@@ -32,7 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tracing::*;
-use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, ID3D11DeviceContext, ID3D11Texture2D,
+};
 
 const DEFAULT_MUXER_BUFFER_SIZE: usize = 240;
 
@@ -604,6 +607,8 @@ impl WindowsFragmentedM4SMuxer {
                     info!(fps = video_config.fps(), "Sending frames to the encoder on a fixed clock");
                 }
                 let mut last_ffmpeg_frame: Option<ffmpeg::frame::Video> = None;
+                let mut latest_frame: Option<screen_capture::ScreenFrame> = None;
+                let mut canvas: Option<Canvas> = None;
                 let mut first_timestamp: Option<Duration> = None;
 
                 let mut slow_convert_count = 0u32;
@@ -705,12 +710,97 @@ impl WindowsFragmentedM4SMuxer {
                             accounting.record_encoded(false, false, None);
                         }
                     }
+                    let native = encoder_clone
+                        .lock()
+                        .is_ok_and(|encoder| encoder.is_native_nvenc());
+                    if native {
+                        let (timestamp, repeat) = match paced {
+                            Paced::Frame(frame, ts) => {
+                                latest_frame = Some(frame);
+                                (ts, false)
+                            }
+                            Paced::Repeat(ts) => (ts, true),
+                            Paced::End => break,
+                        };
+                        let Some(frame) = &latest_frame else {
+                            continue;
+                        };
+                        let now = std::time::Instant::now();
+                        let canvas = match Canvas::draw(&mut canvas, frame) {
+                            Ok(canvas) => canvas,
+                            Err(error) => {
+                                warn!(%error, "Could not copy the captured frame onto the canvas");
+                                continue;
+                            }
+                        };
+                        if let Some(baker) = baker.as_mut() {
+                            paint_overlays_on_gpu(
+                                baker,
+                                &mut layer_painter,
+                                &canvas.texture,
+                                canvas.size,
+                                now,
+                            );
+                        }
+                        let normalized_ts = normalize_timestamp(timestamp, &mut first_timestamp);
+                        let encode_start = std::time::Instant::now();
+                        let Ok(mut enc) = encoder_clone.lock() else {
+                            return Err(anyhow!(
+                                "Encoder mutex poisoned - all subsequent frames would be lost"
+                            ));
+                        };
+                        let result = enc.queue_texture(&canvas.texture, normalized_ts);
+                        let fresh = matches!(
+                            result,
+                            Ok(frameever_enc_ffmpeg::nvenc::Queued::Encoded)
+                        );
+                        let encoded = report_encode_result(
+                            &mut enc,
+                            result.map(|_| ()),
+                            &encode_failures,
+                            &encode_drops,
+                            &health_tx,
+                            "screen",
+                        );
+                        if let Some(accounting) = &frame_accounting {
+                            accounting.record_encoded(
+                                repeat || !fresh,
+                                encoded,
+                                Some(enc.packets_written()),
+                            );
+                        }
+                        drop(enc);
+                        if repeat {
+                            duplicated_frames += 1;
+                        }
+                        if encoded {
+                            total_frames += 1;
+                        }
+                        let encode_ms = encode_start.elapsed().as_millis();
+                        if encode_ms > SLOW_THRESHOLD_MS {
+                            slow_encode_count += 1;
+                            if slow_encode_count <= 5 || slow_encode_count.is_multiple_of(100) {
+                                debug!(
+                                    elapsed_ms = encode_ms,
+                                    count = slow_encode_count,
+                                    "Rendering and handing one frame to NVENC was slow"
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     let (ffmpeg_frame, timestamp, repeat) = match paced
                     {
                         Paced::Frame(frame, ts) => {
                             let gpu_start = std::time::Instant::now();
                             let painted_on_gpu = baker.as_mut().is_none_or(|baker| {
-                                paint_overlays_on_gpu(baker, &mut layer_painter, &frame, gpu_start)
+                                paint_overlays_on_gpu(
+                                    baker,
+                                    &mut layer_painter,
+                                    frame.texture(),
+                                    (frame.width(), frame.height()),
+                                    gpu_start,
+                                )
                             });
                             let converted = encoder_frame(&encoder_clone, &frame, painted_on_gpu);
                             let gpu_ms = gpu_start.elapsed().as_millis();
@@ -889,11 +979,10 @@ impl WindowsFragmentedM4SMuxer {
 fn paint_overlays_on_gpu(
     baker: &mut crate::frame_overlays::FrameBaker,
     painter: &mut Option<scap_direct3d::LayerPainter>,
-    frame: &screen_capture::ScreenFrame,
+    texture: &ID3D11Texture2D,
+    size: (u32, u32),
     now: std::time::Instant,
 ) -> bool {
-    let size = (frame.width(), frame.height());
-    let texture = frame.texture();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { texture.GetDesc(&mut desc) };
     if (desc.Width, desc.Height) != size || desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32 == 0
@@ -925,6 +1014,63 @@ fn paint_overlays_on_gpu(
             .inspect_err(|error| warn!(%error, "Drawing overlays on the GPU failed"))
             .is_ok()
     })
+}
+
+struct Canvas {
+    texture: ID3D11Texture2D,
+    context: ID3D11DeviceContext,
+    size: (u32, u32),
+}
+
+impl Canvas {
+    fn draw<'a>(
+        canvas: &'a mut Option<Canvas>,
+        frame: &screen_capture::ScreenFrame,
+    ) -> windows::core::Result<&'a Canvas> {
+        let source = frame.texture();
+        let size = (frame.width(), frame.height());
+        if canvas.as_ref().is_none_or(|canvas| canvas.size != size) {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            unsafe { source.GetDesc(&mut desc) };
+            desc.Width = size.0;
+            desc.Height = size.1;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+            desc.CPUAccessFlags = 0;
+            desc.MiscFlags = 0;
+            let device = unsafe { source.GetDevice() }?;
+            let mut texture = None;
+            unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
+            *canvas = Some(Canvas {
+                texture: texture.ok_or_else(windows::core::Error::from_thread)?,
+                context: unsafe { device.GetImmediateContext() }?,
+                size,
+            });
+        }
+        let canvas = canvas.as_ref().ok_or_else(windows::core::Error::from_thread)?;
+        unsafe {
+            canvas.context.CopySubresourceRegion(
+                &canvas.texture,
+                0,
+                0,
+                0,
+                0,
+                source,
+                0,
+                Some(&D3D11_BOX {
+                    left: 0,
+                    top: 0,
+                    front: 0,
+                    right: size.0,
+                    bottom: size.1,
+                    back: 1,
+                }),
+            );
+        }
+        Ok(canvas)
+    }
 }
 
 fn encoder_frame(

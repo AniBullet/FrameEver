@@ -9,7 +9,7 @@ pub mod isolated_self_test;
 #[cfg(windows)]
 mod nv12_shader;
 #[cfg(windows)]
-pub(crate) mod nvenc;
+pub mod nvenc;
 pub mod prores;
 #[cfg(windows)]
 pub mod retired_encoder;
