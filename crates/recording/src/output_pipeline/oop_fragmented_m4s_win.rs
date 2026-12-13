@@ -13,8 +13,8 @@ use crate::{
 };
 use anyhow::{Context, anyhow};
 use frameever_enc_ffmpeg::fragment_manifest::FragmentManifestTracker;
-use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
-use frameever_enc_ffmpeg::h264_packet::EncodePacketError;
+use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264EncoderError, H264Preset};
+use frameever_enc_ffmpeg::h264_packet::{EncodePacketError, EncodedPacket, H264PacketEncoder};
 use frameever_enc_ffmpeg::segmented_stream::{DiskSpaceCallback, SegmentCompletedEvent};
 use frameever_media_info::{AudioInfo, VideoInfo};
 use std::{
@@ -300,6 +300,7 @@ impl WindowsOOPFragmentedM4SMuxer {
                     }
                 }
 
+                let readback_builder = builder.clone();
                 let zero_copy = zero_copy_device.and_then(|device| {
                     builder
                         .clone()
@@ -485,7 +486,14 @@ impl WindowsOOPFragmentedM4SMuxer {
                     let (ffmpeg_frame, timestamp) = match pacer.next(&video_rx, &pause_flag) {
                         Paced::Frame(frame, ts) => {
                             last_timestamp = Some(ts);
-                            match encoder_frame(&encoder, &frame) {
+                            match encoder_frame(
+                                &mut encoder,
+                                frame.texture(),
+                                (frame.width(), frame.height()),
+                                || Ok(frame.as_ffmpeg()?),
+                                || readback_builder.clone().build_standalone(),
+                                |pkt| dispatch_packet(&mut subprocess, pkt),
+                            ) {
                                 Ok(f) => {
                                     last_ffmpeg_frame = Some(reference_video_frame(&f));
                                     (Some(f), ts)
@@ -511,7 +519,14 @@ impl WindowsOOPFragmentedM4SMuxer {
                             loop {
                                 match video_rx.recv_timeout(Duration::from_millis(10)) {
                                     Ok(Some((frame, ts))) => {
-                                        if let Ok(f) = encoder_frame(&encoder, &frame) {
+                                        if let Ok(f) = encoder_frame(
+                                            &mut encoder,
+                                            frame.texture(),
+                                            (frame.width(), frame.height()),
+                                            || Ok(frame.as_ffmpeg()?),
+                                            || readback_builder.clone().build_standalone(),
+                                            |pkt| dispatch_packet(&mut subprocess, pkt),
+                                        ) {
                                             let normalized_ts = normalize_timestamp(
                                                 ts,
                                                 &mut first_timestamp,
@@ -721,18 +736,27 @@ impl AudioMuxer for WindowsOOPFragmentedM4SMuxer {
 }
 
 fn encoder_frame(
-    encoder: &frameever_enc_ffmpeg::h264_packet::H264PacketEncoder,
-    frame: &screen_capture::ScreenFrame,
+    encoder: &mut H264PacketEncoder,
+    texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    (width, height): (u32, u32),
+    read_back: impl FnOnce() -> anyhow::Result<ffmpeg::frame::Video>,
+    readback_encoder: impl FnOnce() -> Result<H264PacketEncoder, H264EncoderError>,
+    on_packet: impl FnMut(EncodedPacket) -> Result<(), EncodePacketError>,
 ) -> anyhow::Result<ffmpeg::frame::Video> {
     if encoder.is_d3d11_hw_input() {
-        match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
+        match encoder.d3d11_frame(texture, width, height) {
             Ok(hw_frame) => return Ok(hw_frame),
             Err(error) => {
-                trace!(%error, "Windows OOP frame took the readback path")
+                warn!(%error, "Windows OOP leaves the zero-copy path and reads frames back to the CPU");
+                if let Err(error) = encoder.flush(on_packet) {
+                    warn!(?error, "Windows OOP could not flush the zero-copy encoder");
+                }
+                *encoder = readback_encoder()
+                    .map_err(|error| anyhow!("Failed to open the readback encoder: {error:?}"))?;
             }
         }
     }
-    Ok(frame.as_ffmpeg()?)
+    read_back()
 }
 
 #[cfg(test)]
@@ -757,5 +781,89 @@ mod tests {
         drop(retained);
 
         assert_eq!(replay.data(0)[0], 84);
+    }
+
+    fn texture_on(
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        width: u32,
+        height: u32,
+    ) -> windows::Win32::Graphics::Direct3D11::ID3D11Texture2D {
+        use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut texture = None;
+        unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }.unwrap();
+        texture.unwrap()
+    }
+
+    #[test]
+    fn frames_from_a_recreated_capture_device_switch_the_encoder_to_readback_and_keep_encoding() {
+        use frameever_enc_ffmpeg::h264::{H264EncoderBuilder, H264Preset};
+        use frameever_media_info::VideoInfo;
+        use std::time::Duration;
+
+        ffmpeg::init().unwrap();
+        let (width, height) = (256, 128);
+        let builder = H264EncoderBuilder::new(VideoInfo::from_raw_ffmpeg(
+            ffmpeg::format::Pixel::BGRA,
+            width,
+            height,
+            30,
+        ))
+        .with_preset(H264Preset::Ultrafast);
+        let old_device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let mut encoder = match builder.clone().build_standalone_d3d11_hw_input(&old_device) {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                eprintln!("skipped: no NVENC zero-copy input on this machine ({error})");
+                return;
+            }
+        };
+        let new_device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = texture_on(&new_device, width, height);
+
+        let mut packets = 0;
+        for index in 0..10u64 {
+            let frame = super::encoder_frame(
+                &mut encoder,
+                &texture,
+                (width, height),
+                || Ok(ffmpeg::frame::Video::new(ffmpeg::format::Pixel::BGRA, width, height)),
+                || builder.clone().build_standalone(),
+                |_| {
+                    packets += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            encoder
+                .encode_frame(frame, Duration::from_millis(index * 33), |_| {
+                    packets += 1;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        encoder
+            .flush(|_| {
+                packets += 1;
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(!encoder.is_d3d11_hw_input());
+        assert!(packets > 0);
     }
 }

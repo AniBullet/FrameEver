@@ -155,38 +155,59 @@ struct PooledStagingTexture {
     height: u32,
 }
 
+const MAX_FRAMES_WAITING_FOR_THE_ENCODER: usize = 16;
+
 struct RecyclePool<T> {
-    free: Mutex<Vec<T>>,
+    state: Mutex<RecycleState<T>>,
+    limit: usize,
 }
 
-impl<T> Default for RecyclePool<T> {
-    fn default() -> Self {
-        Self {
-            free: Mutex::new(Vec::new()),
-        }
-    }
+struct RecycleState<T> {
+    free: Vec<T>,
+    live: usize,
 }
 
 impl<T> RecyclePool<T> {
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(RecycleState {
+                free: Vec::new(),
+                live: 0,
+            }),
+            limit,
+        }
+    }
+
     fn take_where<E>(
         &self,
         keep: impl Fn(&T) -> bool,
         create: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(item) = free.pop() {
+    ) -> Result<Option<T>, E> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while let Some(item) = state.free.pop() {
             if keep(&item) {
-                return Ok(item);
+                return Ok(Some(item));
             }
+            state.live -= 1;
         }
-        drop(free);
-        create()
+        if state.live >= self.limit {
+            return Ok(None);
+        }
+        state.live += 1;
+        drop(state);
+        create().map(Some).inspect_err(|_| {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .live -= 1;
+        })
     }
 
     fn give(&self, item: T) {
-        self.free
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .free
             .push(item);
     }
 }
@@ -591,7 +612,9 @@ impl Capturer {
         }
 
         let crop_data = settings.crop;
-        let copy_pool = Arc::new(RecyclePool::<ID3D11Texture2D>::default());
+        let copy_pool = Arc::new(RecyclePool::<ID3D11Texture2D>::with_limit(
+            MAX_FRAMES_WAITING_FOR_THE_ENCODER,
+        ));
         let create_copy_texture = {
             let d3d_device = d3d_device.clone();
             let pixel_format = settings.pixel_format;
@@ -618,10 +641,15 @@ impl Capturer {
             }
         };
         if let Some(crop) = crop_data {
-            copy_pool.give(
-                create_copy_texture(crop.right - crop.left, crop.bottom - crop.top)
-                    .map_err(NewCapturerError::CropTexture)?,
-            );
+            if let Some(texture) = copy_pool
+                .take_where(
+                    |_| true,
+                    || create_copy_texture(crop.right - crop.left, crop.bottom - crop.top),
+                )
+                .map_err(NewCapturerError::CropTexture)?
+            {
+                copy_pool.give(texture);
+            }
         }
 
         let frame_arrived_token = frame_pool
@@ -672,10 +700,14 @@ impl Capturer {
                             return Ok(());
                         }
 
-                        let texture = copy_pool.take_where(
+                        let Some(texture) = copy_pool.take_where(
                             |t| texture_size(t) == (width, height),
                             || create_copy_texture(width, height),
-                        )?;
+                        )?
+                        else {
+                            let _ = frame.Close();
+                            return Ok(());
+                        };
                         unsafe {
                             d3d_context.CopySubresourceRegion(
                                 &texture,
@@ -876,6 +908,7 @@ fn copy_region(
     (content_width, content_height): (u32, u32),
     (surface_width, surface_height): (u32, u32),
 ) -> D3D11_BOX {
+    let even = |length: u32| length - length % 2;
     let (left, top, right, bottom) = match crop {
         Some(crop) => (
             crop.left.min(surface_width),
@@ -886,16 +919,15 @@ fn copy_region(
         None => (
             0,
             0,
-            content_width.min(surface_width),
-            content_height.min(surface_height),
+            even(content_width.min(surface_width)),
+            even(content_height.min(surface_height)),
         ),
     };
-    let even = |length: u32| length - length % 2;
     D3D11_BOX {
         left,
         top,
-        right: left + even(right.saturating_sub(left)),
-        bottom: top + even(bottom.saturating_sub(top)),
+        right: right.max(left),
+        bottom: bottom.max(top),
         front: 0,
         back: 1,
     }
@@ -1005,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn an_odd_crop_is_trimmed_to_an_even_size() {
+    fn a_cross_display_piece_with_an_odd_width_is_copied_whole_so_the_seam_has_no_gap() {
         let crop = D3D11_BOX {
             left: 11,
             top: 7,
@@ -1016,7 +1048,7 @@ mod tests {
         };
         assert_eq!(
             size(copy_region(Some(crop), (3440, 1440), (3440, 1440))),
-            (500, 300)
+            (501, 301)
         );
     }
 
@@ -1030,20 +1062,54 @@ mod tests {
 
     #[test]
     fn a_held_item_is_never_handed_out_again() {
-        let pool = RecyclePool::<u32>::default();
+        let pool = RecyclePool::<u32>::with_limit(4);
         let mut next = 0;
         let mut create = || -> Result<u32, ()> {
             next += 1;
             Ok(next)
         };
 
-        let first = pool.take_where(|_| true, &mut create).unwrap();
-        let second = pool.take_where(|_| true, &mut create).unwrap();
+        let first = pool.take_where(|_| true, &mut create).unwrap().unwrap();
+        let second = pool.take_where(|_| true, &mut create).unwrap().unwrap();
         assert_ne!(first, second);
 
         pool.give(first);
-        let third = pool.take_where(|_| true, &mut create).unwrap();
+        let third = pool.take_where(|_| true, &mut create).unwrap().unwrap();
         assert_eq!(third, first);
         assert_ne!(third, second);
+    }
+
+    #[test]
+    fn when_the_encoder_falls_behind_no_more_copies_are_made_than_the_limit() {
+        let pool = RecyclePool::<u32>::with_limit(3);
+        let mut next = 0;
+        let mut create = || -> Result<u32, ()> {
+            next += 1;
+            Ok(next)
+        };
+
+        let held: Vec<_> = (0..3)
+            .map(|_| pool.take_where(|_| true, &mut create).unwrap().unwrap())
+            .collect();
+        assert_eq!(pool.take_where(|_| true, &mut create), Ok(None));
+
+        pool.give(held[0]);
+        assert_eq!(pool.take_where(|_| true, &mut create), Ok(Some(held[0])));
+        assert_eq!(next, 3);
+    }
+
+    #[test]
+    fn a_copy_of_an_old_size_frees_its_place_under_the_limit() {
+        let pool = RecyclePool::<u32>::with_limit(1);
+        let mut next = 0;
+        let mut create = || -> Result<u32, ()> {
+            next += 1;
+            Ok(next)
+        };
+
+        let old = pool.take_where(|_| true, &mut create).unwrap().unwrap();
+        pool.give(old);
+        let resized = pool.take_where(|item| *item != old, &mut create).unwrap();
+        assert_eq!(resized, Some(2));
     }
 }
