@@ -6,6 +6,8 @@ pub mod h264_packet;
 pub mod hardware_crash;
 pub mod hevc;
 pub mod isolated_self_test;
+#[cfg(windows)]
+mod nv12_shader;
 pub mod prores;
 #[cfg(windows)]
 pub mod retired_encoder;

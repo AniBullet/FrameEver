@@ -276,6 +276,8 @@ pub struct D3D11HwFrames {
     device_ctx: *mut AVBufferRef,
     frames_ctx: *mut AVBufferRef,
     converter: Mutex<Nv12Converter>,
+    shader: Option<Mutex<super::nv12_shader::ShaderNv12>>,
+    shaded_frames: std::sync::atomic::AtomicU64,
     input_size: (u32, u32),
     input_format: DXGI_FORMAT,
 }
@@ -298,6 +300,12 @@ impl D3D11HwFrames {
         }
         let converter = Nv12Converter::new(device, input_format, input_size, output_size, fps)
             .map_err(D3D11HwError::VideoProcessor)?;
+        let shader = super::nv12_shader::ShaderNv12::new(device, output_size)
+            .inspect_err(|error| {
+                tracing::warn!(%error, "NV12 shader unavailable, converting with the video processor")
+            })
+            .ok()
+            .map(Mutex::new);
         let frames = unsafe {
             let mut device_ctx = av_hwdevice_ctx_alloc(AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA);
             if device_ctx.is_null() {
@@ -337,12 +345,22 @@ impl D3D11HwFrames {
                 device_ctx,
                 frames_ctx,
                 converter: Mutex::new(converter),
+                shader,
+                shaded_frames: Default::default(),
                 input_size,
                 input_format,
             }
         };
         frames.encode_source(None)?;
         Ok(frames)
+    }
+
+    fn converter_context(&self) -> ID3D11DeviceContext {
+        self.converter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .context
+            .clone()
     }
 
     pub(crate) unsafe fn attach_to_encoder(&self, encoder_ctx: *mut AVCodecContext) {
@@ -436,11 +454,26 @@ impl D3D11HwFrames {
         let Some(surface) = (unsafe { ID3D11Texture2D::from_raw_borrowed(&surface) }) else {
             return Err(D3D11HwError::NoSurface(-1));
         };
-        self.converter
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .convert(source, surface, index)
-            .map_err(D3D11HwError::VideoProcessor)?;
+        let shaded = match (&source, &self.shader) {
+            (Some(Source::Texture(texture, area)), Some(shader)) => shader
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .convert(texture, *area, surface, index)
+                .inspect_err(|error| tracing::warn!(%error, "NV12 shader conversion failed"))
+                .is_ok(),
+            _ => false,
+        };
+        if shaded {
+            self.shaded_frames
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            unsafe { self.converter_context().Flush() };
+        } else {
+            self.converter
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .convert(source, surface, index)
+                .map_err(D3D11HwError::VideoProcessor)?;
+        }
         let total_ms = started.elapsed().as_millis();
         if total_ms > 20 {
             tracing::debug!(
@@ -706,6 +739,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_capture_texture_is_converted_to_nv12_by_our_own_shader_like_obs_and_keeps_its_colours() {
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = bars_texture(&device);
+        let frames = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH, HEIGHT),
+            (WIDTH, HEIGHT),
+            30,
+        )
+        .unwrap();
+        let hw_frame = frames.frame_from_texture(&texture, WIDTH, HEIGHT).unwrap();
+        assert_eq!(
+            frames
+                .shaded_frames
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        let rgb = super::download(&hw_frame, format::Pixel::RGB24, (WIDTH, HEIGHT)).unwrap();
+        assert_bars(&rgb);
     }
 
     #[test]

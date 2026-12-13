@@ -4,6 +4,7 @@ mod bridge;
 mod cursor;
 mod duplication;
 
+pub use cursor::LayerPainter;
 pub use duplication::DuplicationCapturer;
 mod windows_version;
 

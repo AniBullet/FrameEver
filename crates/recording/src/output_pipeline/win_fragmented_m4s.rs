@@ -32,6 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tracing::*;
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC};
 
 const DEFAULT_MUXER_BUFFER_SIZE: usize = 240;
 
@@ -578,6 +579,7 @@ impl WindowsFragmentedM4SMuxer {
         let stop_cut = self.stop_cut.clone();
         let frame_accounting = self.frame_accounting.clone();
         let mut baker = std::mem::take(&mut self.overlays).baker();
+        let mut layer_painter: Option<scap_direct3d::LayerPainter> = None;
         if let Some(baker) = &mut baker {
             baker.expect_frames_of((video_config.width, video_config.height));
         }
@@ -691,14 +693,17 @@ impl WindowsFragmentedM4SMuxer {
                     {
                         Paced::Frame(frame, ts) => {
                             let gpu_start = std::time::Instant::now();
-                            let converted = encoder_frame(&encoder_clone, &frame, baker.is_none());
+                            let painted_on_gpu = baker.as_mut().is_none_or(|baker| {
+                                paint_overlays_on_gpu(baker, &mut layer_painter, &frame, gpu_start)
+                            });
+                            let converted = encoder_frame(&encoder_clone, &frame, painted_on_gpu);
                             let gpu_ms = gpu_start.elapsed().as_millis();
                             if gpu_ms > 20 {
                                 debug!(gpu_ms, "Zero-copy conversion of one captured frame was slow");
                             }
                             match converted {
                                 Ok(mut f) => {
-                                    if let Some(baker) = &mut baker {
+                                    if let Some(baker) = baker.as_mut().filter(|_| !painted_on_gpu) {
                                         baker.captured(&mut f, std::time::Instant::now());
                                     }
                                     last_ffmpeg_frame = Some(reference_video_frame(&f));
@@ -863,6 +868,47 @@ impl WindowsFragmentedM4SMuxer {
 
         Ok(())
     }
+}
+
+fn paint_overlays_on_gpu(
+    baker: &mut crate::frame_overlays::FrameBaker,
+    painter: &mut Option<scap_direct3d::LayerPainter>,
+    frame: &screen_capture::ScreenFrame,
+    now: std::time::Instant,
+) -> bool {
+    let size = (frame.width(), frame.height());
+    if baker.needs_pixels(now, size) {
+        return false;
+    }
+    let texture = frame.texture();
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { texture.GetDesc(&mut desc) };
+    if (desc.Width, desc.Height) != size || desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32 == 0
+    {
+        return false;
+    }
+    if painter.is_none() {
+        *painter = unsafe { texture.GetDevice() }
+            .and_then(|device| scap_direct3d::LayerPainter::new(&device))
+            .inspect_err(|error| warn!(%error, "Overlays cannot be drawn on the GPU"))
+            .ok();
+    }
+    let Some(painter) = painter else {
+        return false;
+    };
+    let Some(((left, top), (width, height), picture)) = baker.input_layer(size) else {
+        return true;
+    };
+    painter
+        .paint(
+            texture,
+            size,
+            (left as u32, top as u32),
+            (width as u32, height as u32),
+            picture,
+        )
+        .inspect_err(|error| warn!(%error, "Drawing the input display on the GPU failed"))
+        .is_ok()
 }
 
 fn encoder_frame(

@@ -57,6 +57,13 @@ pub(crate) struct CursorPainter {
 
 impl CursorPainter {
     pub(crate) fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
+        Self::with_blend(device, D3D11_BLEND_SRC_ALPHA)
+    }
+
+    fn with_blend(
+        device: &ID3D11Device,
+        source_blend: windows::Win32::Graphics::Direct3D11::D3D11_BLEND,
+    ) -> windows::core::Result<Self> {
         let context = unsafe { device.GetImmediateContext() }?;
         let vertex_code = compile(c"vs_main", c"vs_5_0")?;
         let pixel_code = compile(c"ps_main", c"ps_5_0")?;
@@ -83,7 +90,7 @@ impl CursorPainter {
             let mut blend_desc = D3D11_BLEND_DESC::default();
             blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                 BlendEnable: true.into(),
-                SrcBlend: D3D11_BLEND_SRC_ALPHA,
+                SrcBlend: source_blend,
                 DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
                 BlendOp: D3D11_BLEND_OP_ADD,
                 SrcBlendAlpha: D3D11_BLEND_ONE,
@@ -192,10 +199,25 @@ impl CursorPainter {
         let Some(shape) = self.shape.as_ref().filter(|_| self.visible) else {
             return Ok(());
         };
-        let x = self.position.0 - left as i32;
-        let y = self.position.1 - top as i32;
-        if x + shape.width as i32 <= 0
-            || y + shape.height as i32 <= 0
+        self.draw(
+            target,
+            (width, height),
+            (self.position.0 - left as i32, self.position.1 - top as i32),
+            (shape.width, shape.height),
+            &shape.view,
+        )
+    }
+
+    fn draw(
+        &self,
+        target: &ID3D11Texture2D,
+        (width, height): (u32, u32),
+        (x, y): (i32, i32),
+        (shape_width, shape_height): (u32, u32),
+        view: &ID3D11ShaderResourceView,
+    ) -> windows::core::Result<()> {
+        if x + shape_width as i32 <= 0
+            || y + shape_height as i32 <= 0
             || x >= width as i32
             || y >= height as i32
         {
@@ -206,8 +228,8 @@ impl CursorPainter {
         let rect = [
             to_x(x),
             to_y(y),
-            to_x(x + shape.width as i32),
-            to_y(y + shape.height as i32),
+            to_x(x + shape_width as i32),
+            to_y(y + shape_height as i32),
         ];
         let mut target_view = None;
         unsafe {
@@ -234,7 +256,7 @@ impl CursorPainter {
                 .VSSetConstantBuffers(0, Some(&[Some(self.rect.clone())]));
             self.context.PSSetShader(&self.pixel, None);
             self.context
-                .PSSetShaderResources(0, Some(&[Some(shape.view.clone())]));
+                .PSSetShaderResources(0, Some(&[Some(view.clone())]));
             self.context
                 .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             self.context.Draw(4, 0);
@@ -242,6 +264,83 @@ impl CursorPainter {
             self.context.PSSetShaderResources(0, Some(&[None]));
         }
         Ok(())
+    }
+}
+
+pub struct LayerPainter {
+    quad: CursorPainter,
+    layer: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
+}
+
+unsafe impl Send for LayerPainter {}
+
+impl LayerPainter {
+    pub fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
+        Ok(Self {
+            quad: CursorPainter::with_blend(device, D3D11_BLEND_ONE)?,
+            layer: None,
+        })
+    }
+
+    pub fn paint(
+        &mut self,
+        target: &ID3D11Texture2D,
+        target_size: (u32, u32),
+        (x, y): (u32, u32),
+        (width, height): (u32, u32),
+        premultiplied_rgba: &[u8],
+    ) -> windows::core::Result<()> {
+        if width == 0 || height == 0 || premultiplied_rgba.len() < (width * height * 4) as usize {
+            return Ok(());
+        }
+        if !matches!(&self.layer, Some((_, _, w, h)) if (*w, *h) == (width, height)) {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            };
+            let mut texture: Option<ID3D11Texture2D> = None;
+            let mut view = None;
+            unsafe {
+                self.quad
+                    .device
+                    .CreateTexture2D(&desc, None, Some(&mut texture))?;
+                let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+                self.quad
+                    .device
+                    .CreateShaderResourceView(&texture, None, Some(&mut view))?;
+                self.layer = Some((
+                    texture,
+                    view.ok_or_else(windows::core::Error::from_thread)?,
+                    width,
+                    height,
+                ));
+            }
+        }
+        let Some((texture, view, _, _)) = &self.layer else {
+            return Ok(());
+        };
+        unsafe {
+            self.quad.context.UpdateSubresource(
+                texture,
+                0,
+                None,
+                premultiplied_rgba.as_ptr().cast(),
+                width * 4,
+                0,
+            );
+        }
+        self.quad
+            .draw(target, target_size, (x as i32, y as i32), (width, height), view)
     }
 }
 
@@ -433,6 +532,42 @@ mod tests {
         assert_eq!(at(4, 2), &[255, 0, 0, 255]);
         assert_eq!(at(2, 1), &[0, 0, 0, 255]);
         assert_eq!(at(5, 3), &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_premultiplied_overlay_layer_is_blended_onto_the_frame_where_it_belongs() {
+        let mut device = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let device = device.unwrap();
+        let mut painter = LayerPainter::new(&device).unwrap();
+        let frame = texture(&device, 8, D3D11_BIND_RENDER_TARGET.0 as u32, Some([0, 0, 200, 255]));
+        let layer = [
+            255, 0, 0, 255, 0, 0, 0, 0, //
+            0, 128, 0, 128, 255, 255, 255, 255,
+        ];
+        painter.paint(&frame, (8, 8), (2, 3), (2, 2), &layer).unwrap();
+        let pixels = read(&device, &frame, 8);
+        let at = |x: usize, y: usize| pixels[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
+        assert_eq!(at(2, 3), [255, 0, 0, 255]);
+        assert_eq!(at(3, 3), [0, 0, 200, 255]);
+        let half = at(2, 4);
+        assert!(half[0] == 0 && half[1].abs_diff(128) <= 1 && half[2].abs_diff(100) <= 1, "{half:?}");
+        assert_eq!(at(3, 4), [255, 255, 255, 255]);
+        assert_eq!(at(1, 3), [0, 0, 200, 255]);
+        assert_eq!(at(4, 4), [0, 0, 200, 255]);
     }
 
     #[test]

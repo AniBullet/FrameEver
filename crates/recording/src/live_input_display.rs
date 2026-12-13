@@ -676,6 +676,27 @@ impl Painter {
             })
     }
 
+    pub(crate) fn layer(&mut self) -> Option<((usize, usize), (usize, usize), &[u8])> {
+        let state = self.display.state();
+        let settings = &self.display.0.settings;
+        if let Some(stale) = self
+            .prepared
+            .as_ref()
+            .filter(|prepared| !prepared.shows(settings, state.controller))
+        {
+            self.prepared = Prepared::new(settings, state.controller, stale.frame);
+        }
+        let prepared = self.prepared.as_mut()?;
+        prepared.show(state);
+        self.drawn = true;
+        let rect = prepared.rect;
+        Some((
+            (rect.left, rect.top),
+            (rect.width, rect.height),
+            &prepared.picture,
+        ))
+    }
+
     pub(crate) fn paint(&mut self, pixels: &mut [u8], stride: usize, order: ChannelOrder) {
         let state = self.display.state();
         let settings = &self.display.0.settings;

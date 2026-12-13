@@ -101,6 +101,23 @@ impl FrameBaker {
             .unwrap_or_default()
     }
 
+    pub fn needs_pixels(&self, now: Instant, size: (u32, u32)) -> bool {
+        !self.discs(now, size).is_empty()
+    }
+
+    pub fn input_layer(
+        &mut self,
+        size: (u32, u32),
+    ) -> Option<((usize, usize), (usize, usize), &[u8])> {
+        let painter = self.input_display.as_mut()?;
+        painter.prepare(size);
+        if painter.bounds().is_none() {
+            painter.withdraw();
+            return None;
+        }
+        painter.layer()
+    }
+
     pub fn captured(&mut self, frame: &mut ffmpeg::frame::Video, now: Instant) {
         self.patches.clear();
         let discs = self.discs(now, (frame.width(), frame.height()));
@@ -113,6 +130,7 @@ impl FrameBaker {
         last: &ffmpeg::frame::Video,
         now: Instant,
     ) -> Option<ffmpeg::frame::Video> {
+        channel_order(last)?;
         let size = (last.width(), last.height());
         let discs = self.discs(now, size);
         let input_changed = self
