@@ -861,7 +861,7 @@ impl SpanDelivery {
         dest_x: u32,
         dest_y: u32,
     ) -> windows::core::Result<()> {
-        let capture_time = frame.inner().SystemRelativeTime()?.Duration;
+        let capture_time = frame.system_relative_time().Duration;
         self.compositor.place(
             frame.texture(),
             frame.width(),
@@ -1026,7 +1026,7 @@ fn create_d3d_capturer(
         move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
         move |frame| {
             let result = (|| {
-                let capture_time = frame.inner().SystemRelativeTime()?;
+                let capture_time = frame.system_relative_time();
                 if frame.width() == 0 || frame.height() == 0 {
                     return Err(windows::core::Error::new(
                         windows::Win32::Foundation::E_INVALIDARG,

@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+mod bridge;
 mod windows_version;
 
 pub use windows_version::WindowsVersion;
@@ -517,6 +518,7 @@ impl Capturer {
             return Err(NewCapturerError::UpdateIntervalNotSupported);
         }
 
+        let shares_consumer_device = d3d_device.is_some();
         let (d3d_device, is_using_warp) = if let Some(device) = d3d_device {
             (device, false)
         } else {
@@ -548,8 +550,22 @@ impl Capturer {
         let admit = Mutex::new(admit);
         let closed_callback = Mutex::new(closed_callback);
 
+        let bridge = shares_consumer_device
+            .then(|| bridge::Bridge::new(&d3d_device, settings.pixel_format))
+            .and_then(|bridge| {
+                bridge
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "Capturing on the consumer device; no separate capture device")
+                    })
+                    .ok()
+            });
+        let pool_device = bridge
+            .as_ref()
+            .map(|bridge| bridge.capture_device.clone())
+            .unwrap_or_else(|| d3d_device.clone());
+
         let direct3d_device = (|| {
-            let dxgi_device = d3d_device.cast::<IDXGIDevice>()?;
+            let dxgi_device = pool_device.cast::<IDXGIDevice>()?;
             let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }?;
             inspectable.cast::<IDirect3DDevice>()
         })()
@@ -630,6 +646,7 @@ impl Capturer {
                     let staging_pool = staging_pool.clone();
                     let callback_activity = callback_activity.clone();
                     let crop_pool = crop_pool.clone();
+                    let bridge = bridge.clone();
 
                     move |frame_pool, _| {
                         let _activity_guard = callback_activity.enter();
@@ -643,10 +660,9 @@ impl Capturer {
                         };
 
                         let frame = frame_pool.TryGetNextFrame()?;
+                        let time = frame.SystemRelativeTime()?;
 
-                        if let Ok(time) = frame.SystemRelativeTime()
-                            && !(admit.lock().unwrap_or_else(PoisonError::into_inner))(time)
-                        {
+                        if !(admit.lock().unwrap_or_else(PoisonError::into_inner))(time) {
                             return Ok(());
                         }
 
@@ -656,7 +672,34 @@ impl Capturer {
                         let dxgi_interface = surface.cast::<IDirect3DDxgiInterfaceAccess>()?;
                         let texture = unsafe { dxgi_interface.GetInterface::<ID3D11Texture2D>() }?;
 
-                        let frame = if let Some(crop) = crop_data {
+                        let frame = if let Some(bridge) = &bridge {
+                            let mut desc = D3D11_TEXTURE2D_DESC::default();
+                            unsafe { texture.GetDesc(&mut desc) };
+                            let region = crop_data.unwrap_or(D3D11_BOX {
+                                left: 0,
+                                top: 0,
+                                right: (size.Width.max(0) as u32).min(desc.Width),
+                                bottom: (size.Height.max(0) as u32).min(desc.Height),
+                                front: 0,
+                                back: 1,
+                            });
+                            let slot = bridge.hand_over(&texture, region)?;
+                            drop(frame);
+                            let consumer = slot.consumer.clone();
+                            let bridge = bridge.clone();
+                            Frame {
+                                width: region.right - region.left,
+                                height: region.bottom - region.top,
+                                pixel_format: settings.pixel_format,
+                                time,
+                                held: None,
+                                texture: consumer,
+                                d3d_context: d3d_context.clone(),
+                                d3d_device: d3d_device.clone(),
+                                staging_pool: staging_pool.clone(),
+                                recycle: Some(Box::new(move || bridge.give_back(slot))),
+                            }
+                        } else if let Some(crop) = crop_data {
                             let cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
                             unsafe {
                                 d3d_context.CopySubresourceRegion(
@@ -671,23 +714,27 @@ impl Capturer {
                                 );
                             }
 
+                            let crop_pool = crop_pool.clone();
+                            let returned = cropped_texture.clone();
                             Frame {
                                 width: crop.right - crop.left,
                                 height: crop.bottom - crop.top,
                                 pixel_format: settings.pixel_format,
-                                inner: frame,
+                                time,
+                                held: Some(frame),
                                 texture: cropped_texture,
                                 d3d_context: d3d_context.clone(),
                                 d3d_device: d3d_device.clone(),
                                 staging_pool: staging_pool.clone(),
-                                recycle: Some(crop_pool.clone()),
+                                recycle: Some(Box::new(move || crop_pool.give(returned))),
                             }
                         } else {
                             Frame {
                                 width: size.Width as u32,
                                 height: size.Height as u32,
                                 pixel_format: settings.pixel_format,
-                                inner: frame,
+                                time,
+                                held: Some(frame),
                                 texture,
                                 d3d_context: d3d_context.clone(),
                                 d3d_device: d3d_device.clone(),
@@ -789,19 +836,21 @@ pub struct Frame {
     width: u32,
     height: u32,
     pixel_format: PixelFormat,
-    inner: Direct3D11CaptureFrame,
+    time: TimeSpan,
+    held: Option<Direct3D11CaptureFrame>,
     texture: ID3D11Texture2D,
     d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
     staging_pool: Arc<StagingTexturePool>,
-    recycle: Option<Arc<RecyclePool<ID3D11Texture2D>>>,
+    recycle: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Drop for Frame {
     fn drop(&mut self) {
-        if let Some(pool) = self.recycle.take() {
-            pool.give(self.texture.clone());
+        if let Some(recycle) = self.recycle.take() {
+            recycle();
         }
+        self.held.take();
     }
 }
 
@@ -827,8 +876,8 @@ impl Frame {
         self.pixel_format
     }
 
-    pub fn inner(&self) -> &Direct3D11CaptureFrame {
-        &self.inner
+    pub fn system_relative_time(&self) -> TimeSpan {
+        self.time
     }
 
     pub fn texture(&self) -> &ID3D11Texture2D {
