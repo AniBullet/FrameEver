@@ -187,6 +187,21 @@ test("FFmpeg goes first on the path, keeping the host's own path key", () => {
 	assert.match(profile.FRAMEEVER_GPUI_STORAGE_DIR, /testdata[\\/]storage$/);
 });
 
+test("the dev app logs the recording pipeline unless RUST_LOG says otherwise", () => {
+	const profile = testProfileEnv({ PATH: "/bin" });
+	for (const crate of [
+		"frameever_recording=debug",
+		"frameever_enc_ffmpeg=debug",
+		"scap_direct3d=debug",
+	]) {
+		assert.ok(profile.RUST_LOG.split(",").includes(crate), crate);
+	}
+	assert.equal(
+		testProfileEnv({ PATH: "/bin", RUST_LOG: "trace" }).RUST_LOG,
+		"trace",
+	);
+});
+
 test("the newest .ever bundle is the test recording", () => {
 	const dir = mkdtempSync(path.join(tmpdir(), "fe-"));
 	assert.equal(firstRecording(path.join(dir, "missing")), null);

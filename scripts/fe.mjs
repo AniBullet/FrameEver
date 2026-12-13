@@ -160,12 +160,23 @@ export function withFfmpeg(env = process.env, platform = process.platform) {
 	return { ...withPath, DYLD_FALLBACK_LIBRARY_PATH: fallback };
 }
 
+const DEV_APP_LOG = [
+	"warn",
+	"frameever_gpui=info",
+	"frameever_recording=debug",
+	"frameever_enc_ffmpeg=debug",
+	"scap_direct3d=debug",
+	"wgpu_core=error",
+	"wgpu_hal=error",
+].join(",");
+
 export function testProfileEnv(env = process.env) {
 	return {
 		...withFfmpeg(env),
 		FRAMEEVER_GPUI_APP_DATA_DIR: path.join(testdataDir, "appdata"),
 		FRAMEEVER_GPUI_STORAGE_DIR: path.join(testdataDir, "storage"),
 		FRAMEEVER_GPUI_LOG_DIR: path.join(testdataDir, "logs"),
+		RUST_LOG: env.RUST_LOG ?? DEV_APP_LOG,
 	};
 }
 
