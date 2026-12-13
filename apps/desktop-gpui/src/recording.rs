@@ -2039,6 +2039,11 @@ async fn start_attempt(
     };
 
     let settings = crate::store::GeneralSettings::load();
+    frameever_recording::capture_engine::set(if settings.classic_capture {
+        frameever_recording::capture_engine::CaptureEngine::Classic
+    } else {
+        frameever_recording::capture_engine::CaptureEngine::Smooth
+    });
     let defaults = recording_defaults(&settings, config.mode);
     let instant_max_resolution = settings.instant_mode_max_resolution;
 

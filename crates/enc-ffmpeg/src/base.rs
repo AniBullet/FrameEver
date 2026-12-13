@@ -213,6 +213,37 @@ impl EncoderBase {
         encoder: &mut encoder::encoder::Encoder,
     ) -> Result<(), ffmpeg::Error> {
         while packet_available(encoder.receive_packet(&mut self.packet))? {
+            self.write_current(output, encoder)?;
+        }
+
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn write_encoded<S: PacketSink + ?Sized>(
+        &mut self,
+        encoded: Vec<crate::video::nvenc::EncodedFrame>,
+        output: &mut S,
+        encoder: &encoder::encoder::Encoder,
+    ) -> Result<(), ffmpeg::Error> {
+        for frame in encoded {
+            self.packet = Packet::copy(&frame.data);
+            self.packet.set_pts(Some(frame.pts));
+            self.packet.set_dts(Some(frame.pts));
+            if frame.keyframe {
+                self.packet.set_flags(ffmpeg::packet::Flags::KEY);
+            }
+            self.write_current(output, encoder)?;
+        }
+        Ok(())
+    }
+
+    fn write_current<S: PacketSink + ?Sized>(
+        &mut self,
+        output: &mut S,
+        encoder: &encoder::encoder::Encoder,
+    ) -> Result<(), ffmpeg::Error> {
+        {
             self.packet.set_stream(self.stream_index);
             self.packet.rescale_ts(
                 encoder.time_base(),

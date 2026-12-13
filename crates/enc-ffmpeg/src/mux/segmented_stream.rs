@@ -551,6 +551,7 @@ pub struct SegmentedVideoEncoderConfig {
     pub prefer_videotoolbox_hw_input: bool,
     #[cfg(windows)]
     pub d3d11_hw_input: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
+    pub native_nvenc: bool,
     pub video_encoder: VideoEncoderChoice,
 }
 
@@ -565,6 +566,7 @@ impl Default for SegmentedVideoEncoderConfig {
             prefer_videotoolbox_hw_input: false,
             #[cfg(windows)]
             d3d11_hw_input: None,
+            native_nvenc: false,
             video_encoder: VideoEncoderChoice::Automatic,
         }
     }
@@ -639,7 +641,8 @@ impl SegmentedVideoEncoder {
             .with_preset(config.preset)
             .with_bpp(config.bpp)
             .with_video_bitrate(config.video_bitrate)
-            .with_video_encoder(config.video_encoder);
+            .with_video_encoder(config.video_encoder)
+            .with_native_nvenc(config.native_nvenc);
         if let Some(priority) = encoder_priority {
             builder = builder.with_encoder_priority_override(priority);
         }

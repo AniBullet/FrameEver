@@ -30,10 +30,18 @@ pub(crate) enum Paced<F> {
 
 pub(crate) struct FramePacer {
     interval: Duration,
+    clock: Option<Clock>,
+    dropped: u64,
     last: Option<LastFrame>,
     paused_since: Option<Instant>,
     #[cfg(windows)]
     stop_cut: Option<super::core::StopCut>,
+}
+
+struct Clock {
+    start: Option<(Instant, Duration)>,
+    tick: u32,
+    ended: bool,
 }
 
 struct LastFrame {
@@ -46,10 +54,110 @@ impl FramePacer {
     pub(crate) fn new(frame_rate: u32) -> Self {
         Self {
             interval: Duration::from_secs_f64(1.0 / f64::from(frame_rate.max(1))),
+            clock: None,
+            dropped: 0,
             last: None,
             paused_since: None,
             #[cfg(windows)]
             stop_cut: None,
+        }
+    }
+
+    pub(crate) fn on_fixed_clock(mut self) -> Self {
+        self.clock = Some(Clock {
+            start: None,
+            tick: 0,
+            ended: false,
+        });
+        self
+    }
+
+    pub(crate) fn take_dropped(&mut self) -> u64 {
+        std::mem::take(&mut self.dropped)
+    }
+
+    fn next_on_clock<F>(
+        &mut self,
+        rx: &Receiver<Option<(F, Duration)>>,
+        paused: &AtomicBool,
+    ) -> Paced<F> {
+        let interval = self.interval;
+        let Some(clock) = self.clock.as_mut() else {
+            return Paced::End;
+        };
+        if clock.ended {
+            return Paced::End;
+        }
+        let Some((start, first)) = clock.start else {
+            return match rx.recv() {
+                Ok(Some((frame, timestamp))) => {
+                    clock.start = Some((Instant::now(), timestamp));
+                    clock.tick = 1;
+                    Paced::Frame(frame, timestamp)
+                }
+                _ => Paced::End,
+            };
+        };
+        let mut newest = None;
+        let mut start = start;
+        loop {
+            if paused.load(Ordering::Acquire) {
+                let since = Instant::now();
+                while paused.load(Ordering::Acquire) {
+                    match rx.recv_timeout(interval / 2) {
+                        Ok(Some(_)) => self.dropped += 1,
+                        Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                            clock.ended = true;
+                            return Paced::End;
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                }
+                start += since.elapsed();
+                clock.start = Some((start, first));
+            }
+            #[cfg(windows)]
+            let stopped = self
+                .stop_cut
+                .as_ref()
+                .is_some_and(|cut| cut.excludes(Instant::now(), interval));
+            #[cfg(not(windows))]
+            let stopped = false;
+            let now = Instant::now();
+            let due = start + interval * clock.tick;
+            if now >= due + interval * 2 {
+                let behind = ((now - start).as_secs_f64() / interval.as_secs_f64()) as u32;
+                clock.tick = behind.max(clock.tick);
+            }
+            let due = start + interval * clock.tick;
+            let wait = due.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(wait) {
+                Ok(Some((frame, _))) => {
+                    if newest.replace(frame).is_some() {
+                        self.dropped += 1;
+                    }
+                    continue;
+                }
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                    clock.ended = true;
+                    let timestamp = first + interval * clock.tick;
+                    return match newest {
+                        Some(frame) => Paced::Frame(frame, timestamp),
+                        None => Paced::End,
+                    };
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if Instant::now() < due {
+                continue;
+            }
+            let timestamp = first + interval * clock.tick;
+            clock.tick += 1;
+            return match newest {
+                Some(frame) => Paced::Frame(frame, timestamp),
+                None if stopped => continue,
+                None => Paced::Repeat(timestamp),
+            };
         }
     }
 
@@ -71,6 +179,9 @@ impl FramePacer {
         rx: &Receiver<Option<(F, Duration)>>,
         paused: &AtomicBool,
     ) -> Paced<F> {
+        if self.clock.is_some() {
+            return self.next_on_clock(rx, paused);
+        }
         let slice = self.interval / 2;
         loop {
             let is_paused = paused.load(Ordering::Acquire);
@@ -142,6 +253,39 @@ mod tests {
 
     fn at(n: u32) -> Duration {
         INTERVAL * n
+    }
+
+    #[test]
+    fn the_fixed_clock_sends_one_frame_per_tick_like_obs_repeating_through_stalls_and_keeping_the_newest()
+    {
+        let (tx, rx) = sync_channel(64);
+        let mut pacer = FramePacer::new(FPS).on_fixed_clock();
+        let paused = AtomicBool::new(false);
+        tx.send(Some((0u32, at(100)))).unwrap();
+        assert!(matches!(pacer.next(&rx, &paused), Paced::Frame(0, ts) if ts == at(100)));
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(INTERVAL / 2);
+            tx.send(Some((1, at(101)))).unwrap();
+            tx.send(Some((2, at(101)))).unwrap();
+            std::thread::sleep(INTERVAL * 3);
+            tx.send(None).unwrap();
+        });
+        let mut seen = Vec::new();
+        loop {
+            match pacer.next(&rx, &paused) {
+                Paced::Frame(n, ts) => seen.push((Some(n), ts)),
+                Paced::Repeat(ts) => seen.push((None, ts)),
+                Paced::End => break,
+            }
+        }
+        sender.join().unwrap();
+        assert_eq!(seen[0], (Some(2), at(101)));
+        assert!(seen.len() >= 3, "{seen:?}");
+        for (index, (frame, ts)) in seen.iter().enumerate().skip(1) {
+            assert_eq!(*frame, None);
+            assert_eq!(*ts, at(102 + index as u32 - 1));
+        }
+        assert_eq!(pacer.take_dropped(), 1);
     }
 
     #[test]

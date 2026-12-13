@@ -68,6 +68,7 @@ pub enum Row {
     Cli,
     Agents,
     Muxer,
+    ClassicCapture,
     Diagnostic,
     Logs,
     Version,
@@ -325,7 +326,7 @@ const ADVANCED: &[Group] = &[
     },
     Group {
         title: n!("Reliability"),
-        rows: &[Row::Muxer],
+        rows: &[Row::Muxer, Row::ClassicCapture],
     },
     Group {
         title: n!("Troubleshooting"),
@@ -537,6 +538,7 @@ impl Row {
             Row::Cli => n!("frameever command"),
             Row::Agents => n!("AI agents"),
             Row::Muxer => n!("Out-of-process muxer"),
+            Row::ClassicCapture => n!("Classic capture"),
             Row::Diagnostic => n!("Diagnostic report"),
             Row::Logs => n!("Logs"),
             Row::Version => n!("Version"),
@@ -591,6 +593,7 @@ impl Row {
             Row::Cli => n!("For terminals, scripts and AI agents."),
             Row::Agents => n!("Installs the FrameEver skill so agents can use frameever."),
             Row::Muxer => n!("Writes video in a separate process so a crash loses less."),
+            Row::ClassicCapture => n!("Records the way earlier versions did."),
             Row::Diagnostic => n!("A short test that flashes and beeps. Stays on this PC."),
             Row::Logs => n!("Stay on this PC until you attach them yourself."),
             Row::UpdateDownloads => n!("Choose whether FrameEver downloads updates automatically."),
@@ -791,6 +794,7 @@ mod tests {
                     "frameever command",
                     "AI agents",
                     "Out-of-process muxer",
+                    "Classic capture",
                     "Diagnostic report",
                     "Logs",
                 ],
@@ -1010,6 +1014,7 @@ mod tests {
             "autoCompressInstant" => Row::CompressInstant,
             "autoCompressDeleteOriginal" => Row::KeepCompressed,
             "outOfProcessMuxer" => Row::Muxer,
+            "classicCapture" => Row::ClassicCapture,
             "updateDownloadPolicy" => Row::UpdateDownloads,
             "updateChannel" => Row::UpdateChannel,
             "editorPreviewQuality"

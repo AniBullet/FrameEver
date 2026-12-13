@@ -384,6 +384,7 @@ pub struct WindowsFragmentedM4SMuxer {
     encoder_packets: Option<Arc<AtomicU64>>,
     loss_window: LossWindow,
     zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
+    smooth: bool,
 }
 
 pub struct WindowsFragmentedM4SMuxerConfig {
@@ -403,6 +404,7 @@ pub struct WindowsFragmentedM4SMuxerConfig {
     pub offload_segment_bookkeeping: bool,
     pub frame_accounting: Option<Arc<ScreenFrameAccounting>>,
     pub zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
+    pub smooth: bool,
 }
 
 impl Default for WindowsFragmentedM4SMuxerConfig {
@@ -422,6 +424,7 @@ impl Default for WindowsFragmentedM4SMuxerConfig {
             offload_segment_bookkeeping: false,
             frame_accounting: None,
             zero_copy_device: None,
+            smooth: false,
         }
     }
 }
@@ -480,6 +483,7 @@ impl Muxer for WindowsFragmentedM4SMuxer {
             encoder_packets: None,
             loss_window: LossWindow::default(),
             zero_copy_device: config.zero_copy_device,
+            smooth: config.smooth,
         };
 
         muxer.start_encoder()?;
@@ -547,6 +551,7 @@ impl WindowsFragmentedM4SMuxer {
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: false,
             d3d11_hw_input: self.zero_copy_device.clone(),
+            native_nvenc: self.smooth,
             ..Default::default()
         };
 
@@ -578,6 +583,7 @@ impl WindowsFragmentedM4SMuxer {
         let pause_flag = self.pause.flag();
         let stop_cut = self.stop_cut.clone();
         let frame_accounting = self.frame_accounting.clone();
+        let smooth = self.smooth;
         let mut baker = std::mem::take(&mut self.overlays).baker();
         let mut layer_painter: Option<scap_direct3d::LayerPainter> = None;
         if let Some(baker) = &mut baker {
@@ -593,6 +599,10 @@ impl WindowsFragmentedM4SMuxer {
                 }
 
                 let mut pacer = FramePacer::new(video_config.fps()).stopping_at(stop_cut);
+                if smooth {
+                    pacer = pacer.on_fixed_clock();
+                    info!(fps = video_config.fps(), "Sending frames to the encoder on a fixed clock");
+                }
                 let mut last_ffmpeg_frame: Option<ffmpeg::frame::Video> = None;
                 let mut first_timestamp: Option<Duration> = None;
 
@@ -689,7 +699,13 @@ impl WindowsFragmentedM4SMuxer {
 
                     let convert_start = std::time::Instant::now();
 
-                    let (ffmpeg_frame, timestamp, repeat) = match pacer.next(&video_rx, &pause_flag)
+                    let paced = pacer.next(&video_rx, &pause_flag);
+                    for _ in 0..pacer.take_dropped() {
+                        if let Some(accounting) = &frame_accounting {
+                            accounting.record_encoded(false, false, None);
+                        }
+                    }
+                    let (ffmpeg_frame, timestamp, repeat) = match paced
                     {
                         Paced::Frame(frame, ts) => {
                             let gpu_start = std::time::Instant::now();
@@ -1635,6 +1651,16 @@ mod tests {
         frame_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
         texture_size: Option<(u32, u32)>,
     ) -> usize {
+        record_solid_frames_every(encoder_device, frame_device, texture_size, 33, false).await
+    }
+
+    async fn record_solid_frames_every(
+        encoder_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        frame_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        texture_size: Option<(u32, u32)>,
+        every_ms: u64,
+        smooth: bool,
+    ) -> usize {
         use super::{WindowsFragmentedM4SMuxer, WindowsFragmentedM4SMuxerConfig};
         use crate::{Muxer, TaskPool, VideoMuxer, screen_capture};
         use frameever_media_info::{RawVideoFormat, VideoInfo};
@@ -1651,6 +1677,7 @@ mod tests {
         let mut muxer = <WindowsFragmentedM4SMuxer as Muxer>::setup(
             WindowsFragmentedM4SMuxerConfig {
                 zero_copy_device: Some(encoder_device.clone()),
+                smooth,
                 ..Default::default()
             },
             segments.clone(),
@@ -1678,7 +1705,7 @@ mod tests {
                     start.elapsed(),
                 )
                 .unwrap();
-            tokio::time::sleep(Duration::from_millis(33)).await;
+            tokio::time::sleep(Duration::from_millis(every_ms)).await;
         }
         muxer.stop();
         tasks.join().await.unwrap();
@@ -1726,6 +1753,17 @@ mod tests {
         assert!(
             (36..=44).contains(&moved),
             "after a device change {moved} of 40 frames were written"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_smooth_engine_writes_a_steady_thirty_frames_a_second_from_a_source_sending_ten() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let written = record_solid_frames_every(&device, &device, None, 100, true).await;
+        assert!(
+            (115..=135).contains(&written),
+            "the fixed clock wrote {written} frames for 40 sent over four seconds"
         );
     }
 

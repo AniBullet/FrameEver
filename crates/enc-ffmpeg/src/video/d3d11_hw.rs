@@ -497,6 +497,18 @@ impl Drop for D3D11HwFrames {
     }
 }
 
+pub(crate) fn hw_surface(frame: &ffmpeg::frame::Video) -> Option<(ID3D11Texture2D, u32)> {
+    if frame.format() != ffmpeg::format::Pixel::D3D11 {
+        return None;
+    }
+    unsafe {
+        let raw = frame.as_ptr();
+        let surface = (*raw).data[0] as *mut c_void;
+        let index = (*raw).data[1] as usize as u32;
+        ID3D11Texture2D::from_raw_borrowed(&surface).map(|surface| (surface.clone(), index))
+    }
+}
+
 pub fn download(
     frame: &ffmpeg::frame::Video,
     format: ffmpeg::format::Pixel,
@@ -688,6 +700,14 @@ mod tests {
     }
 
     fn encode_bars_from(output_size: Option<(u32, u32)>, pixels: bool) -> Option<frame::Video> {
+        encode_bars_with(output_size, pixels, false)
+    }
+
+    fn encode_bars_with(
+        output_size: Option<(u32, u32)>,
+        pixels: bool,
+        native: bool,
+    ) -> Option<frame::Video> {
         ffmpeg::init().unwrap();
         let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
         let texture = bars_texture(&device);
@@ -697,7 +717,8 @@ mod tests {
         let config = VideoInfo::from_raw_ffmpeg(format::Pixel::RGBA, WIDTH, HEIGHT, 30);
         let mut builder = H264EncoderBuilder::new(config)
             .with_preset(H264Preset::Ultrafast)
-            .with_bpp(2.0);
+            .with_bpp(2.0)
+            .with_native_nvenc(native);
         if let Some((width, height)) = output_size {
             builder = builder.with_output_size(width, height).unwrap();
         }
@@ -709,6 +730,10 @@ mod tests {
             }
         };
         assert!(encoder.is_d3d11_hw_input());
+        if native && !encoder.is_native_nvenc() {
+            eprintln!("skipped: no direct NVENC on this machine");
+            return None;
+        }
         output.write_header().unwrap();
         for index in 0..30u64 {
             let frame = if pixels {
@@ -742,6 +767,92 @@ mod tests {
     }
 
     #[test]
+    fn nvenc_on_its_own_device_encodes_frames_handed_over_through_the_shared_ring_like_obs() {
+        use crate::video::nvenc::{NativeNvenc, NativeSettings, SLOTS};
+        ffmpeg::init().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let texture = bars_texture(&device);
+        let frames = super::D3D11HwFrames::new(
+            &device,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            (WIDTH, HEIGHT),
+            (WIDTH, HEIGHT),
+            30,
+        )
+        .unwrap();
+        let mut native = match NativeNvenc::new(
+            &device,
+            NativeSettings {
+                width: WIDTH,
+                height: HEIGHT,
+                fps: 30,
+                bitrate: 4_000_000,
+                gop: 30,
+            },
+        ) {
+            Ok(native) => native,
+            Err(error) => {
+                eprintln!("skipped: no native NVENC on this machine ({error})");
+                return;
+            }
+        };
+        let mut encoded = Vec::new();
+        let count = SLOTS as i64 * 3;
+        for pts in 0..count {
+            let hw_frame = frames.frame_from_texture(&texture, WIDTH, HEIGHT).unwrap();
+            let (surface, index) = super::hw_surface(&hw_frame).unwrap();
+            native.submit(&surface, index, pts).unwrap();
+            encoded.extend(native.ready().unwrap());
+        }
+        encoded.extend(native.finish().unwrap());
+        assert_eq!(encoded.len() as i64, count);
+        assert!(
+            encoded
+                .windows(2)
+                .all(|pair| pair[0].pts + 1 == pair[1].pts)
+        );
+        assert!(encoded[0].keyframe);
+
+        let mut context = ffmpeg::codec::context::Context::new_with_codec(
+            ffmpeg::decoder::find(ffmpeg::codec::Id::H264).unwrap(),
+        );
+        let header = native.sequence_header().to_vec();
+        assert!(!header.is_empty());
+        unsafe {
+            let raw = context.as_mut_ptr();
+            let buffer = ffmpeg::ffi::av_mallocz(
+                header.len() + ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize,
+            ) as *mut u8;
+            std::ptr::copy_nonoverlapping(header.as_ptr(), buffer, header.len());
+            (*raw).extradata = buffer;
+            (*raw).extradata_size = header.len() as i32;
+        }
+        let mut decoder = context.decoder().video().unwrap();
+        let mut last = None;
+        let mut decoded_count = 0;
+        for frame in &encoded {
+            decoder
+                .send_packet(&ffmpeg::Packet::copy(&frame.data))
+                .unwrap();
+            let mut decoded = frame::Video::empty();
+            while decoder.receive_frame(&mut decoded).is_ok() {
+                decoded_count += 1;
+                last = Some(decoded.clone());
+            }
+        }
+        decoder.send_eof().unwrap();
+        let mut decoded = frame::Video::empty();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            decoded_count += 1;
+            last = Some(decoded.clone());
+        }
+        assert_eq!(decoded_count, count);
+        let decoded = as_rgb(last.unwrap());
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
+        assert_bars(&decoded);
+    }
+
+    #[test]
     fn a_capture_texture_is_converted_to_nv12_by_our_own_shader_like_obs_and_keeps_its_colours() {
         ffmpeg::init().unwrap();
         let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
@@ -763,6 +874,15 @@ mod tests {
         );
         let rgb = super::download(&hw_frame, format::Pixel::RGB24, (WIDTH, HEIGHT)).unwrap();
         assert_bars(&rgb);
+    }
+
+    #[test]
+    fn a_recording_encoded_by_direct_nvenc_plays_back_with_its_colours() {
+        let Some(decoded) = encode_bars_with(Some((WIDTH / 2, HEIGHT / 2)), false, true) else {
+            return;
+        };
+        assert_eq!((decoded.width(), decoded.height()), (WIDTH / 2, HEIGHT / 2));
+        assert_bars(&decoded);
     }
 
     #[test]

@@ -2242,6 +2242,19 @@ impl SettingsWindow {
                 )
                 .aria_label(tr(row.label()))
                 .into_any_element(),
+            Row::ClassicCapture => self
+                .toggle(
+                    "classic-capture",
+                    settings.classic_capture,
+                    cx,
+                    |this, cx| {
+                        this.settings.classic_capture = !this.settings.classic_capture;
+                        let value = this.settings.classic_capture;
+                        this.write_bool("classicCapture", value, cx);
+                    },
+                )
+                .aria_label(tr(row.label()))
+                .into_any_element(),
             Row::Diagnostic => self.render_diagnostic(cx),
             Row::Logs => self.render_logs(cx),
             Row::Version => self.render_version(cx),

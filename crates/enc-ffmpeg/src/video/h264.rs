@@ -56,6 +56,7 @@ pub struct H264EncoderBuilder {
     encoder_priority_override: Option<&'static [&'static str]>,
     is_export: bool,
     crf: Option<u8>,
+    native_nvenc: bool,
     #[cfg(target_os = "macos")]
     video_encoder: VideoEncoderChoice,
 }
@@ -102,6 +103,47 @@ pub enum H264EncoderError {
     D3D11HwInput(String),
 }
 
+#[cfg(windows)]
+fn open_native_nvenc(
+    device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    encoder: &encoder::Video,
+    (width, height): (u32, u32),
+    frame_rate: (i32, i32),
+) -> Result<super::nvenc::NativeNvenc, super::nvenc::NativeNvencError> {
+    let (bitrate, gop) = unsafe {
+        let raw = encoder.as_ptr();
+        ((*raw).bit_rate, (*raw).gop_size)
+    };
+    let fps = (frame_rate.0 as f64 / frame_rate.1.max(1) as f64)
+        .round()
+        .max(1.0) as u32;
+    super::nvenc::NativeNvenc::new(
+        device,
+        super::nvenc::NativeSettings {
+            width,
+            height,
+            fps,
+            bitrate: bitrate.clamp(1_000_000, u32::MAX as i64) as u32,
+            gop: if gop > 0 { gop as u32 } else { fps * 2 },
+        },
+    )
+}
+
+#[cfg(windows)]
+unsafe fn replace_extradata(parameters: *mut ffmpeg::ffi::AVCodecParameters, header: &[u8]) {
+    unsafe {
+        if !(*parameters).extradata.is_null() {
+            ffmpeg::ffi::av_freep(std::ptr::addr_of_mut!((*parameters).extradata).cast());
+        }
+        let buffer = ffmpeg::ffi::av_mallocz(
+            header.len() + ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize,
+        ) as *mut u8;
+        std::ptr::copy_nonoverlapping(header.as_ptr(), buffer, header.len());
+        (*parameters).extradata = buffer;
+        (*parameters).extradata_size = header.len() as i32;
+    }
+}
+
 fn is_hardware_h264(codec_name: &str) -> bool {
     matches!(
         codec_name,
@@ -124,9 +166,15 @@ impl H264EncoderBuilder {
             encoder_priority_override: None,
             is_export: false,
             crf: None,
+            native_nvenc: false,
             #[cfg(target_os = "macos")]
             video_encoder: VideoEncoderChoice::Automatic,
         }
+    }
+
+    pub fn with_native_nvenc(mut self, native_nvenc: bool) -> Self {
+        self.native_nvenc = native_nvenc;
+        self
     }
 
     #[cfg(target_os = "macos")]
@@ -380,6 +428,8 @@ impl H264EncoderBuilder {
             #[cfg(test)]
             injected_failure: None,
             hardware_session: None,
+            #[cfg(windows)]
+            native_nvenc: None,
         })
     }
 
@@ -526,6 +576,8 @@ impl H264EncoderBuilder {
             #[cfg(test)]
             injected_failure: None,
             hardware_session: None,
+            #[cfg(windows)]
+            native_nvenc: None,
         })
     }
 
@@ -654,11 +706,31 @@ impl H264EncoderBuilder {
         output_stream.set_time_base((1, H264Encoder::TIME_BASE));
         output_stream.set_rate(input_config.frame_rate);
         output_stream.set_parameters(&encoder);
+        let native_nvenc = if self.native_nvenc && codec.name() == "h264_nvenc" {
+            open_native_nvenc(
+                device,
+                &encoder,
+                (width, height),
+                (input_config.frame_rate.0, input_config.frame_rate.1),
+            )
+            .inspect_err(|error| warn!(%error, "Direct NVENC unavailable, encoding through FFmpeg"))
+            .ok()
+            .inspect(|native| unsafe {
+                replace_extradata(
+                    output_stream.parameters().as_mut_ptr(),
+                    native.sequence_header(),
+                )
+            })
+            .map(Box::new)
+        } else {
+            None
+        };
 
         info!(
             width,
             height,
             fps = input_config.frame_rate.0 as f32 / input_config.frame_rate.1.max(1) as f32,
+            native_nvenc = native_nvenc.is_some(),
             "Selected hardware H264 encoder with zero-copy D3D11 input"
         );
 
@@ -678,6 +750,7 @@ impl H264EncoderBuilder {
             #[cfg(test)]
             injected_failure: None,
             hardware_session: Some(hardware_session),
+            native_nvenc,
         })
     }
 
@@ -1194,6 +1267,8 @@ pub struct H264Encoder {
     #[cfg(test)]
     injected_failure: Option<InjectedCodecFailure>,
     hardware_session: Option<HardwareEncoderSession>,
+    #[cfg(windows)]
+    native_nvenc: Option<Box<super::nvenc::NativeNvenc>>,
 }
 
 #[cfg(test)]
@@ -1268,6 +1343,13 @@ impl H264Encoder {
     }
 
     #[cfg(windows)]
+    pub fn is_native_nvenc(&self) -> bool {
+        #[cfg(windows)]
+        return self.native_nvenc.is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
     pub fn d3d11_frame(
         &self,
         texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
@@ -1332,6 +1414,7 @@ impl H264Encoder {
         #[cfg(windows)]
         {
             self.d3d11_hw = None;
+            self.native_nvenc = None;
         }
         self.converter = opened.converter;
         self.converted_frame_pool = opened.converted_frame_pool;
@@ -1505,6 +1588,23 @@ impl H264Encoder {
         self.base
             .update_pts(&mut frame, timestamp, &mut self.encoder);
 
+        #[cfg(windows)]
+        if let Some(native) = &mut self.native_nvenc {
+            let (surface, index) = d3d11_hw::hw_surface(&frame)
+                .ok_or(QueueFrameError::Encode(ffmpeg::Error::InvalidData))?;
+            let encoded = native
+                .submit(&surface, index, frame.pts().unwrap_or_default())
+                .and_then(|()| native.ready())
+                .map_err(|error| {
+                    warn!(%error, "Direct NVENC could not take a frame");
+                    QueueFrameError::Encode(ffmpeg::Error::External)
+                })?;
+            return self
+                .base
+                .write_encoded(encoded, output, &self.encoder)
+                .map_err(QueueFrameError::Encode);
+        }
+
         let frame_to_send = if let Some(converter) = &mut self.converter {
             let pts = frame.pts();
             let converted = self.converted_frame_pool.as_mut().unwrap();
@@ -1591,6 +1691,14 @@ impl H264Encoder {
             && failure.frames_until_failure == 0
         {
             return Err(failure.error);
+        }
+        #[cfg(windows)]
+        if let Some(native) = &mut self.native_nvenc {
+            let encoded = native.finish().map_err(|error| {
+                warn!(%error, "Direct NVENC could not finish");
+                ffmpeg::Error::External
+            })?;
+            self.base.write_encoded(encoded, output, &self.encoder)?;
         }
         self.base.process_eof(output, &mut self.encoder)
     }

@@ -375,6 +375,7 @@ pub struct Settings {
     pub pixel_format: PixelFormat,
     pub crop: Option<D3D11_BOX>,
     pub fps: Option<u32>,
+    pub own_capture_device: bool,
 }
 
 impl Settings {
@@ -555,7 +556,7 @@ impl Capturer {
         let admit = Mutex::new(admit);
         let closed_callback = Mutex::new(closed_callback);
 
-        let bridge = shares_consumer_device
+        let bridge = (shares_consumer_device && settings.own_capture_device)
             .then(|| bridge::Bridge::new(&d3d_device, settings.pixel_format))
             .and_then(|bridge| {
                 bridge

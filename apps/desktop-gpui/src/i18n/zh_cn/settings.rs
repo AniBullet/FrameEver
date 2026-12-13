@@ -349,6 +349,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("{count} items", "{count} 项"),
     ("Reliability", "可靠性"),
     ("Out-of-process muxer", "独立进程封装器"),
+    ("Classic capture", "原版录制方式"),
     ("Close", "关闭"),
     ("Could not export logs", "无法导出日志"),
     (
@@ -752,6 +753,10 @@ pub static ENTRIES: &[(&str, &str)] = &[
     (
         "For terminals, scripts and AI agents.",
         "用于终端、脚本和 AI agent。",
+    ),
+    (
+        "Records the way earlier versions did.",
+        "按早期版本的方式录制。",
     ),
     (
         "Writes video in a separate process so a crash loses less.",

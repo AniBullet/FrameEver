@@ -1,5 +1,6 @@
 pub mod benchmark;
 pub mod camera_placement;
+pub mod capture_engine;
 mod capture_pipeline;
 pub mod click_highlight;
 pub mod cursor;

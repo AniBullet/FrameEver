@@ -355,6 +355,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         offload_segment_bookkeeping: true,
                         frame_accounting: Some(frame_accounting),
                         zero_copy_device: Some(zero_copy_device),
+                        smooth: crate::capture_engine::smooth(),
                     })
                     .await
             }
@@ -412,6 +413,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 offload_segment_bookkeeping: false,
                 frame_accounting: None,
                 zero_copy_device: Some(zero_copy_device),
+                smooth: crate::capture_engine::smooth(),
             })
             .await
     }

@@ -480,6 +480,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         let mut settings = scap_direct3d::Settings {
             pixel_format: Direct3DCapture::PIXEL_FORMAT,
             crop,
+            own_capture_device: crate::capture_engine::smooth(),
             ..Default::default()
         };
 
@@ -966,12 +967,14 @@ fn create_d3d_capturers(
             .into_iter()
             .map(Capture::Graphics)
             .collect()),
-        None if params.window_id.is_none() => match create_duplication_capturer(params, error_tx) {
+        None if params.window_id.is_none() && crate::capture_engine::smooth() => {
+            match create_duplication_capturer(params, error_tx) {
             Ok(capturer) => Ok(vec![Capture::Duplication(capturer)]),
             Err(error) => {
                 warn!(%error, "Desktop duplication unavailable, capturing the display with WGC");
                 Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)])
             }
+        }
         },
         None => Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)]),
     }
