@@ -15,7 +15,7 @@ use windows::{
                 ID3D11DeviceContext4, ID3D11Fence, ID3D11Multithread,
                 ID3D11Texture2D,
             },
-            Dxgi::{Common::DXGI_SAMPLE_DESC, IDXGIDevice, IDXGIResource},
+            Dxgi::{Common::DXGI_SAMPLE_DESC, IDXGIDevice, IDXGIDevice1, IDXGIResource},
         },
     },
     core::Interface,
@@ -78,8 +78,9 @@ impl Bridge {
                 }
             }
         }
-        if let Ok(dxgi) = capture_device.cast::<IDXGIDevice>() {
+        if let Ok(dxgi) = capture_device.cast::<IDXGIDevice1>() {
             let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
+            let _ = unsafe { dxgi.SetMaximumFrameLatency(16) };
         }
         let capture_context: ID3D11DeviceContext4 =
             unsafe { capture_device.GetImmediateContext() }?.cast()?;

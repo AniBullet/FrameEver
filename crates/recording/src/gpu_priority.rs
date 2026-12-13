@@ -10,7 +10,7 @@ use windows::{
         Foundation::LUID,
         Graphics::{
             Direct3D11::ID3D11Device,
-            Dxgi::{DXGI_ADAPTER_DESC, IDXGIDevice},
+            Dxgi::{DXGI_ADAPTER_DESC, IDXGIDevice, IDXGIDevice1},
         },
         System::Threading::GetCurrentProcess,
     },
@@ -29,7 +29,15 @@ pub fn priority_class(hardware_scheduling: bool) -> D3DKMT_SCHEDULINGPRIORITYCLA
     }
 }
 
+pub const MAXIMUM_FRAME_LATENCY: u32 = 16;
+
 pub fn raise(device: &ID3D11Device) {
+    if let Ok(dxgi) = device.cast::<IDXGIDevice1>() {
+        match unsafe { dxgi.SetMaximumFrameLatency(MAXIMUM_FRAME_LATENCY) } {
+            Ok(()) => tracing::info!(MAXIMUM_FRAME_LATENCY, "raised the GPU frame queue"),
+            Err(error) => tracing::info!(?error, "GPU frame queue unchanged"),
+        }
+    }
     let Ok(dxgi) = device.cast::<IDXGIDevice>() else {
         return;
     };
@@ -90,6 +98,15 @@ fn hardware_scheduling(desc: &DXGI_ADAPTER_DESC) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raised_device_queues_sixteen_frames_like_obs_so_a_saturated_gpu_does_not_block_each_frame()
+     {
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let latency =
+            unsafe { device.cast::<IDXGIDevice1>().unwrap().GetMaximumFrameLatency() }.unwrap();
+        assert_eq!(latency, MAXIMUM_FRAME_LATENCY);
+    }
 
     #[test]
     fn hardware_scheduling_takes_high_and_the_legacy_scheduler_takes_realtime() {
