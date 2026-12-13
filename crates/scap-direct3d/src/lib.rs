@@ -673,7 +673,12 @@ impl Capturer {
                             return Ok(());
                         };
 
-                        let frame = frame_pool.TryGetNextFrame()?;
+                        let frame = newest_frame(
+                            || frame_pool.TryGetNextFrame(),
+                            |stale| {
+                                let _ = stale.Close();
+                            },
+                        )?;
                         let system_relative_time = frame.SystemRelativeTime()?;
 
                         if !(admit.lock().unwrap_or_else(PoisonError::into_inner))(
@@ -903,6 +908,17 @@ fn texture_size(texture: &ID3D11Texture2D) -> (u32, u32) {
     (desc.Width, desc.Height)
 }
 
+fn newest_frame<T, E>(
+    mut next: impl FnMut() -> Result<T, E>,
+    mut release: impl FnMut(T),
+) -> Result<T, E> {
+    let mut newest = next()?;
+    while let Ok(newer) = next() {
+        release(std::mem::replace(&mut newest, newer));
+    }
+    Ok(newest)
+}
+
 fn copy_region(
     crop: Option<D3D11_BOX>,
     (content_width, content_height): (u32, u32),
@@ -1018,7 +1034,7 @@ impl FrameBuffer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{D3D11_BOX, RecyclePool, copy_region};
+    use super::{D3D11_BOX, RecyclePool, copy_region, newest_frame};
 
     fn size(region: D3D11_BOX) -> (u32, u32) {
         (region.right - region.left, region.bottom - region.top)
@@ -1111,5 +1127,24 @@ mod tests {
         pool.give(old);
         let resized = pool.take_where(|item| *item != old, &mut create).unwrap();
         assert_eq!(resized, Some(2));
+    }
+
+    #[test]
+    fn frames_piled_up_in_the_pool_are_released_and_only_the_newest_is_kept() {
+        let mut pool = vec![3, 2, 1];
+        let mut released = Vec::new();
+        let newest = newest_frame(
+            || pool.pop().ok_or(()),
+            |old| released.push(old),
+        );
+        assert_eq!(newest, Ok(3));
+        assert_eq!(released, vec![1, 2]);
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn an_empty_pool_gives_no_frame() {
+        let newest = newest_frame(|| Err::<u32, _>(()), |_| unreachable!());
+        assert_eq!(newest, Err(()));
     }
 }
