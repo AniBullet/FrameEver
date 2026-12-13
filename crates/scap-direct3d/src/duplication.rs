@@ -53,7 +53,23 @@ impl DuplicationCapturer {
             std::thread::Builder::new()
                 .name("dxgi-duplication".into())
                 .spawn(move || {
+                    let mut presents = 0u64;
+                    let mut delivered_frames = 0u64;
+                    let mut slowest_copy = std::time::Duration::ZERO;
+                    let mut window = std::time::Instant::now();
                     while !thread_stop.load(Ordering::Relaxed) {
+                        if window.elapsed() >= std::time::Duration::from_secs(5) {
+                            tracing::debug!(
+                                presents,
+                                delivered_frames,
+                                slowest_copy_ms = slowest_copy.as_millis() as u64,
+                                "Desktop duplication in the last 5 s"
+                            );
+                            presents = 0;
+                            delivered_frames = 0;
+                            slowest_copy = std::time::Duration::ZERO;
+                            window = std::time::Instant::now();
+                        }
                         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                         let mut resource = None;
                         match unsafe { duplication.AcquireNextFrame(100, &mut info, &mut resource) }
@@ -80,6 +96,7 @@ impl DuplicationCapturer {
                             if info.LastPresentTime == 0 {
                                 return Ok(None);
                             }
+                            presents += 1;
                             let time = TimeSpan {
                                 Duration: (info.LastPresentTime as i128 * 10_000_000
                                     / frequency as i128)
@@ -102,7 +119,10 @@ impl DuplicationCapturer {
                                 front: 0,
                                 back: 1,
                             });
+                            let copy_start = std::time::Instant::now();
                             let slot = bridge.hand_over(&texture, region)?;
+                            slowest_copy = slowest_copy.max(copy_start.elapsed());
+                            delivered_frames += 1;
                             let bridge = bridge.clone();
                             Ok(Some(Frame {
                                 width: region.right - region.left,
