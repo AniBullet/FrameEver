@@ -70,6 +70,8 @@ mod win {
         raw: bool,
         #[arg(long)]
         window_only: bool,
+        #[arg(long)]
+        dda: bool,
     }
 
     struct Load(Option<Child>);
@@ -376,6 +378,62 @@ mod win {
         Ok(())
     }
 
+    fn dda_capture(args: &Args) -> anyhow::Result<()> {
+        use windows::Win32::Graphics::{
+            Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
+            Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
+            Dxgi::{
+                CreateDXGIFactory1, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+                IDXGIFactory1, IDXGIOutput1,
+            },
+        };
+        use windows::core::Interface;
+        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }?;
+        let adapter = unsafe { factory.EnumAdapters1(0) }?;
+        let output: IDXGIOutput1 = unsafe { adapter.EnumOutputs(0) }?.cast()?;
+        let mut device = None;
+        unsafe {
+            D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+        }?;
+        let device = device.ok_or_else(|| anyhow!("no device"))?;
+        let duplication = unsafe { output.DuplicateOutput(&device) }?;
+        let start = std::time::Instant::now();
+        let mut presents = Vec::new();
+        while start.elapsed().as_secs_f64() < args.seconds {
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource = None;
+            match unsafe { duplication.AcquireNextFrame(100, &mut info, &mut resource) } {
+                Ok(()) => {
+                    if info.LastPresentTime != 0 {
+                        presents.push(start.elapsed().as_secs_f64());
+                    }
+                    drop(resource);
+                    unsafe { duplication.ReleaseFrame() }?;
+                }
+                Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let gaps = presents.windows(2).filter(|w| w[1] - w[0] > 0.05).count();
+        println!(
+            "dda frames={} fps={:.1} gaps>50ms={}",
+            presents.len(),
+            presents.len() as f64 / args.seconds,
+            gaps
+        );
+        Ok(())
+    }
+
     pub fn run() -> anyhow::Result<()> {
         use windows::Win32::UI::HiDpi::{PROCESS_PER_MONITOR_DPI_AWARE, SetProcessDpiAwareness};
         unsafe {
@@ -409,6 +467,9 @@ mod win {
             std::thread::sleep(Duration::from_secs(2));
         }
 
+        if args.dda {
+            return dda_capture(&args);
+        }
         if args.raw {
             return raw_capture(&args);
         }
