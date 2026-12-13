@@ -430,6 +430,8 @@ impl H264EncoderBuilder {
             hardware_session: None,
             #[cfg(windows)]
             native_nvenc: None,
+            #[cfg(windows)]
+            native_skipped: 0,
         })
     }
 
@@ -578,6 +580,8 @@ impl H264EncoderBuilder {
             hardware_session: None,
             #[cfg(windows)]
             native_nvenc: None,
+            #[cfg(windows)]
+            native_skipped: 0,
         })
     }
 
@@ -751,6 +755,7 @@ impl H264EncoderBuilder {
             injected_failure: None,
             hardware_session: Some(hardware_session),
             native_nvenc,
+            native_skipped: 0,
         })
     }
 
@@ -1269,6 +1274,8 @@ pub struct H264Encoder {
     hardware_session: Option<HardwareEncoderSession>,
     #[cfg(windows)]
     native_nvenc: Option<Box<super::nvenc::NativeNvenc>>,
+    #[cfg(windows)]
+    native_skipped: u64,
 }
 
 #[cfg(test)]
@@ -1592,13 +1599,26 @@ impl H264Encoder {
         if let Some(native) = &mut self.native_nvenc {
             let (surface, index) = d3d11_hw::hw_surface(&frame)
                 .ok_or(QueueFrameError::Encode(ffmpeg::Error::InvalidData))?;
-            let encoded = native
-                .submit(&surface, index, frame.pts().unwrap_or_default())
-                .and_then(|()| native.ready())
-                .map_err(|error| {
+            match native.submit(&surface, index, frame.pts().unwrap_or_default()) {
+                Err(super::nvenc::NativeNvencError::SlotBusy) => {
+                    self.native_skipped += 1;
+                    if self.native_skipped.is_power_of_two() {
+                        warn!(
+                            skipped = self.native_skipped,
+                            "NVENC is behind; skipping a frame like OBS does"
+                        );
+                    }
+                }
+                Err(error) => {
                     warn!(%error, "Direct NVENC could not take a frame");
-                    QueueFrameError::Encode(ffmpeg::Error::External)
-                })?;
+                    return Err(QueueFrameError::Encode(ffmpeg::Error::External));
+                }
+                Ok(()) => {}
+            }
+            let encoded = native.ready().map_err(|error| {
+                warn!(%error, "Direct NVENC could not take a frame");
+                QueueFrameError::Encode(ffmpeg::Error::External)
+            })?;
             return self
                 .base
                 .write_encoded(encoded, output, &self.encoder)

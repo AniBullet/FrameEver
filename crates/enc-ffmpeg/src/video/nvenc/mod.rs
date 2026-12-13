@@ -41,7 +41,7 @@ const OUTPUT_DELAY: usize = 8;
 const MINIMUM_API: u32 = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
 const KEY_FOR_ENCODER: u64 = 1;
 const KEY_FOR_CONVERTER: u64 = 0;
-const HANDOVER_TIMEOUT_MS: u32 = 500;
+const HANDOVER_TIMEOUT_MS: u32 = 0;
 
 const H264: GUID = GUID {
     Data1: 0x6bc82762,
@@ -72,7 +72,7 @@ pub enum NativeNvencError {
     Call { call: &'static str, status: i32 },
     #[error("D3D11 for NVENC: {0}")]
     D3D11(#[from] windows::core::Error),
-    #[error("The NVENC encoder did not free a frame slot within {HANDOVER_TIMEOUT_MS} ms")]
+    #[error("Every NVENC frame slot is still waiting to be encoded")]
     SlotBusy,
     #[error("The NVENC encoder thread stopped")]
     Stopped,
@@ -574,9 +574,11 @@ impl Session {
     }
 
     fn encode(&mut self, slot: usize, pts: i64) -> Result<(), NativeNvencError> {
+        let started = std::time::Instant::now();
         let input = &self.inputs[slot];
         unsafe {
             input.mutex.AcquireSync(KEY_FOR_ENCODER, u32::MAX)?;
+            slow_step("taking a frame from the converter", started);
             self.context.CopyResource(&input.texture, &input.shared);
             input.mutex.ReleaseSync(KEY_FOR_CONVERTER)?;
         }
@@ -602,7 +604,9 @@ impl Session {
             ..Default::default()
         };
         self.frame_index = self.frame_index.wrapping_add(1);
+        let encoding = std::time::Instant::now();
         let status = unsafe { (self.api.nvEncEncodePicture.unwrap())(self.encoder, &mut picture) };
+        slow_step("nvEncEncodePicture", encoding);
         if status != NV_ENC_SUCCESS && status != NV_ENC_ERR_NEED_MORE_INPUT {
             unsafe {
                 (self.api.nvEncUnmapInputResource.unwrap())(self.encoder, map.mappedResource)
@@ -625,9 +629,11 @@ impl Session {
             outputBitstream: input.bitstream,
             ..Default::default()
         };
+        let locking = std::time::Instant::now();
         let locked = check("nvEncLockBitstream", unsafe {
             (self.api.nvEncLockBitstream.unwrap())(self.encoder, &mut lock)
         });
+        slow_step("nvEncLockBitstream", locking);
         let frame = locked.map(|()| {
             let data = unsafe {
                 std::slice::from_raw_parts(
@@ -646,6 +652,13 @@ impl Session {
         });
         unsafe { (self.api.nvEncUnmapInputResource.unwrap())(self.encoder, pending.mapped) };
         frame
+    }
+}
+
+fn slow_step(step: &str, started: std::time::Instant) {
+    let elapsed_ms = started.elapsed().as_millis();
+    if elapsed_ms > 50 {
+        tracing::warn!(step, elapsed_ms, "A direct NVENC step was slow");
     }
 }
 
