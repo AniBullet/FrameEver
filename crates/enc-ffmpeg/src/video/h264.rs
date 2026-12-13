@@ -1859,6 +1859,7 @@ fn get_codec_and_options(
                     options.set("rc", "vbr");
                     options.set("spatial-aq", "1");
                     options.set("temporal-aq", "1");
+                    options.set("surfaces", "16");
                 }
                 options.set("g", &keyframe_interval_str);
             }
@@ -2642,6 +2643,25 @@ mod self_test_tests {
             };
             assert_eq!(options.get("preset"), Some("p4"), "export {is_export}");
         }
+    }
+
+    #[test]
+    fn a_recording_lets_nvenc_queue_sixteen_frames_so_a_busy_gpu_does_not_block_each_frame() {
+        let config =
+            VideoInfo::from_raw(frameever_media_info::RawVideoFormat::Nv12, 1920, 1080, 60);
+        let Some((_, options)) = get_codec_and_options(
+            &config,
+            H264Preset::Medium,
+            Some(&["h264_nvenc"]),
+            false,
+            None,
+        )
+        .into_iter()
+        .find(|(codec, _)| codec.name() == "h264_nvenc") else {
+            return;
+        };
+        assert_eq!(options.get("surfaces"), Some("16"));
+        assert!(super::super::d3d11_hw::POOL_SIZE >= 16 + 4);
     }
 
     #[test]

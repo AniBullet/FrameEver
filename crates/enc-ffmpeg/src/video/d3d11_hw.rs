@@ -30,7 +30,7 @@ use windows::{
     core::Interface,
 };
 
-pub const POOL_SIZE: i32 = 10;
+pub const POOL_SIZE: i32 = 24;
 
 #[derive(thiserror::Error, Debug)]
 pub enum D3D11HwError {
