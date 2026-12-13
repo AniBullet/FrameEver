@@ -390,7 +390,18 @@ fn nv12_texture(
     };
     let mut texture = None;
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
-    texture.ok_or_else(windows::core::Error::from_thread)
+    let texture: ID3D11Texture2D = texture.ok_or_else(windows::core::Error::from_thread)?;
+    keep_resident(&texture);
+    Ok(texture)
+}
+
+fn keep_resident(texture: &ID3D11Texture2D) {
+    if let Ok(resource) = texture.cast::<IDXGIResource>() {
+        let _ = unsafe {
+            resource
+                .SetEvictionPriority(windows::Win32::Graphics::Dxgi::DXGI_RESOURCE_PRIORITY_MAXIMUM)
+        };
+    }
 }
 
 fn version(struct_version: u32) -> u32 {
@@ -494,6 +505,9 @@ impl Session {
                 let _ = multithread.SetMultithreadProtected(true);
             }
         }
+        if let Ok(dxgi) = device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>() {
+            let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
+        }
 
         let mut session = Self {
             api,
@@ -583,6 +597,7 @@ impl Session {
             let mut shared: Option<ID3D11Texture2D> = None;
             unsafe { device.OpenSharedResource(HANDLE(*handle as *mut c_void), &mut shared) }?;
             let texture = shared.ok_or_else(windows::core::Error::from_thread)?;
+            keep_resident(&texture);
             let mutex = texture.cast::<IDXGIKeyedMutex>()?;
             session.shared.push(Shared { texture, mutex });
         }
@@ -677,7 +692,7 @@ impl Session {
                     .queues
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if frame.count > 1 && !queues.stopping {
+                if frame.count > 1 {
                     queues.queued.push_front(QueuedFrame {
                         index: frame.index,
                         pts: frame.pts + interval,

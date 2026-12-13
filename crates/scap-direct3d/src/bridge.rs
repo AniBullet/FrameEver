@@ -189,7 +189,9 @@ impl Bridge {
             self.capture_device
                 .CreateTexture2D(&desc, None, Some(&mut texture))
         }?;
-        texture.ok_or_else(windows::core::Error::from_thread)
+        let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+        crate::keep_resident(&texture);
+        Ok(texture)
     }
 
     fn take(&self, width: u32, height: u32) -> windows::core::Result<Slot> {
@@ -220,6 +222,7 @@ impl Bridge {
                 .CreateTexture2D(&desc, None, Some(&mut capture))
         }?;
         let capture = capture.ok_or_else(windows::core::Error::from_thread)?;
+        crate::keep_resident(&capture);
         let handle = unsafe { capture.cast::<IDXGIResource>()?.GetSharedHandle() }?;
         let mut consumer: Option<ID3D11Texture2D> = None;
         unsafe {

@@ -1043,8 +1043,10 @@ impl Canvas {
             let device = unsafe { source.GetDevice() }?;
             let mut texture = None;
             unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
+            let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+            scap_direct3d::keep_resident(&texture);
             *canvas = Some(Canvas {
-                texture: texture.ok_or_else(windows::core::Error::from_thread)?,
+                texture,
                 context: unsafe { device.GetImmediateContext() }?,
                 size,
             });

@@ -636,7 +636,9 @@ impl Capturer {
 
                 let mut texture = None;
                 unsafe { d3d_device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
-                texture.ok_or_else(windows::core::Error::from_thread)
+                let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+                keep_resident(&texture);
+                Ok(texture)
             }
         };
         if let Some(crop) = crop_data {
@@ -1032,5 +1034,13 @@ mod tests {
         let third = pool.take(&mut create).unwrap();
         assert_eq!(third, first);
         assert_ne!(third, second);
+    }
+}
+
+pub fn keep_resident(texture: &ID3D11Texture2D) {
+    if let Ok(resource) = texture.cast::<windows::Win32::Graphics::Dxgi::IDXGIResource>() {
+        let _ = unsafe {
+            resource.SetEvictionPriority(windows::Win32::Graphics::Dxgi::DXGI_RESOURCE_PRIORITY_MAXIMUM)
+        };
     }
 }

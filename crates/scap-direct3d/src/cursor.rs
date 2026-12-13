@@ -315,6 +315,7 @@ impl LayerPainter {
                     .device
                     .CreateTexture2D(&desc, None, Some(&mut texture))?;
                 let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+                crate::keep_resident(&texture);
                 self.quad
                     .device
                     .CreateShaderResourceView(&texture, None, Some(&mut view))?;
