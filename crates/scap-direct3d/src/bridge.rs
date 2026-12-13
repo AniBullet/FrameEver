@@ -165,6 +165,33 @@ impl Bridge {
         }
     }
 
+    pub(crate) fn private_texture(
+        &self,
+        (width, height): (u32, u32),
+    ) -> windows::core::Result<ID3D11Texture2D> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: self.pixel_format.as_dxgi(),
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut texture = None;
+        unsafe {
+            self.capture_device
+                .CreateTexture2D(&desc, None, Some(&mut texture))
+        }?;
+        texture.ok_or_else(windows::core::Error::from_thread)
+    }
+
     fn take(&self, width: u32, height: u32) -> windows::core::Result<Slot> {
         let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
         free.retain(|slot| slot.width == width && slot.height == height);

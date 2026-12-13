@@ -52,6 +52,7 @@ impl DuplicationCapturer {
             None
         };
         let consumer_context = unsafe { consumer.GetImmediateContext() }?;
+        let capture_context = unsafe { bridge.capture_device.GetImmediateContext() }?;
         let staging_pool = Arc::new(StagingTexturePool::new(consumer.clone(), pixel_format));
         let mut frequency = 0i64;
         unsafe { QueryPerformanceFrequency(&mut frequency) }?;
@@ -62,6 +63,7 @@ impl DuplicationCapturer {
                 .name("dxgi-duplication".into())
                 .spawn(move || {
                     let mut presents = 0u64;
+                    let mut desktop: Option<ID3D11Texture2D> = None;
                     let mut delivered_frames = 0u64;
                     let mut slowest_copy = std::time::Duration::ZERO;
                     let mut window = std::time::Instant::now();
@@ -133,9 +135,40 @@ impl DuplicationCapturer {
                                 front: 0,
                                 back: 1,
                             });
-                            let copy_start = std::time::Instant::now();
                             let size = (region.right - region.left, region.bottom - region.top);
-                            let slot = bridge.hand_over_painted(&texture, region, |target| {
+                            let copy_start = std::time::Instant::now();
+                            if info.LastPresentTime != 0 {
+                                let image = match desktop.take() {
+                                    Some(image) if image_size(&image) == size => image,
+                                    _ => bridge.private_texture(size)?,
+                                };
+                                unsafe {
+                                    capture_context.CopySubresourceRegion(
+                                        &image,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        &texture,
+                                        0,
+                                        Some(&region),
+                                    );
+                                }
+                                desktop = Some(image);
+                            }
+                            let Some(image) = desktop.as_ref().filter(|image| image_size(image) == size)
+                            else {
+                                return Ok(None);
+                            };
+                            let whole = D3D11_BOX {
+                                left: 0,
+                                top: 0,
+                                right: size.0,
+                                bottom: size.1,
+                                front: 0,
+                                back: 1,
+                            };
+                            let slot = bridge.hand_over_painted(image, whole, |target| {
                                 match cursor.as_ref() {
                                     Some(cursor) => {
                                         cursor.paint(target, size, (region.left, region.top))
@@ -202,6 +235,12 @@ impl Drop for DuplicationCapturer {
     fn drop(&mut self) {
         let _ = self.stop();
     }
+}
+
+fn image_size(texture: &ID3D11Texture2D) -> (u32, u32) {
+    let mut desc = Default::default();
+    unsafe { texture.GetDesc(&mut desc) };
+    (desc.Width, desc.Height)
 }
 
 fn output_for(device: &ID3D11Device, monitor: HMONITOR) -> windows::core::Result<IDXGIOutput5> {

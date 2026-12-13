@@ -870,11 +870,18 @@ fn encoder_frame(
     frame: &screen_capture::ScreenFrame,
     pixels_untouched: bool,
 ) -> anyhow::Result<ffmpeg::frame::Video> {
+    let started = std::time::Instant::now();
     let mut encoder = encoder
         .lock()
         .map_err(|_| anyhow!("Encoder mutex poisoned"))?;
+    let lock_ms = started.elapsed().as_millis();
     if pixels_untouched && encoder.is_d3d11_hw_input() {
-        match encoder.d3d11_frame(frame.texture(), frame.width(), frame.height()) {
+        let texture = frame.texture();
+        let fence_ms = started.elapsed().as_millis() - lock_ms;
+        if lock_ms + fence_ms > 20 {
+            debug!(lock_ms, fence_ms, "Waited before converting one frame");
+        }
+        match encoder.d3d11_frame(texture, frame.width(), frame.height()) {
             Ok(hw_frame) => return Ok(hw_frame),
             Err(error) => {
                 warn!(%error, "Leaving the zero-copy D3D11 path for the readback path");

@@ -215,7 +215,10 @@ impl Nv12Converter {
             )
         }?;
         let output = view.ok_or_else(windows::core::Error::from_thread)?;
-        unsafe {
+        let started = std::time::Instant::now();
+        let mut copied = started;
+        let mut blitted = started;
+        let result = unsafe {
             match source {
                 Some(Source::Texture(texture, area)) => self.context.CopySubresourceRegion(
                     &self.input_texture,
@@ -237,6 +240,7 @@ impl Nv12Converter {
                 ),
                 None => {}
             }
+            copied = std::time::Instant::now();
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 pInputSurface: ManuallyDrop::new(Some(self.input_view.clone())),
@@ -248,11 +252,22 @@ impl Nv12Converter {
                     .VideoProcessorBlt(&self.processor, &output, 0, &streams);
             let [mut stream] = streams;
             ManuallyDrop::drop(&mut stream.pInputSurface);
+            blitted = std::time::Instant::now();
             if reads_capture_texture {
                 self.context.Flush();
             }
             result
+        };
+        let total = started.elapsed();
+        if total.as_millis() > 20 {
+            tracing::debug!(
+                copy_ms = (copied - started).as_millis() as u64,
+                blt_ms = (blitted - copied).as_millis() as u64,
+                flush_ms = (started + total - blitted).as_millis() as u64,
+                "NV12 conversion steps"
+            );
         }
+        result
     }
 }
 
@@ -404,8 +419,10 @@ impl D3D11HwFrames {
         &self,
         source: Option<Source<'_>>,
     ) -> Result<ffmpeg::frame::Video, D3D11HwError> {
+        let started = std::time::Instant::now();
         let mut frame = ffmpeg::frame::Video::empty();
         let result = unsafe { av_hwframe_get_buffer(self.frames_ctx, frame.as_mut_ptr(), 0) };
+        let surface_ms = started.elapsed().as_millis();
         if result < 0 {
             return Err(D3D11HwError::NoSurface(result));
         }
@@ -424,6 +441,14 @@ impl D3D11HwFrames {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .convert(source, surface, index)
             .map_err(D3D11HwError::VideoProcessor)?;
+        let total_ms = started.elapsed().as_millis();
+        if total_ms > 20 {
+            tracing::debug!(
+                surface_ms,
+                convert_ms = total_ms - surface_ms,
+                "NV12 conversion of one frame was slow"
+            );
+        }
         Ok(frame)
     }
 }
