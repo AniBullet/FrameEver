@@ -406,7 +406,15 @@ mod win {
             )
         }?;
         let device = device.ok_or_else(|| anyhow!("no device"))?;
-        let duplication = unsafe { output.DuplicateOutput(&device) }?;
+        let output5: windows::Win32::Graphics::Dxgi::IDXGIOutput5 = output.cast()?;
+        let duplication = unsafe {
+            output5.DuplicateOutput1(
+                &device,
+                0,
+                &[windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM],
+            )
+        };
+        let duplication = duplication?;
         let start = std::time::Instant::now();
         let mut presents = Vec::new();
         while start.elapsed().as_secs_f64() < args.seconds {

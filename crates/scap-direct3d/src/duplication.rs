@@ -1,0 +1,182 @@
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+};
+use windows::{
+    Foundation::TimeSpan,
+    Win32::{
+        Graphics::{
+            Direct3D11::{D3D11_BOX, ID3D11Device, ID3D11Texture2D},
+            Dxgi::{
+                Common::DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_ERROR_ACCESS_LOST,
+                DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIDevice,
+                IDXGIOutput5, IDXGIOutputDuplication,
+            },
+            Gdi::HMONITOR,
+        },
+        System::Performance::QueryPerformanceFrequency,
+    },
+    core::Interface,
+};
+
+use crate::{Frame, PixelFormat, StagingTexturePool, bridge::Bridge};
+
+pub struct DuplicationCapturer {
+    stop: Arc<AtomicBool>,
+    run: Option<Box<dyn FnOnce() -> JoinHandle<()> + Send>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DuplicationCapturer {
+    pub fn new(
+        monitor: HMONITOR,
+        crop: Option<D3D11_BOX>,
+        consumer: ID3D11Device,
+        mut admit: impl FnMut(TimeSpan) -> bool + Send + 'static,
+        mut callback: impl FnMut(Frame) -> windows::core::Result<()> + Send + 'static,
+        mut closed_callback: impl FnMut() -> windows::core::Result<()> + Send + 'static,
+    ) -> windows::core::Result<Self> {
+        let pixel_format = PixelFormat::R8G8B8A8Unorm;
+        let bridge = Bridge::new(&consumer, pixel_format)?;
+        let output = output_for(&bridge.capture_device, monitor)?;
+        let mut duplication = duplicate(&output, &bridge.capture_device)?;
+        let consumer_context = unsafe { consumer.GetImmediateContext() }?;
+        let staging_pool = Arc::new(StagingTexturePool::new(consumer.clone(), pixel_format));
+        let mut frequency = 0i64;
+        unsafe { QueryPerformanceFrequency(&mut frequency) }?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let run = move || {
+            std::thread::Builder::new()
+                .name("dxgi-duplication".into())
+                .spawn(move || {
+                    while !thread_stop.load(Ordering::Relaxed) {
+                        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+                        let mut resource = None;
+                        match unsafe { duplication.AcquireNextFrame(100, &mut info, &mut resource) }
+                        {
+                            Ok(()) => {}
+                            Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+                            Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => {
+                                match duplicate(&output, &bridge.capture_device) {
+                                    Ok(fresh) => duplication = fresh,
+                                    Err(error) => {
+                                        tracing::warn!(%error, "Desktop duplication lost");
+                                        std::thread::sleep(std::time::Duration::from_millis(100));
+                                    }
+                                }
+                                continue;
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "Desktop duplication stopped");
+                                let _ = closed_callback();
+                                return;
+                            }
+                        }
+                        let delivered = (|| -> windows::core::Result<Option<Frame>> {
+                            if info.LastPresentTime == 0 {
+                                return Ok(None);
+                            }
+                            let time = TimeSpan {
+                                Duration: (info.LastPresentTime as i128 * 10_000_000
+                                    / frequency as i128)
+                                    as i64,
+                            };
+                            if !admit(time) {
+                                return Ok(None);
+                            }
+                            let texture: ID3D11Texture2D = resource
+                                .as_ref()
+                                .ok_or_else(windows::core::Error::from_thread)?
+                                .cast()?;
+                            let mut desc = Default::default();
+                            unsafe { texture.GetDesc(&mut desc) };
+                            let region = crop.unwrap_or(D3D11_BOX {
+                                left: 0,
+                                top: 0,
+                                right: desc.Width,
+                                bottom: desc.Height,
+                                front: 0,
+                                back: 1,
+                            });
+                            let slot = bridge.hand_over(&texture, region)?;
+                            let bridge = bridge.clone();
+                            Ok(Some(Frame {
+                                width: region.right - region.left,
+                                height: region.bottom - region.top,
+                                pixel_format,
+                                time,
+                                held: None,
+                                texture: slot.consumer.clone(),
+                                d3d_device: consumer.clone(),
+                                d3d_context: consumer_context.clone(),
+                                staging_pool: staging_pool.clone(),
+                                recycle: Some(Box::new(move || bridge.give_back(slot))),
+                            }))
+                        })();
+                        drop(resource);
+                        let _ = unsafe { duplication.ReleaseFrame() };
+                        match delivered {
+                            Ok(Some(frame)) => {
+                                let _ = callback(frame);
+                            }
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!(%error, "Desktop duplication frame failed"),
+                        }
+                    }
+                })
+                .expect("spawn the desktop duplication thread")
+        };
+        Ok(Self {
+            stop,
+            run: Some(Box::new(run)),
+            thread: None,
+        })
+    }
+
+    pub fn start(&mut self) -> windows::core::Result<()> {
+        if let Some(run) = self.run.take() {
+            self.thread = Some(run());
+        }
+        Ok(())
+    }
+
+    pub fn stop(&mut self) -> windows::core::Result<()> {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DuplicationCapturer {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn output_for(device: &ID3D11Device, monitor: HMONITOR) -> windows::core::Result<IDXGIOutput5> {
+    let adapter = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter() }?;
+    let mut index = 0;
+    while let Ok(output) = unsafe { adapter.EnumOutputs(index) } {
+        if unsafe { output.GetDesc() }?.Monitor == monitor {
+            return output.cast();
+        }
+        index += 1;
+    }
+    Err(windows::core::Error::new(
+        windows::Win32::Foundation::E_INVALIDARG,
+        "The display is not on the capture adapter",
+    ))
+}
+
+fn duplicate(
+    output: &IDXGIOutput5,
+    device: &ID3D11Device,
+) -> windows::core::Result<IDXGIOutputDuplication> {
+    unsafe { output.DuplicateOutput1(device, 0, &[DXGI_FORMAT_R8G8B8A8_UNORM]) }
+}

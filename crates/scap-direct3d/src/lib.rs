@@ -1,6 +1,9 @@
 #![cfg(windows)]
 
 mod bridge;
+mod duplication;
+
+pub use duplication::DuplicationCapturer;
 mod windows_version;
 
 pub use windows_version::WindowsVersion;

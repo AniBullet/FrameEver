@@ -936,14 +936,76 @@ fn closed_callback(
     }
 }
 
+enum Capture {
+    Graphics(scap_direct3d::Capturer),
+    Duplication(scap_direct3d::DuplicationCapturer),
+}
+
+impl Capture {
+    fn start(&mut self) -> windows::core::Result<()> {
+        match self {
+            Self::Graphics(capturer) => capturer.start(),
+            Self::Duplication(capturer) => capturer.start(),
+        }
+    }
+
+    fn stop(&mut self) -> windows::core::Result<()> {
+        match self {
+            Self::Graphics(capturer) => capturer.stop(),
+            Self::Duplication(capturer) => capturer.stop(),
+        }
+    }
+}
+
 fn create_d3d_capturers(
     params: &CreateCapturerParams,
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
-) -> anyhow::Result<Vec<scap_direct3d::Capturer>> {
+) -> anyhow::Result<Vec<Capture>> {
     match params.span {
-        Some(span) => create_span_capturers(params, span, error_tx),
-        None => create_d3d_capturer(params, error_tx).map(|capturer| vec![capturer]),
+        Some(span) => Ok(create_span_capturers(params, span, error_tx)?
+            .into_iter()
+            .map(Capture::Graphics)
+            .collect()),
+        None if params.window_id.is_none() => match create_duplication_capturer(params, error_tx) {
+            Ok(capturer) => Ok(vec![Capture::Duplication(capturer)]),
+            Err(error) => {
+                warn!(%error, "Desktop duplication unavailable, capturing the display with WGC");
+                Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)])
+            }
+        },
+        None => Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)]),
     }
+}
+
+fn create_duplication_capturer(
+    params: &CreateCapturerParams,
+    error_tx: &mpsc::Sender<CaptureClosureEvent>,
+) -> anyhow::Result<scap_direct3d::DuplicationCapturer> {
+    let monitor = Display::from_id(params.display_id)
+        .ok_or_else(|| anyhow!("Display not found for ID: {:?}", params.display_id))?
+        .raw_handle()
+        .inner();
+    let mut admission = CadenceAdmission::new(params);
+    let mut delivery = FrameDelivery::new(params);
+    let first_frame = params.first_frame.clone();
+    let capturer = scap_direct3d::DuplicationCapturer::new(
+        monitor,
+        params.settings.crop,
+        params.d3d_device.clone(),
+        move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
+        move |frame| {
+            let capture_time = frame.system_relative_time();
+            delivery.deliver(capture_time.Duration, ScreenFrame::Captured(frame));
+            Ok(())
+        },
+        closed_callback(params, error_tx),
+    )
+    .map_err(|error| {
+        first_frame.complete(Err(format!("Desktop duplication failed: {error}")));
+        anyhow!("{error}")
+    })?;
+    info!("Capturing the display with desktop duplication");
+    Ok(capturer)
 }
 
 fn create_span_capturers(
@@ -1047,7 +1109,7 @@ fn create_d3d_capturer(
     .map_err(|e| anyhow!("{e}"))
 }
 
-fn start_capturers(capturers: &mut [scap_direct3d::Capturer]) -> anyhow::Result<()> {
+fn start_capturers(capturers: &mut [Capture]) -> anyhow::Result<()> {
     if capturers.is_empty() {
         return Err(anyhow!("No capturer available"));
     }
@@ -1057,7 +1119,7 @@ fn start_capturers(capturers: &mut [scap_direct3d::Capturer]) -> anyhow::Result<
     Ok(())
 }
 
-fn stop_capturers(capturers: &mut Vec<scap_direct3d::Capturer>) -> anyhow::Result<()> {
+fn stop_capturers(capturers: &mut Vec<Capture>) -> anyhow::Result<()> {
     let mut result = Ok(());
     for mut capturer in capturers.drain(..) {
         if let Err(error) = capturer.stop() {
