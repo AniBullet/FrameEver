@@ -509,7 +509,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         let mut settings = scap_direct3d::Settings {
             pixel_format: Direct3DCapture::PIXEL_FORMAT,
             crop,
-            own_capture_device: crate::capture_engine::smooth(),
+            own_capture_device: crate::capture_engine::smooth() && window_id.is_none(),
             ..Default::default()
         };
 
