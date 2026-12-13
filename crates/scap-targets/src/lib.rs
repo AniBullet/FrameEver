@@ -139,6 +139,11 @@ impl Window {
         WindowImpl::get_topmost_at_cursor().map(Self)
     }
 
+    #[cfg(windows)]
+    pub fn topmost_at(x: f64, y: f64) -> Option<Self> {
+        WindowImpl::topmost_at(x, y).map(Self)
+    }
+
     pub fn id(&self) -> WindowId {
         WindowId(self.0.id())
     }

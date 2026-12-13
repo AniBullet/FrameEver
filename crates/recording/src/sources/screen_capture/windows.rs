@@ -404,7 +404,9 @@ impl ScreenFrame {
                 Quality: 0,
             },
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0
+                | ::windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0)
+                as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
@@ -439,6 +441,21 @@ impl output_pipeline::VideoFrame for VideoFrame {
     }
 }
 
+fn window_covering(display: &DisplayId, area: CropBounds) -> Option<WindowId> {
+    let display = Display::from_id(display)?.raw_handle().physical_bounds()?;
+    let left = display.position().x() + area.position().x();
+    let top = display.position().y() + area.position().y();
+    let right = left + area.size().width();
+    let bottom = top + area.size().height();
+    let window = Window::topmost_at((left + right) / 2.0, (top + bottom) / 2.0)?;
+    let bounds = window.raw_handle().physical_bounds()?;
+    let covers = bounds.position().x() <= left
+        && bounds.position().y() <= top
+        && bounds.position().x() + bounds.size().width() >= right
+        && bounds.position().y() + bounds.size().height() >= bottom;
+    covers.then(|| window.id())
+}
+
 fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
     let position = visible.position();
     let size = visible.size().map(|v| (v / 2.0).floor() * 2.0);
@@ -458,7 +475,19 @@ impl ScreenCaptureConfig<Direct3DCapture> {
     pub async fn to_sources(
         &self,
     ) -> anyhow::Result<(VideoSourceConfig, Option<SystemAudioSourceConfig>)> {
-        let crop = match &self.config.window {
+        let window_id = self.config.window.clone().or_else(|| {
+            let area = self.config.crop_bounds?;
+            if !crate::capture_engine::smooth() || self.config.span.is_some() {
+                return None;
+            }
+            let window = window_covering(&self.config.display, area)?;
+            info!(
+                window = ?window,
+                "Capturing the window under the area, like OBS window capture"
+            );
+            Some(window)
+        });
+        let crop = match &window_id {
             None => self
                 .config
                 .crop_bounds
@@ -493,7 +522,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         }
 
         if let Ok(true) = scap_direct3d::Settings::can_min_update_interval() {
-            let single_display = self.config.window.is_none() && self.config.span.is_none();
+            let single_display = window_id.is_none() && self.config.span.is_none();
             settings.min_update_interval = Some(match Display::from_id(&self.config.display) {
                 Some(display) if single_display => {
                     wgc_min_update_interval(self.config.fps, display.refresh_rate())
@@ -510,12 +539,8 @@ impl ScreenCaptureConfig<Direct3DCapture> {
             VideoSourceConfig {
                 video_info: self.video_info,
                 display_id: self.config.display.clone(),
-                window_id: self.config.window.clone(),
-                span: self
-                    .config
-                    .span
-                    .clone()
-                    .filter(|_| self.config.window.is_none()),
+                span: self.config.span.clone().filter(|_| window_id.is_none()),
+                window_id,
                 settings,
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),

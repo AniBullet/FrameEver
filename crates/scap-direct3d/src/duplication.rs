@@ -63,6 +63,8 @@ impl DuplicationCapturer {
                 .name("dxgi-duplication".into())
                 .spawn(move || {
                     let mut presents = 0u64;
+                    let mut accumulated = 0u64;
+                    let mut longest_wait = std::time::Duration::ZERO;
                     let mut desktop: Option<ID3D11Texture2D> = None;
                     let mut delivered_frames = 0u64;
                     let mut slowest_copy = std::time::Duration::ZERO;
@@ -71,20 +73,29 @@ impl DuplicationCapturer {
                         if window.elapsed() >= std::time::Duration::from_secs(5) {
                             tracing::debug!(
                                 presents,
+                                accumulated,
+                                longest_wait_ms = longest_wait.as_millis() as u64,
                                 delivered_frames,
                                 slowest_copy_ms = slowest_copy.as_millis() as u64,
                                 "Desktop duplication in the last 5 s"
                             );
                             presents = 0;
+                            accumulated = 0;
+                            longest_wait = std::time::Duration::ZERO;
                             delivered_frames = 0;
                             slowest_copy = std::time::Duration::ZERO;
                             window = std::time::Instant::now();
                         }
                         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                         let mut resource = None;
-                        match unsafe { duplication.AcquireNextFrame(100, &mut info, &mut resource) }
-                        {
-                            Ok(()) => {}
+                        let waiting = std::time::Instant::now();
+                        let acquired =
+                            unsafe { duplication.AcquireNextFrame(100, &mut info, &mut resource) };
+                        longest_wait = longest_wait.max(waiting.elapsed());
+                        match acquired {
+                            Ok(()) => {
+                                accumulated += u64::from(info.AccumulatedFrames);
+                            }
                             Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                             Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => {
                                 match duplicate(&output, &bridge.capture_device) {

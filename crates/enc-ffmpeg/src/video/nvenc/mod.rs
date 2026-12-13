@@ -41,6 +41,7 @@ const OUTPUT_DELAY: usize = 8;
 const MINIMUM_API: u32 = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
 const KEY_FOR_ENCODER: u64 = 1;
 const KEY_FOR_CONVERTER: u64 = 0;
+const HANDOVER_TIMEOUT_MS: u32 = 500;
 
 const H264: GUID = GUID {
     Data1: 0x6bc82762,
@@ -71,6 +72,8 @@ pub enum NativeNvencError {
     Call { call: &'static str, status: i32 },
     #[error("D3D11 for NVENC: {0}")]
     D3D11(#[from] windows::core::Error),
+    #[error("The NVENC encoder did not free a frame slot within {HANDOVER_TIMEOUT_MS} ms")]
+    SlotBusy,
     #[error("The NVENC encoder thread stopped")]
     Stopped,
 }
@@ -203,8 +206,20 @@ impl NativeNvenc {
         let slot = self.next;
         self.next = (self.next + 1) % SLOTS;
         let shared = &self.slots[slot];
+        let acquired = unsafe {
+            (Interface::vtable(&shared.mutex).AcquireSync)(
+                shared.mutex.as_raw(),
+                KEY_FOR_CONVERTER,
+                HANDOVER_TIMEOUT_MS,
+            )
+        };
+        if acquired.is_err() {
+            return Err(windows::core::Error::from_hresult(acquired).into());
+        }
+        if acquired.0 != 0 {
+            return Err(NativeNvencError::SlotBusy);
+        }
         unsafe {
-            shared.mutex.AcquireSync(KEY_FOR_CONVERTER, u32::MAX)?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             shared.texture.GetDesc(&mut desc);
             self.context.CopySubresourceRegion(

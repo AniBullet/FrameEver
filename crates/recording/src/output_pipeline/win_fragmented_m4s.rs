@@ -1542,6 +1542,7 @@ mod tests {
         EncoderFinishWait, FinishableEncoderState, ScreenFrameAccounting, SharedHealthSender,
         finish_segmented_encoder_impl, hand_to_encoder, reference_video_frame,
     };
+    use crate::frame_overlays::FrameOverlays;
     use std::{sync::mpsc::sync_channel, thread::JoinHandle, time::Duration};
 
     #[test]
@@ -1651,7 +1652,15 @@ mod tests {
         frame_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
         texture_size: Option<(u32, u32)>,
     ) -> usize {
-        record_solid_frames_every(encoder_device, frame_device, texture_size, 33, false).await
+        record_solid_frames_every(
+            encoder_device,
+            frame_device,
+            texture_size,
+            33,
+            false,
+            FrameOverlays::default(),
+        )
+        .await
     }
 
     async fn record_solid_frames_every(
@@ -1660,6 +1669,7 @@ mod tests {
         texture_size: Option<(u32, u32)>,
         every_ms: u64,
         smooth: bool,
+        overlays: FrameOverlays,
     ) -> usize {
         use super::{WindowsFragmentedM4SMuxer, WindowsFragmentedM4SMuxerConfig};
         use crate::{Muxer, TaskPool, VideoMuxer, screen_capture};
@@ -1678,6 +1688,7 @@ mod tests {
             WindowsFragmentedM4SMuxerConfig {
                 zero_copy_device: Some(encoder_device.clone()),
                 smooth,
+                overlays,
                 ..Default::default()
             },
             segments.clone(),
@@ -1760,10 +1771,49 @@ mod tests {
     async fn the_smooth_engine_writes_a_steady_thirty_frames_a_second_from_a_source_sending_ten() {
         ffmpeg::init().unwrap();
         let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let written = record_solid_frames_every(&device, &device, None, 100, true).await;
+        let written = record_solid_frames_every(
+            &device,
+            &device,
+            None,
+            100,
+            true,
+            FrameOverlays::default(),
+        )
+        .await;
         assert!(
             (115..=135).contains(&written),
             "the fixed clock wrote {written} frames for 40 sent over four seconds"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_smooth_engine_keeps_its_pace_with_the_input_display_drawn_on_the_gpu() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let display = crate::live_input_display::LiveInputDisplay::new(
+            crate::live_input_display::InstantInputDisplay {
+                shown: true,
+                ..Default::default()
+            },
+        );
+        display.set_visible(true);
+        let started = std::time::Instant::now();
+        let written = record_solid_frames_every(
+            &device,
+            &device,
+            None,
+            33,
+            true,
+            FrameOverlays {
+                click_highlight: None,
+                input_display: Some(display),
+            },
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5) && (40..=75).contains(&written),
+            "with the input display {written} frames in {:?}",
+            started.elapsed()
         );
     }
 
