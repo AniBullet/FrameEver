@@ -707,6 +707,46 @@ struct CreateCapturerParams<'a> {
     frame_accounting: Arc<ScreenFrameAccounting>,
 }
 
+struct SourceGaps {
+    last: atomic::AtomicI64,
+    over_50ms: AtomicU32,
+    longest: atomic::AtomicI64,
+}
+
+impl SourceGaps {
+    const fn new() -> Self {
+        Self {
+            last: atomic::AtomicI64::new(0),
+            over_50ms: AtomicU32::new(0),
+            longest: atomic::AtomicI64::new(0),
+        }
+    }
+
+    fn arrived(&self, time_100ns: i64) {
+        let last = self.last.swap(time_100ns, atomic::Ordering::Relaxed);
+        if last == 0 || time_100ns <= last {
+            return;
+        }
+        let gap = time_100ns - last;
+        if gap > 100_000_000 {
+            return;
+        }
+        if gap > 500_000 {
+            self.over_50ms.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+        self.longest.fetch_max(gap, atomic::Ordering::Relaxed);
+    }
+
+    fn take(&self) -> (u32, f64) {
+        (
+            self.over_50ms.swap(0, atomic::Ordering::Relaxed),
+            self.longest.swap(0, atomic::Ordering::Relaxed) as f64 / 10_000.0,
+        )
+    }
+}
+
+static SOURCE_GAPS: SourceGaps = SourceGaps::new();
+
 struct FrameDelivery {
     video_frame_counter: Arc<AtomicU32>,
     video_drop_counter: Arc<AtomicU32>,
@@ -771,6 +811,7 @@ impl FrameDelivery {
     }
 
     fn deliver(&mut self, capture_time: i64, frame: ScreenFrame) {
+        SOURCE_GAPS.arrived(capture_time);
         let timestamp =
             Timestamp::PerformanceCounter(PerformanceCounterTimestamp::from_100ns(capture_time));
         let frame_width = frame.width();
@@ -1314,9 +1355,12 @@ impl output_pipeline::VideoSource for VideoSource {
                                         );
                                     }
                                 } else {
+                                    let (gaps_over_50ms, longest_gap_ms) = SOURCE_GAPS.take();
                                     debug!(
                                         captured = captured,
                                         decimated = decimated,
+                                        gaps_over_50ms,
+                                        longest_gap_ms,
                                         "Screen capture frames"
                                     );
                                 }
