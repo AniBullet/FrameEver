@@ -80,6 +80,8 @@ pub enum ChannelOrder {
     Bgra,
 }
 
+pub(crate) type GpuLayer = ((usize, usize), (usize, usize), Vec<u8>);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Disc {
     center: (f32, f32),
@@ -100,6 +102,29 @@ impl Disc {
             right as usize,
             bottom as usize,
         ))
+    }
+
+    pub(crate) fn layer(&self, frame: (u32, u32)) -> Option<GpuLayer> {
+        let (left, top, right, bottom) = self.bounds(frame)?;
+        let (width, height) = (right - left, bottom - top);
+        let mut pixels = vec![0u8; width * height * 4];
+        for y in top..bottom {
+            let dy = y as f32 + 0.5 - self.center.1;
+            for x in left..right {
+                let dx = x as f32 + 0.5 - self.center.0;
+                let coverage = (self.radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                let weight = coverage * self.opacity;
+                if weight <= 0.0 {
+                    continue;
+                }
+                let at = ((y - top) * width + (x - left)) * 4;
+                for (channel, target) in pixels[at..at + 3].iter_mut().zip(AMBER) {
+                    *channel = (f32::from(target) * weight).round() as u8;
+                }
+                pixels[at + 3] = (255.0 * weight).round() as u8;
+            }
+        }
+        Some(((left, top), (width, height), pixels))
     }
 
     pub(crate) fn paint(
@@ -259,6 +284,32 @@ mod tests {
 
     fn highlights() -> ClickHighlights {
         ClickHighlights::new(CaptureArea::new((1920.0, 0.0, 200.0, 200.0), None), 1.0)
+    }
+
+    #[test]
+    fn a_click_drawn_on_the_gpu_matches_the_one_painted_into_pixels() {
+        let highlights = highlights();
+        let start = Instant::now();
+        highlights.press(start, (1920 + 100, 100));
+        let discs = highlights.discs(start + Duration::from_millis(10), (200, 200));
+        assert_eq!(discs.len(), 1);
+        let mut painted = black_frame(200, 200);
+        let stride = painted.stride(0);
+        discs[0].paint(painted.data_mut(0), stride, (200, 200), ChannelOrder::Rgba);
+        let ((left, top), (width, height), layer) = discs[0].layer((200, 200)).unwrap();
+        for y in 0..height {
+            for x in 0..width {
+                let at = (y * width + x) * 4;
+                let over_black = [layer[at], layer[at + 1], layer[at + 2]];
+                let pixel = frame_pixel(&painted, left + x, top + y);
+                for channel in 0..3 {
+                    assert!(
+                        over_black[channel].abs_diff(pixel[channel]) <= 1,
+                        "({x}, {y}) {over_black:?} {pixel:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

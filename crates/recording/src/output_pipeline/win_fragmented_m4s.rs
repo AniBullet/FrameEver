@@ -893,9 +893,6 @@ fn paint_overlays_on_gpu(
     now: std::time::Instant,
 ) -> bool {
     let size = (frame.width(), frame.height());
-    if baker.needs_pixels(now, size) {
-        return false;
-    }
     let texture = frame.texture();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { texture.GetDesc(&mut desc) };
@@ -912,19 +909,22 @@ fn paint_overlays_on_gpu(
     let Some(painter) = painter else {
         return false;
     };
-    let Some(((left, top), (width, height), picture)) = baker.input_layer(size) else {
-        return true;
-    };
-    painter
-        .paint(
-            texture,
-            size,
-            (left as u32, top as u32),
-            (width as u32, height as u32),
-            picture,
-        )
-        .inspect_err(|error| warn!(%error, "Drawing the input display on the GPU failed"))
-        .is_ok()
+    let clicks = baker.click_layers(now, size);
+    let input = baker
+        .input_layer(size)
+        .map(|(origin, extent, picture)| (origin, extent, picture.to_vec()));
+    input.iter().chain(clicks.iter()).all(|((left, top), (width, height), picture)| {
+        painter
+            .paint(
+                texture,
+                size,
+                (*left as u32, *top as u32),
+                (*width as u32, *height as u32),
+                picture,
+            )
+            .inspect_err(|error| warn!(%error, "Drawing overlays on the GPU failed"))
+            .is_ok()
+    })
 }
 
 fn encoder_frame(

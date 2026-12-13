@@ -101,8 +101,11 @@ impl FrameBaker {
             .unwrap_or_default()
     }
 
-    pub fn needs_pixels(&self, now: Instant, size: (u32, u32)) -> bool {
-        !self.discs(now, size).is_empty()
+    pub fn click_layers(&self, now: Instant, size: (u32, u32)) -> Vec<crate::click_highlight::GpuLayer> {
+        self.discs(now, size)
+            .iter()
+            .filter_map(|disc| disc.layer(size))
+            .collect()
     }
 
     pub fn input_layer(
