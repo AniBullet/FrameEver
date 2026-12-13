@@ -94,7 +94,7 @@ mod win {
                 {
                     let frame_tx = frame_tx.clone();
                     move |frame| {
-                        let frame_time = frame.system_relative_time();
+                        let frame_time = frame.inner().SystemRelativeTime()?;
 
                         let first_time = first_time.get_or_insert(frame_time);
                         let timestamp = TimeSpan {

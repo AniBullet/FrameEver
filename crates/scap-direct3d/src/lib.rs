@@ -15,7 +15,10 @@ use std::{
 use windows::{
     Foundation::{Metadata::ApiInformation, TimeSpan, TypedEventHandler},
     Graphics::{
-        Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
+        Capture::{
+            Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
+            GraphicsCaptureSession,
+        },
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
     },
     Win32::{
@@ -155,59 +158,35 @@ struct PooledStagingTexture {
     height: u32,
 }
 
-const MAX_FRAMES_WAITING_FOR_THE_ENCODER: usize = 16;
-
 struct RecyclePool<T> {
-    state: Mutex<RecycleState<T>>,
-    limit: usize,
+    free: Mutex<Vec<T>>,
 }
 
-struct RecycleState<T> {
-    free: Vec<T>,
-    live: usize,
+impl<T> Default for RecyclePool<T> {
+    fn default() -> Self {
+        Self {
+            free: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl<T> RecyclePool<T> {
-    fn with_limit(limit: usize) -> Self {
-        Self {
-            state: Mutex::new(RecycleState {
-                free: Vec::new(),
-                live: 0,
-            }),
-            limit,
+    fn take<E>(&self, create: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let free = self
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        match free {
+            Some(item) => Ok(item),
+            None => create(),
         }
-    }
-
-    fn take_where<E>(
-        &self,
-        keep: impl Fn(&T) -> bool,
-        create: impl FnOnce() -> Result<T, E>,
-    ) -> Result<Option<T>, E> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(item) = state.free.pop() {
-            if keep(&item) {
-                return Ok(Some(item));
-            }
-            state.live -= 1;
-        }
-        if state.live >= self.limit {
-            return Ok(None);
-        }
-        state.live += 1;
-        drop(state);
-        create().map(Some).inspect_err(|_| {
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .live -= 1;
-        })
     }
 
     fn give(&self, item: T) {
-        self.state
+        self.free
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .free
             .push(item);
     }
 }
@@ -578,7 +557,7 @@ impl Capturer {
 
         let frame_pool_size = settings
             .fps
-            .map(|fps| ((fps as f32 / 30.0 * 4.0).ceil() as i32).clamp(4, 8))
+            .map(|fps| ((fps as f32 / 30.0 * 2.0).ceil() as i32).clamp(2, 4))
             .unwrap_or(2);
 
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
@@ -612,16 +591,14 @@ impl Capturer {
         }
 
         let crop_data = settings.crop;
-        let copy_pool = Arc::new(RecyclePool::<ID3D11Texture2D>::with_limit(
-            MAX_FRAMES_WAITING_FOR_THE_ENCODER,
-        ));
-        let create_copy_texture = {
+        let crop_pool = Arc::new(RecyclePool::<ID3D11Texture2D>::default());
+        let create_crop_texture = {
             let d3d_device = d3d_device.clone();
             let pixel_format = settings.pixel_format;
-            move |width: u32, height: u32| -> windows::core::Result<ID3D11Texture2D> {
+            move |crop: D3D11_BOX| -> windows::core::Result<ID3D11Texture2D> {
                 let desc = D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
+                    Width: crop.right - crop.left,
+                    Height: crop.bottom - crop.top,
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: pixel_format.as_dxgi(),
@@ -640,15 +617,8 @@ impl Capturer {
                 texture.ok_or_else(windows::core::Error::from_thread)
             }
         };
-        if let Some(crop) = crop_data
-            && let Some(texture) = copy_pool
-                .take_where(
-                    |_| true,
-                    || create_copy_texture(crop.right - crop.left, crop.bottom - crop.top),
-                )
-                .map_err(NewCapturerError::CropTexture)?
-        {
-            copy_pool.give(texture);
+        if let Some(crop) = crop_data {
+            crop_pool.give(create_crop_texture(crop).map_err(NewCapturerError::CropTexture)?);
         }
 
         let frame_arrived_token = frame_pool
@@ -659,7 +629,7 @@ impl Capturer {
                     let stop_flag = stop_flag.clone();
                     let staging_pool = staging_pool.clone();
                     let callback_activity = callback_activity.clone();
-                    let copy_pool = copy_pool.clone();
+                    let crop_pool = crop_pool.clone();
 
                     move |frame_pool, _| {
                         let _activity_guard = callback_activity.enter();
@@ -672,74 +642,58 @@ impl Capturer {
                             return Ok(());
                         };
 
-                        let frame = newest_frame(
-                            || frame_pool.TryGetNextFrame(),
-                            |stale| {
-                                let _ = stale.Close();
-                            },
-                        )?;
-                        let system_relative_time = frame.SystemRelativeTime()?;
+                        let frame = frame_pool.TryGetNextFrame()?;
 
-                        if !(admit.lock().unwrap_or_else(PoisonError::into_inner))(
-                            system_relative_time,
-                        ) {
+                        if let Ok(time) = frame.SystemRelativeTime()
+                            && !(admit.lock().unwrap_or_else(PoisonError::into_inner))(time)
+                        {
                             return Ok(());
                         }
 
                         let size = frame.ContentSize()?;
+
                         let surface = frame.Surface()?;
                         let dxgi_interface = surface.cast::<IDirect3DDxgiInterfaceAccess>()?;
-                        let source = unsafe { dxgi_interface.GetInterface::<ID3D11Texture2D>() }?;
-                        let mut source_desc = D3D11_TEXTURE2D_DESC::default();
-                        unsafe { source.GetDesc(&mut source_desc) };
+                        let texture = unsafe { dxgi_interface.GetInterface::<ID3D11Texture2D>() }?;
 
-                        let region = copy_region(
-                            crop_data,
-                            (size.Width.max(0) as u32, size.Height.max(0) as u32),
-                            (source_desc.Width, source_desc.Height),
-                        );
-                        let (width, height) =
-                            (region.right - region.left, region.bottom - region.top);
-                        if width == 0 || height == 0 {
-                            return Ok(());
-                        }
+                        let frame = if let Some(crop) = crop_data {
+                            let cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
+                            unsafe {
+                                d3d_context.CopySubresourceRegion(
+                                    &cropped_texture,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    &texture,
+                                    0,
+                                    Some(&crop),
+                                );
+                            }
 
-                        let Some(texture) = copy_pool.take_where(
-                            |t| texture_size(t) == (width, height),
-                            || create_copy_texture(width, height),
-                        )?
-                        else {
-                            let _ = frame.Close();
-                            return Ok(());
-                        };
-                        unsafe {
-                            d3d_context.CopySubresourceRegion(
-                                &texture,
-                                0,
-                                0,
-                                0,
-                                0,
-                                &source,
-                                0,
-                                Some(&region),
-                            );
-                            d3d_context.Flush();
-                        }
-                        drop(source);
-                        drop(dxgi_interface);
-                        drop(surface);
-                        let _ = frame.Close();
-
-                        let frame = Frame {
-                            width,
-                            height,
-                            pixel_format: settings.pixel_format,
-                            system_relative_time,
-                            texture,
-                            d3d_context: d3d_context.clone(),
-                            d3d_device: d3d_device.clone(),
-                            staging_pool: staging_pool.clone(),
-                            recycle: Some(copy_pool.clone()),
+                            Frame {
+                                width: crop.right - crop.left,
+                                height: crop.bottom - crop.top,
+                                pixel_format: settings.pixel_format,
+                                inner: frame,
+                                texture: cropped_texture,
+                                d3d_context: d3d_context.clone(),
+                                d3d_device: d3d_device.clone(),
+                                staging_pool: staging_pool.clone(),
+                                recycle: Some(crop_pool.clone()),
+                            }
+                        } else {
+                            Frame {
+                                width: size.Width as u32,
+                                height: size.Height as u32,
+                                pixel_format: settings.pixel_format,
+                                inner: frame,
+                                texture,
+                                d3d_context: d3d_context.clone(),
+                                d3d_device: d3d_device.clone(),
+                                staging_pool: staging_pool.clone(),
+                                recycle: None,
+                            }
                         };
 
                         (callback.lock().unwrap_or_else(PoisonError::into_inner))(frame)
@@ -835,7 +789,7 @@ pub struct Frame {
     width: u32,
     height: u32,
     pixel_format: PixelFormat,
-    system_relative_time: TimeSpan,
+    inner: Direct3D11CaptureFrame,
     texture: ID3D11Texture2D,
     d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
@@ -873,8 +827,8 @@ impl Frame {
         self.pixel_format
     }
 
-    pub fn system_relative_time(&self) -> TimeSpan {
-        self.system_relative_time
+    pub fn inner(&self) -> &Direct3D11CaptureFrame {
+        &self.inner
     }
 
     pub fn texture(&self) -> &ID3D11Texture2D {
@@ -898,53 +852,6 @@ impl Frame {
             self.height,
             self.pixel_format,
         )
-    }
-}
-
-fn texture_size(texture: &ID3D11Texture2D) -> (u32, u32) {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    unsafe { texture.GetDesc(&mut desc) };
-    (desc.Width, desc.Height)
-}
-
-fn newest_frame<T, E>(
-    mut next: impl FnMut() -> Result<T, E>,
-    mut release: impl FnMut(T),
-) -> Result<T, E> {
-    let mut newest = next()?;
-    while let Ok(newer) = next() {
-        release(std::mem::replace(&mut newest, newer));
-    }
-    Ok(newest)
-}
-
-fn copy_region(
-    crop: Option<D3D11_BOX>,
-    (content_width, content_height): (u32, u32),
-    (surface_width, surface_height): (u32, u32),
-) -> D3D11_BOX {
-    let even = |length: u32| length - length % 2;
-    let (left, top, right, bottom) = match crop {
-        Some(crop) => (
-            crop.left.min(surface_width),
-            crop.top.min(surface_height),
-            crop.right.min(surface_width),
-            crop.bottom.min(surface_height),
-        ),
-        None => (
-            0,
-            0,
-            even(content_width.min(surface_width)),
-            even(content_height.min(surface_height)),
-        ),
-    };
-    D3D11_BOX {
-        left,
-        top,
-        right: right.max(left),
-        bottom: bottom.max(top),
-        front: 0,
-        back: 1,
     }
 }
 
@@ -1033,117 +940,24 @@ impl FrameBuffer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{D3D11_BOX, RecyclePool, copy_region, newest_frame};
-
-    fn size(region: D3D11_BOX) -> (u32, u32) {
-        (region.right - region.left, region.bottom - region.top)
-    }
-
-    #[test]
-    fn an_odd_sized_window_is_trimmed_to_the_even_size_the_encoder_expects() {
-        assert_eq!(
-            size(copy_region(None, (3440, 1399), (3440, 1399))),
-            (3440, 1398)
-        );
-        assert_eq!(
-            size(copy_region(None, (1601, 931), (1608, 940))),
-            (1600, 930)
-        );
-    }
-
-    #[test]
-    fn a_cross_display_piece_with_an_odd_width_is_copied_whole_so_the_seam_has_no_gap() {
-        let crop = D3D11_BOX {
-            left: 11,
-            top: 7,
-            right: 11 + 501,
-            bottom: 7 + 301,
-            front: 0,
-            back: 1,
-        };
-        assert_eq!(
-            size(copy_region(Some(crop), (3440, 1440), (3440, 1440))),
-            (501, 301)
-        );
-    }
-
-    #[test]
-    fn a_frame_pool_buffer_wider_than_the_content_is_cut_to_the_content() {
-        assert_eq!(
-            size(copy_region(None, (1920, 1080), (2048, 1152))),
-            (1920, 1080)
-        );
-    }
+    use super::RecyclePool;
 
     #[test]
     fn a_held_item_is_never_handed_out_again() {
-        let pool = RecyclePool::<u32>::with_limit(4);
+        let pool = RecyclePool::<u32>::default();
         let mut next = 0;
         let mut create = || -> Result<u32, ()> {
             next += 1;
             Ok(next)
         };
 
-        let first = pool.take_where(|_| true, &mut create).unwrap().unwrap();
-        let second = pool.take_where(|_| true, &mut create).unwrap().unwrap();
+        let first = pool.take(&mut create).unwrap();
+        let second = pool.take(&mut create).unwrap();
         assert_ne!(first, second);
 
         pool.give(first);
-        let third = pool.take_where(|_| true, &mut create).unwrap().unwrap();
+        let third = pool.take(&mut create).unwrap();
         assert_eq!(third, first);
         assert_ne!(third, second);
-    }
-
-    #[test]
-    fn when_the_encoder_falls_behind_no_more_copies_are_made_than_the_limit() {
-        let pool = RecyclePool::<u32>::with_limit(3);
-        let mut next = 0;
-        let mut create = || -> Result<u32, ()> {
-            next += 1;
-            Ok(next)
-        };
-
-        let held: Vec<_> = (0..3)
-            .map(|_| pool.take_where(|_| true, &mut create).unwrap().unwrap())
-            .collect();
-        assert_eq!(pool.take_where(|_| true, &mut create), Ok(None));
-
-        pool.give(held[0]);
-        assert_eq!(pool.take_where(|_| true, &mut create), Ok(Some(held[0])));
-        assert_eq!(next, 3);
-    }
-
-    #[test]
-    fn a_copy_of_an_old_size_frees_its_place_under_the_limit() {
-        let pool = RecyclePool::<u32>::with_limit(1);
-        let mut next = 0;
-        let mut create = || -> Result<u32, ()> {
-            next += 1;
-            Ok(next)
-        };
-
-        let old = pool.take_where(|_| true, &mut create).unwrap().unwrap();
-        pool.give(old);
-        let resized = pool.take_where(|item| *item != old, &mut create).unwrap();
-        assert_eq!(resized, Some(2));
-    }
-
-    #[test]
-    fn frames_piled_up_in_the_pool_are_released_and_only_the_newest_is_kept() {
-        let mut pool = vec![3, 2, 1];
-        let mut released = Vec::new();
-        let newest = newest_frame(
-            || pool.pop().ok_or(()),
-            |old| released.push(old),
-        );
-        assert_eq!(newest, Ok(3));
-        assert_eq!(released, vec![1, 2]);
-        assert!(pool.is_empty());
-    }
-
-    #[test]
-    fn an_empty_pool_gives_no_frame() {
-        let newest = newest_frame(|| Err::<u32, _>(()), |_| unreachable!());
-        assert_eq!(newest, Err(()));
     }
 }

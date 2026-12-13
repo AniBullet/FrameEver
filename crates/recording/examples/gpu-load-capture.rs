@@ -351,7 +351,7 @@ mod win {
                     times
                         .lock()
                         .unwrap()
-                        .push(frame.system_relative_time().Duration);
+                        .push(frame.inner().SystemRelativeTime().map(|t| t.Duration).unwrap_or_default());
                     Ok(())
                 }
             },
