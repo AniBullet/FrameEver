@@ -628,16 +628,18 @@ impl H264EncoderBuilder {
             return Err(unavailable(reason));
         }
         let hardware_session = HardwareEncoderSession::begin(codec.name());
-        cached_hardware_self_test(
-            codec,
-            &encoder_options,
-            &input_config,
-            width,
-            height,
-            self.bitrate_target,
-            self.crf,
-        )
-        .map_err(H264EncoderError::SelfTest)?;
+        if !self.native_nvenc {
+            cached_hardware_self_test(
+                codec,
+                &encoder_options,
+                &input_config,
+                width,
+                height,
+                self.bitrate_target,
+                self.crf,
+            )
+            .map_err(H264EncoderError::SelfTest)?;
+        }
 
         let fps = input_config.frame_rate.0 / input_config.frame_rate.1.max(1);
         let hw_frames = D3D11HwFrames::new(
