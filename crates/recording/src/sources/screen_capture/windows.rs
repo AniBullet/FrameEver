@@ -1,7 +1,7 @@
 use crate::{
     AudioFrame, SetupCtx, output_pipeline,
     screen_capture::{
-        ComposedFrame, ScreenCaptureConfig, ScreenCaptureFormat, SpanCompositor,
+        ComposedFrame, CropBounds, ScreenCaptureConfig, ScreenCaptureFormat, SpanCompositor,
         cadence::FrameCadenceGate,
         frame_accounting::{FrameLossCarry, ScreenFrameAccounting},
         span::{PixelRect, SpanLayout},
@@ -21,7 +21,10 @@ use futures::{
     channel::{mpsc, oneshot},
 };
 use scap_ffmpeg::*;
-use scap_targets::{Display, DisplayId, Window, WindowId};
+use scap_targets::{
+    Display, DisplayId, Window, WindowId,
+    bounds::PhysicalPosition,
+};
 use std::{
     sync::{
         Arc, Mutex,
@@ -436,34 +439,47 @@ impl output_pipeline::VideoFrame for VideoFrame {
     }
 }
 
+fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
+    let position = visible.position();
+    let size = visible.size().map(|v| (v / 2.0).floor() * 2.0);
+    let left = (position.x() - frame_origin.x()).max(0.0) as u32;
+    let top = (position.y() - frame_origin.y()).max(0.0) as u32;
+    D3D11_BOX {
+        left,
+        top,
+        right: left + size.width().max(0.0) as u32,
+        bottom: top + size.height().max(0.0) as u32,
+        front: 0,
+        back: 1,
+    }
+}
+
 impl ScreenCaptureConfig<Direct3DCapture> {
     pub async fn to_sources(
         &self,
     ) -> anyhow::Result<(VideoSourceConfig, Option<SystemAudioSourceConfig>)> {
-        let crop_bounds = self
-            .config
-            .crop_bounds
-            .filter(|_| self.config.window.is_none());
+        let crop = match &self.config.window {
+            None => self
+                .config
+                .crop_bounds
+                .map(|b| window_frame_crop(b, PhysicalPosition::new(0.0, 0.0))),
+            Some(window) => self.config.crop_bounds.and_then(|visible| {
+                let display = Display::from_id(&self.config.display)?
+                    .raw_handle()
+                    .physical_bounds()?;
+                let window = Window::from_id(window)?.raw_handle().physical_bounds()?;
+                Some(window_frame_crop(
+                    visible,
+                    PhysicalPosition::new(
+                        window.position().x() - display.position().x(),
+                        window.position().y() - display.position().y(),
+                    ),
+                ))
+            }),
+        };
         let mut settings = scap_direct3d::Settings {
             pixel_format: Direct3DCapture::PIXEL_FORMAT,
-            crop: crop_bounds.map(|b| {
-                let position = b.position();
-                let size = b.size().map(|v| (v / 2.0).floor() * 2.0);
-
-                let left = position.x().max(0.0) as u32;
-                let top = position.y().max(0.0) as u32;
-                let right = (position.x() + size.width()).max(0.0) as u32;
-                let bottom = (position.y() + size.height()).max(0.0) as u32;
-
-                D3D11_BOX {
-                    left,
-                    top,
-                    right: right.max(left),
-                    bottom: bottom.max(top),
-                    front: 0,
-                    back: 1,
-                }
-            }),
+            crop,
             ..Default::default()
         };
 
@@ -2085,5 +2101,37 @@ mod first_screen_frame_tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("closed before its first frame"));
+    }
+}
+
+#[cfg(test)]
+mod window_frame_crop_tests {
+    use super::*;
+    use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
+
+    #[test]
+    fn a_maximized_window_with_offscreen_borders_is_cut_to_its_visible_part_on_the_gpu() {
+        let visible = PhysicalBounds::new(
+            PhysicalPosition::new(0.0, 0.0),
+            PhysicalSize::new(3440.0, 1400.0),
+        );
+        let crop = window_frame_crop(visible, PhysicalPosition::new(-8.0, -8.0));
+        assert_eq!(
+            (crop.left, crop.top, crop.right, crop.bottom),
+            (8, 8, 3448, 1408)
+        );
+    }
+
+    #[test]
+    fn a_window_fully_on_screen_is_copied_whole() {
+        let visible = PhysicalBounds::new(
+            PhysicalPosition::new(100.0, 50.0),
+            PhysicalSize::new(1600.0, 900.0),
+        );
+        let crop = window_frame_crop(visible, PhysicalPosition::new(100.0, 50.0));
+        assert_eq!(
+            (crop.left, crop.top, crop.right, crop.bottom),
+            (0, 0, 1600, 900)
+        );
     }
 }
