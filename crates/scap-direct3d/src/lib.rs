@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 mod bridge;
+mod cursor;
 mod duplication;
 
 pub use duplication::DuplicationCapturer;

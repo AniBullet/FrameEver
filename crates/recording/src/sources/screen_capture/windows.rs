@@ -992,6 +992,7 @@ fn create_duplication_capturer(
         monitor,
         params.settings.crop,
         params.d3d_device.clone(),
+        params.settings.is_cursor_capture_enabled.unwrap_or(true),
         move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
         move |frame| {
             let capture_time = frame.system_relative_time();

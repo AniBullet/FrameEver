@@ -22,7 +22,7 @@ use windows::{
     core::Interface,
 };
 
-use crate::{Frame, PixelFormat, StagingTexturePool, bridge::Bridge};
+use crate::{Frame, PixelFormat, StagingTexturePool, bridge::Bridge, cursor::CursorPainter};
 
 pub struct DuplicationCapturer {
     stop: Arc<AtomicBool>,
@@ -35,6 +35,7 @@ impl DuplicationCapturer {
         monitor: HMONITOR,
         crop: Option<D3D11_BOX>,
         consumer: ID3D11Device,
+        show_cursor: bool,
         mut admit: impl FnMut(TimeSpan) -> bool + Send + 'static,
         mut callback: impl FnMut(Frame) -> windows::core::Result<()> + Send + 'static,
         mut closed_callback: impl FnMut() -> windows::core::Result<()> + Send + 'static,
@@ -43,6 +44,13 @@ impl DuplicationCapturer {
         let bridge = Bridge::new(&consumer, pixel_format)?;
         let output = output_for(&bridge.capture_device, monitor)?;
         let mut duplication = duplicate(&output, &bridge.capture_device)?;
+        let mut cursor = if show_cursor {
+            CursorPainter::new(&bridge.capture_device)
+                .inspect_err(|error| tracing::warn!(%error, "Recording without the cursor"))
+                .ok()
+        } else {
+            None
+        };
         let consumer_context = unsafe { consumer.GetImmediateContext() }?;
         let staging_pool = Arc::new(StagingTexturePool::new(consumer.clone(), pixel_format));
         let mut frequency = 0i64;
@@ -92,13 +100,19 @@ impl DuplicationCapturer {
                                 return;
                             }
                         }
+                        if let Some(cursor) = cursor.as_mut()
+                            && let Err(error) = cursor.update(&duplication, &info)
+                        {
+                            tracing::debug!(%error, "Cursor shape unavailable");
+                        }
                         let delivered = (|| -> windows::core::Result<Option<Frame>> {
-                            if info.LastPresentTime == 0 {
+                            if info.LastPresentTime == 0 && info.LastMouseUpdateTime == 0 {
                                 return Ok(None);
                             }
                             presents += 1;
+                            let stamp = info.LastPresentTime.max(info.LastMouseUpdateTime);
                             let time = TimeSpan {
-                                Duration: (info.LastPresentTime as i128 * 10_000_000
+                                Duration: (stamp as i128 * 10_000_000
                                     / frequency as i128)
                                     as i64,
                             };
@@ -120,7 +134,15 @@ impl DuplicationCapturer {
                                 back: 1,
                             });
                             let copy_start = std::time::Instant::now();
-                            let slot = bridge.hand_over(&texture, region)?;
+                            let size = (region.right - region.left, region.bottom - region.top);
+                            let slot = bridge.hand_over_painted(&texture, region, |target| {
+                                match cursor.as_ref() {
+                                    Some(cursor) => {
+                                        cursor.paint(target, size, (region.left, region.top))
+                                    }
+                                    None => Ok(()),
+                                }
+                            })?;
                             slowest_copy = slowest_copy.max(copy_start.elapsed());
                             delivered_frames += 1;
                             let ready = Some((bridge.clone(), slot.ready_at));

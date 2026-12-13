@@ -110,6 +110,15 @@ impl Bridge {
         source: &ID3D11Texture2D,
         region: D3D11_BOX,
     ) -> windows::core::Result<Slot> {
+        self.hand_over_painted(source, region, |_| Ok(()))
+    }
+
+    pub(crate) fn hand_over_painted(
+        &self,
+        source: &ID3D11Texture2D,
+        region: D3D11_BOX,
+        paint: impl FnOnce(&ID3D11Texture2D) -> windows::core::Result<()>,
+    ) -> windows::core::Result<Slot> {
         let width = region.right - region.left;
         let height = region.bottom - region.top;
         let mut slot = self.take(width, height)?;
@@ -128,6 +137,9 @@ impl Bridge {
                 0,
                 Some(&region),
             );
+            if let Err(error) = paint(&slot.capture) {
+                tracing::warn!(%error, "Could not draw the cursor");
+            }
             let value = self.ready.fetch_add(1, Ordering::SeqCst) + 1;
             self.capture_context.Signal(&self.ready_on_capture, value)?;
             self.capture_context.Flush();
