@@ -123,6 +123,7 @@ impl DuplicationCapturer {
                             let slot = bridge.hand_over(&texture, region)?;
                             slowest_copy = slowest_copy.max(copy_start.elapsed());
                             delivered_frames += 1;
+                            let ready = Some((bridge.clone(), slot.ready_at));
                             let bridge = bridge.clone();
                             Ok(Some(Frame {
                                 width: region.right - region.left,
@@ -130,6 +131,8 @@ impl DuplicationCapturer {
                                 pixel_format,
                                 time,
                                 held: None,
+                                ready,
+                                waited: AtomicBool::new(false),
                                 texture: slot.consumer.clone(),
                                 d3d_device: consumer.clone(),
                                 d3d_context: consumer_context.clone(),

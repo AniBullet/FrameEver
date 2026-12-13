@@ -690,7 +690,13 @@ impl WindowsFragmentedM4SMuxer {
                     let (ffmpeg_frame, timestamp, repeat) = match pacer.next(&video_rx, &pause_flag)
                     {
                         Paced::Frame(frame, ts) => {
-                            match encoder_frame(&encoder_clone, &frame, baker.is_none()) {
+                            let gpu_start = std::time::Instant::now();
+                            let converted = encoder_frame(&encoder_clone, &frame, baker.is_none());
+                            let gpu_ms = gpu_start.elapsed().as_millis();
+                            if gpu_ms > 20 {
+                                debug!(gpu_ms, "Zero-copy conversion of one captured frame was slow");
+                            }
+                            match converted {
                                 Ok(mut f) => {
                                     if let Some(baker) = &mut baker {
                                         baker.captured(&mut f, std::time::Instant::now());

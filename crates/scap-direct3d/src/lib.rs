@@ -689,6 +689,7 @@ impl Capturer {
                             let slot = bridge.hand_over(&texture, region)?;
                             drop(frame);
                             let consumer = slot.consumer.clone();
+                            let ready = Some((bridge.clone(), slot.ready_at));
                             let bridge = bridge.clone();
                             Frame {
                                 width: region.right - region.left,
@@ -696,6 +697,8 @@ impl Capturer {
                                 pixel_format: settings.pixel_format,
                                 time,
                                 held: None,
+                                ready,
+                                waited: AtomicBool::new(false),
                                 texture: consumer,
                                 d3d_context: d3d_context.clone(),
                                 d3d_device: d3d_device.clone(),
@@ -725,6 +728,8 @@ impl Capturer {
                                 pixel_format: settings.pixel_format,
                                 time,
                                 held: Some(frame),
+                                ready: None,
+                                waited: AtomicBool::new(false),
                                 texture: cropped_texture,
                                 d3d_context: d3d_context.clone(),
                                 d3d_device: d3d_device.clone(),
@@ -738,6 +743,8 @@ impl Capturer {
                                 pixel_format: settings.pixel_format,
                                 time,
                                 held: Some(frame),
+                                ready: None,
+                                waited: AtomicBool::new(false),
                                 texture,
                                 d3d_context: d3d_context.clone(),
                                 d3d_device: d3d_device.clone(),
@@ -841,6 +848,8 @@ pub struct Frame {
     pixel_format: PixelFormat,
     time: TimeSpan,
     held: Option<Direct3D11CaptureFrame>,
+    ready: Option<(Arc<bridge::Bridge>, u64)>,
+    waited: AtomicBool,
     texture: ID3D11Texture2D,
     d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
@@ -884,6 +893,12 @@ impl Frame {
     }
 
     pub fn texture(&self) -> &ID3D11Texture2D {
+        if let Some((bridge, value)) = &self.ready
+            && !self.waited.swap(true, Ordering::AcqRel)
+            && let Err(error) = bridge.wait_ready(*value)
+        {
+            tracing::warn!(%error, "Could not wait for the captured frame on the encoder device");
+        }
         &self.texture
     }
 
@@ -898,7 +913,7 @@ impl Frame {
     pub fn as_buffer(&self) -> windows::core::Result<FrameBuffer<'_>> {
         read_texture(
             &self.d3d_context,
-            &self.texture,
+            self.texture(),
             &self.staging_pool,
             self.width,
             self.height,

@@ -26,6 +26,7 @@ use crate::PixelFormat;
 pub(crate) struct Slot {
     pub(crate) capture: ID3D11Texture2D,
     pub(crate) consumer: ID3D11Texture2D,
+    pub(crate) ready_at: u64,
     width: u32,
     height: u32,
     released_at: u64,
@@ -111,7 +112,7 @@ impl Bridge {
     ) -> windows::core::Result<Slot> {
         let width = region.right - region.left;
         let height = region.bottom - region.top;
-        let slot = self.take(width, height)?;
+        let mut slot = self.take(width, height)?;
         unsafe {
             if slot.released_at > 0 {
                 self.capture_context
@@ -130,9 +131,13 @@ impl Bridge {
             let value = self.ready.fetch_add(1, Ordering::SeqCst) + 1;
             self.capture_context.Signal(&self.ready_on_capture, value)?;
             self.capture_context.Flush();
-            self.consumer_context.Wait(&self.ready_on_consumer, value)?;
+            slot.ready_at = value;
         }
         Ok(slot)
+    }
+
+    pub(crate) fn wait_ready(&self, value: u64) -> windows::core::Result<()> {
+        unsafe { self.consumer_context.Wait(&self.ready_on_consumer, value) }
     }
 
     pub(crate) fn give_back(&self, mut slot: Slot) {
@@ -184,6 +189,7 @@ impl Bridge {
         Ok(Slot {
             capture,
             consumer: consumer.ok_or_else(windows::core::Error::from_thread)?,
+            ready_at: 0,
             width,
             height,
             released_at: 0,
@@ -316,11 +322,14 @@ mod tests {
         let held = bridge.hand_over(&red, whole).unwrap();
         let green = solid(&bridge.capture_device, 0xff00ff00);
         let next = bridge.hand_over(&green, whole).unwrap();
+        bridge.wait_ready(held.ready_at).unwrap();
+        bridge.wait_ready(next.ready_at).unwrap();
         assert_eq!(first_pixel(&consumer, &held.consumer), 0xff0000ff);
         assert_eq!(first_pixel(&consumer, &next.consumer), 0xff00ff00);
         bridge.give_back(held);
         let blue = solid(&bridge.capture_device, 0xffff0000);
         let reused = bridge.hand_over(&blue, whole).unwrap();
+        bridge.wait_ready(reused.ready_at).unwrap();
         assert_eq!(first_pixel(&consumer, &reused.consumer), 0xffff0000);
         assert_eq!(first_pixel(&consumer, &next.consumer), 0xff00ff00);
     }
