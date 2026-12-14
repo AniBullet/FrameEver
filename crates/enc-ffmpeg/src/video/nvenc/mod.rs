@@ -505,6 +505,9 @@ impl Session {
                 let _ = multithread.SetMultithreadProtected(true);
             }
         }
+        if let Ok(dxgi) = device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>() {
+            let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
+        }
 
         let mut session = Self {
             api,
