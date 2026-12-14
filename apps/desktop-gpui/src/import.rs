@@ -1059,19 +1059,23 @@ pub(crate) fn transcode_editor_video(
     audio_output_path: &Path,
     project_path: &Path,
     cancelled: &AtomicBool,
+    progress: &dyn Fn(f64),
 ) -> Result<(u32, Option<u32>), String> {
     check_editor_import_cancelled(project_path, Some(cancelled))?;
     if !source_path.is_file() || !has_supported_extension(source_path, &["mp4"]) {
         return Err(t!("Select an MP4 video file to import").to_string());
     }
-    import_video(
+    progress(0.0);
+    let result = import_video(
         source_path,
         output_path,
         Some(audio_output_path),
         project_path,
-        &|_| {},
+        progress,
         Some(cancelled),
-    )
+    )?;
+    progress(1.0);
+    Ok(result)
 }
 
 fn check_editor_import_cancelled(
@@ -2437,6 +2441,7 @@ const KEYFRAME_INTERVAL_SECS: u32 = 2;
 
 struct H264Output {
     strict: bool,
+    name: &'static str,
     encoder: ffmpeg::codec::encoder::Video,
     stream_index: usize,
     pixel_format: avformat::Pixel,
@@ -2447,20 +2452,150 @@ struct H264Output {
     last_written_dts: Option<i64>,
 }
 
-/// The encoder ladder for an offline import: VideoToolbox first on macOS with
-/// the software fallback, libx264 alone elsewhere. The Tauri builder also
-/// tries nvenc/qsv/amf on Windows, but only behind a round-trip self-test
-/// this port does not carry (`h264.rs:1136-1151`); import is not realtime, so
-/// libx264 is the safe cross-platform floor.
 fn h264_encoder_candidates() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
         &["h264_videotoolbox", "libx264"]
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        &["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"]
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         &["libx264"]
     }
+}
+
+fn needs_round_trip_check(name: &str) -> bool {
+    matches!(name, "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_mf")
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAILING_ROUND_TRIPS: std::cell::RefCell<Vec<&'static str>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static LAST_IMPORT_ENCODER: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+const ROUND_TRIP_FRAMES: i64 = 8;
+const ROUND_TRIP_GRAY: u8 = 128;
+const ROUND_TRIP_TOLERANCE: f64 = 12.0;
+
+fn plane_mean(frame: &ffmpeg::frame::Video, plane: usize, width: usize, rows: usize) -> f64 {
+    let stride = frame.stride(plane);
+    let data = frame.data(plane);
+    let mut sum = 0u64;
+    let mut count = 0u64;
+    for row in 0..rows {
+        let start = row * stride;
+        let Some(line) = data.get(start..start + width) else {
+            break;
+        };
+        sum += line.iter().map(|value| u64::from(*value)).sum::<u64>();
+        count += line.len() as u64;
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    sum as f64 / count as f64
+}
+
+#[allow(clippy::too_many_arguments)]
+fn h264_round_trip(
+    codec: ffmpeg::codec::codec::Codec,
+    name: &str,
+    pixel_format: avformat::Pixel,
+    width: u32,
+    height: u32,
+    fps: u32,
+    time_base: ffmpeg::Rational,
+    matrix: ImportMatrix,
+) -> Result<(), String> {
+    #[cfg(test)]
+    if FAILING_ROUND_TRIPS.with_borrow(|failing| failing.iter().any(|failing| *failing == name)) {
+        return Err("injected round-trip failure".to_string());
+    }
+    let mut encoder = open_h264_with_codec(
+        codec,
+        name,
+        pixel_format,
+        width,
+        height,
+        fps,
+        time_base,
+        matrix,
+    )
+    .map_err(|error| format!("test encoder open: {error}"))?;
+    let mut frame = ffmpeg::frame::Video::new(pixel_format, width, height);
+    for plane in 0..frame.planes() {
+        frame.data_mut(plane).fill(ROUND_TRIP_GRAY);
+    }
+    let step = frame_duration_ticks(time_base, fps);
+    let mut packets = Vec::new();
+    let mut drain = |encoder: &mut ffmpeg::codec::encoder::Video, packets: &mut Vec<_>| loop {
+        let mut packet = ffmpeg::Packet::empty();
+        if encoder.receive_packet(&mut packet).is_err() {
+            break;
+        }
+        packets.push(packet);
+    };
+    for index in 0..ROUND_TRIP_FRAMES {
+        frame.set_pts(Some(index * step));
+        encoder
+            .send_frame(&frame)
+            .map_err(|error| format!("send_frame: {error}"))?;
+        drain(&mut encoder, &mut packets);
+    }
+    encoder
+        .send_eof()
+        .map_err(|error| format!("send_eof: {error}"))?;
+    drain(&mut encoder, &mut packets);
+    if packets.is_empty() {
+        return Err("encoder produced no packets".to_string());
+    }
+
+    let decoder_codec = ffmpeg::codec::decoder::find(ffmpeg::codec::Id::H264)
+        .ok_or_else(|| "no software H264 decoder".to_string())?;
+    let mut decoder = avcodec::Context::new_with_codec(decoder_codec)
+        .decoder()
+        .video()
+        .map_err(|error| format!("test decoder open: {error}"))?;
+    let mut decoded = ffmpeg::frame::Video::empty();
+    let mut checked = 0;
+    let mut check = |decoder: &mut ffmpeg::codec::decoder::Video| -> Result<(), String> {
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            let (width, height) = (decoded.width() as usize, decoded.height() as usize);
+            let luma = plane_mean(&decoded, 0, width, height);
+            let chroma = if decoded.planes() > 1 {
+                plane_mean(&decoded, 1, width.div_ceil(2), height.div_ceil(2))
+            } else {
+                f64::from(ROUND_TRIP_GRAY)
+            };
+            let gray = f64::from(ROUND_TRIP_GRAY);
+            if (luma - gray).abs() > ROUND_TRIP_TOLERANCE
+                || (chroma - gray).abs() > ROUND_TRIP_TOLERANCE
+            {
+                return Err(format!(
+                    "decoded gray came back as luma {luma:.0}, chroma {chroma:.0}"
+                ));
+            }
+            checked += 1;
+        }
+        Ok(())
+    };
+    for packet in &packets {
+        decoder
+            .send_packet(packet)
+            .map_err(|error| format!("test decode: {error}"))?;
+        check(&mut decoder)?;
+    }
+    let _ = decoder.send_eof();
+    check(&mut decoder)?;
+    if checked == 0 {
+        return Err("no frame decoded back".to_string());
+    }
+    Ok(())
 }
 
 fn open_h264_encoder(
@@ -2490,6 +2625,26 @@ fn open_h264_encoder(
             avformat::Pixel::NV12
         };
 
+        if needs_round_trip_check(name)
+            && let Err(error) = h264_round_trip(
+                codec,
+                name,
+                pixel_format,
+                width,
+                height,
+                fps,
+                time_base,
+                matrix,
+            )
+        {
+            tracing::warn!(
+                encoder = name,
+                "import H264 encoder failed its round trip: {error}"
+            );
+            last_error = Some(ffmpeg::Error::Bug);
+            continue;
+        }
+
         match open_h264_with_codec(
             codec,
             name,
@@ -2516,8 +2671,11 @@ fn open_h264_encoder(
                     "import H264 encoder ready"
                 );
                 let frame_duration = frame_duration_ticks(encoder.time_base(), fps);
+                #[cfg(test)]
+                LAST_IMPORT_ENCODER.set(name);
                 return Ok(H264Output {
                     strict: false,
+                    name: *name,
                     encoder,
                     stream_index,
                     pixel_format,
@@ -2560,6 +2718,29 @@ fn open_h264_with_codec(
             options.set("realtime", "true");
             options.set("prio_speed", "true");
             options.set("profile", "main");
+        }
+        "h264_nvenc" => {
+            options.set("preset", "p4");
+            options.set("rc", "vbr");
+            options.set("bf", "0");
+            options.set("g", &keyframe_interval);
+        }
+        "h264_qsv" => {
+            options.set("preset", "faster");
+            options.set("bf", "0");
+            options.set("g", &keyframe_interval);
+        }
+        "h264_amf" => {
+            options.set("quality", "balanced");
+            options.set("rc", "vbr_peak");
+            options.set("bf", "0");
+            options.set("g", &keyframe_interval);
+        }
+        "h264_mf" => {
+            options.set("hw_encoding", "true");
+            options.set("scenario", "4");
+            options.set("bf", "0");
+            options.set("g", &keyframe_interval);
         }
         "libx264" => {
             options.set("preset", "veryfast");
@@ -3073,6 +3254,101 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), St
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_imports_try_hardware_encoders_before_libx264() {
+        let candidates = h264_encoder_candidates();
+        assert_eq!(candidates.first(), Some(&"h264_nvenc"));
+        assert_eq!(candidates.last(), Some(&"libx264"));
+        assert!(
+            candidates[..candidates.len() - 1]
+                .iter()
+                .all(|name| needs_round_trip_check(name))
+        );
+    }
+
+    #[test]
+    fn a_hardware_encoder_that_fails_its_round_trip_falls_back_to_libx264() {
+        ffmpeg::init().unwrap();
+        let root = temp_dir("round-trip-fallback");
+        let mut output = avformat::output(&root.join("out.mp4")).unwrap();
+        FAILING_ROUND_TRIPS.set(vec!["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]);
+        let encoder = open_h264_encoder(
+            &mut output,
+            320,
+            240,
+            30,
+            ffmpeg::Rational::new(1, 15_360),
+            ImportMatrix::Bt709,
+        );
+        FAILING_ROUND_TRIPS.set(Vec::new());
+        assert_eq!(encoder.unwrap().name, "libx264");
+        drop(output);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn editor_imports_report_progress_from_zero_to_one() {
+        ffmpeg::init().unwrap();
+        let root = temp_dir("editor-progress");
+        let source = root.join("source.mp4");
+        std::fs::write(
+            &source,
+            include_bytes!("../tests/fixtures/test-with-audio.mp4"),
+        )
+        .unwrap();
+        std::fs::write(root.join("recording-meta.json"), b"{}").unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        transcode_editor_video(
+            &source,
+            &root.join("display.mp4"),
+            &root.join("audio.ogg"),
+            &root,
+            &AtomicBool::new(false),
+            &|progress| seen.lock().unwrap().push(progress),
+        )
+        .unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.len() > 2, "{seen:?}");
+        assert_eq!(seen.first(), Some(&0.0));
+        assert_eq!(seen.last(), Some(&1.0));
+        assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn editor_import_speed() {
+        let Ok(source) = std::env::var("FRAMEEVER_IMPORT_BENCH_SOURCE") else {
+            return;
+        };
+        ffmpeg::init().unwrap();
+        for forced_software in [true, false] {
+            let root = temp_dir("import-speed");
+            std::fs::write(root.join("recording-meta.json"), b"{}").unwrap();
+            if forced_software {
+                FAILING_ROUND_TRIPS.set(vec!["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]);
+            }
+            let started = std::time::Instant::now();
+            transcode_editor_video(
+                Path::new(&source),
+                &root.join("display.mp4"),
+                &root.join("audio.ogg"),
+                &root,
+                &AtomicBool::new(false),
+                &|_| {},
+            )
+            .unwrap();
+            FAILING_ROUND_TRIPS.set(Vec::new());
+            println!(
+                "encoder {} took {:.1} s",
+                LAST_IMPORT_ENCODER.get(),
+                started.elapsed().as_secs_f64()
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn editor_import_cancellation_interrupts_a_real_conversion() {
         ffmpeg::init().unwrap();
@@ -3109,6 +3385,7 @@ mod tests {
             &root.join("audio.ogg"),
             &root,
             &AtomicBool::new(true),
+            &|_| {},
         );
         assert_eq!(result.unwrap_err(), IMPORT_CANCELLED);
         assert!(!output.exists());
@@ -4766,6 +5043,7 @@ mod tests {
             &root.join("audio.ogg"),
             &root,
             &AtomicBool::new(false),
+            &|_| {},
         )
         .unwrap();
         assert_eq!((fps, sample_rate), (30, None));

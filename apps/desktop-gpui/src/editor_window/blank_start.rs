@@ -375,12 +375,15 @@ impl EditorWindow {
     }
 
     fn render_blank_start_primary(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let importing = self.clips.importing_label();
         let button = crate::editor_chrome::primary_button(
             &self.theme,
             "blank-start-clips",
             Some("icons/plus.svg"),
-            t!("Add clips"),
-            true,
+            importing
+                .clone()
+                .unwrap_or_else(|| t!("Add clips").to_owned()),
+            importing.is_none(),
         )
         .w_full()
         .h(px(40.))
@@ -388,6 +391,9 @@ impl EditorWindow {
         let this = cx.entity().downgrade();
         ui::Menu::trigger(button, move |bounds, window, cx| {
             this.update(cx, |this, cx| {
+                if this.clips.is_importing() {
+                    return;
+                }
                 this.open_toolbar_menu(ToolbarMenu::AddClips, *bounds, window, cx);
             })
             .ok();

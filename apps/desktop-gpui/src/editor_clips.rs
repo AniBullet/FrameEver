@@ -439,6 +439,7 @@ pub(crate) struct ClipsState {
     pub(crate) import_menu_removes_track: bool,
     /// `importing`.
     importing: bool,
+    import_progress: Option<f64>,
     import_cancelled: Option<Arc<AtomicBool>>,
     import_reload_subscription: Option<gpui::Subscription>,
     prepared_mp4_import: Option<PreparedMp4Import>,
@@ -470,6 +471,7 @@ impl Default for ClipsState {
             import_destination: ImportDestination::Main,
             import_menu_removes_track: false,
             importing: false,
+            import_progress: None,
             import_cancelled: None,
             import_reload_subscription: None,
             prepared_mp4_import: None,
@@ -488,6 +490,16 @@ impl Default for ClipsState {
 impl ClipsState {
     pub(crate) fn is_importing(&self) -> bool {
         self.importing
+    }
+
+    pub(crate) fn importing_label(&self) -> Option<String> {
+        self.importing.then(|| match self.import_progress {
+            Some(progress) => t!(
+                "Importing… {percent}%",
+                percent = (progress.clamp(0., 1.) * 100.).floor() as u32
+            ),
+            None => t!("Importing…").to_owned(),
+        })
     }
 
     /// The clip whose name is being edited, and the input holding the draft.
@@ -852,11 +864,11 @@ impl EditorWindow {
                             ui::ButtonSize::Md,
                         )
                         .icon("icons/circle-plus.svg")
-                        .label(if self.clips.importing {
-                            t!("Importing…")
-                        } else {
-                            t!("Import")
-                        })
+                        .label(
+                            self.clips
+                                .importing_label()
+                                .unwrap_or_else(|| t!("Import").to_owned()),
+                        )
                         .height(px(40.))
                         .gap(px(8.))
                         .font_weight(FontWeight::MEDIUM)
@@ -1403,6 +1415,7 @@ impl EditorWindow {
             tracing::error!("failed to persist the project config before append: {error}");
         }
         self.clips.importing = true;
+        self.clips.import_progress = None;
         cx.notify();
 
         let target = self.project_path.clone();
@@ -1721,6 +1734,7 @@ impl EditorWindow {
             return;
         };
         self.clips.importing = true;
+        self.clips.import_progress = None;
         cx.notify();
 
         let target = self.project_path.clone();
@@ -1776,12 +1790,14 @@ impl EditorWindow {
         let cancelled = Arc::new(AtomicBool::new(false));
         self.clips.import_cancelled = Some(cancelled.clone());
         self.clips.importing = true;
+        self.clips.import_progress = None;
         cx.notify();
         let target = self.project_path.clone();
         let in_flight = crate::import::InFlightImport::begin();
         let worker_cancelled = cancelled.clone();
         let config = self.project.clone();
         let (send, receive) = flume::bounded(1);
+        let (progress_send, progress_receive) = flume::unbounded::<f64>();
         let worker = std::thread::Builder::new()
             .name("frameever-editor-import".to_string())
             .stack_size(crate::MEDIA_THREAD_STACK_SIZE)
@@ -1792,6 +1808,9 @@ impl EditorWindow {
                     &config,
                     worker_cancelled,
                     in_flight,
+                    &|progress| {
+                        let _ = progress_send.send(progress);
+                    },
                 )
                 .map(|prepared| PreparedMp4Import {
                     destination,
@@ -1807,6 +1826,20 @@ impl EditorWindow {
                 .detach();
             return;
         }
+        cx.spawn(async move |this, cx| {
+            while let Ok(progress) = progress_receive.recv_async().await {
+                let shown = this.update(cx, |this, cx| {
+                    if this.clips.importing {
+                        this.clips.import_progress = Some(progress);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |_, cx| {
             let result = receive
                 .recv_async()
@@ -2007,6 +2040,7 @@ impl PreparedMp4Import {
         config: &ProjectConfiguration,
         cancelled: Arc<AtomicBool>,
         in_flight: crate::import::InFlightImport,
+        progress: &dyn Fn(f64),
     ) -> Result<Self, String> {
         if cancelled.load(Ordering::Acquire) {
             return Err("Import cancelled".to_string());
@@ -2057,6 +2091,7 @@ impl PreparedMp4Import {
             &audio_path,
             &target,
             &cancelled,
+            progress,
         )?;
         let duration = get_video_duration_secs(&display_path)?;
         if !duration.is_finite() || duration <= 0.0 {
@@ -3904,6 +3939,7 @@ mod tests {
                 &self.config,
                 cancelled,
                 crate::import::InFlightImport::begin(),
+                &|_| {},
             )
             .unwrap()
         }
@@ -4168,6 +4204,7 @@ mod tests {
                 &fixture.config,
                 Arc::new(AtomicBool::new(false)),
                 crate::import::InFlightImport::begin(),
+                &|_| {},
             );
             assert!(result.is_err(), "corrupt {kind:?} was accepted");
             assert_eq!(fixture.project_bytes(), before);
@@ -4203,6 +4240,7 @@ mod tests {
             &fixture.config,
             Arc::new(AtomicBool::new(false)),
             crate::import::InFlightImport::begin(),
+            &|_| {},
         );
         assert!(result.is_err());
         assert_eq!(fixture.project_bytes(), before);
@@ -4236,6 +4274,7 @@ mod tests {
             &fixture.config,
             Arc::new(AtomicBool::new(false)),
             crate::import::InFlightImport::begin(),
+            &|_| {},
         );
         assert!(result.is_err());
         assert_eq!(fixture.project_bytes(), before);
@@ -4856,6 +4895,7 @@ mod tests {
             &latest,
             Arc::new(AtomicBool::new(false)),
             crate::import::InFlightImport::begin(),
+            &|_| {},
         )
         .unwrap();
         let config = prepared.commit(&latest).unwrap();

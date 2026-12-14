@@ -256,6 +256,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Back to editor", "返回编辑器"),
     ("Record a new clip", "录制新片段"),
     ("Importing…", "导入中…"),
+    ("Importing… {percent}%", "导入中… {percent}%"),
     ("Import", "导入"),
     ("No clips yet", "还没有片段"),
     (
