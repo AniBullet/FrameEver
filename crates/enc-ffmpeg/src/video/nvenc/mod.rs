@@ -42,7 +42,7 @@ use windows::{
 use super::nv12_shader::ShaderNv12;
 
 pub(crate) const ENCODE_TEXTURES: usize = 10;
-const NVENC_BUFFERS: usize = 4;
+const NVENC_BUFFERS: usize = 12;
 const OUTPUT_DELAY: usize = NVENC_BUFFERS - 1;
 const MINIMUM_API: u32 = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
 const KEY_FOR_ENCODER: u64 = 1;
