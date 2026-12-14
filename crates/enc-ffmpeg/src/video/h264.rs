@@ -1352,7 +1352,6 @@ impl H264Encoder {
     }
 
     #[cfg(windows)]
-    #[cfg(windows)]
     pub fn queue_texture_to<S: PacketSink + ?Sized>(
         &mut self,
         picture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
@@ -1388,6 +1387,7 @@ impl H264Encoder {
         false
     }
 
+    #[cfg(windows)]
     pub fn d3d11_frame(
         &self,
         texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
