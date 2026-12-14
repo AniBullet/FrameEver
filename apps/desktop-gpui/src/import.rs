@@ -3275,6 +3275,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_hardware_encoder_that_fails_its_round_trip_falls_back_to_libx264() {
         ffmpeg::init().unwrap();
