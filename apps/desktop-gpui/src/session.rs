@@ -642,6 +642,11 @@ impl RecordingSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn hold_elapsed_for_test(&mut self, elapsed: Duration) {
+        self.stopped_elapsed = Some(elapsed);
+    }
+
+    #[cfg(test)]
     pub(crate) fn record_target_for_test(
         &mut self,
         target: frameever_recording::sources::screen_capture::ScreenCaptureTarget,

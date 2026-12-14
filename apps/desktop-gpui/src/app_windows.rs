@@ -6391,10 +6391,10 @@ fn window_logical_bounds_on_display(
 /// Where the bar goes, from `fake_window.rs`: centered under a window target
 /// (48px up from its bottom edge), bottom-center of the recorded display
 /// otherwise (120px up).
-fn controls_origin(config: &StartConfig) -> (f64, f64) {
+fn controls_origin(config: &StartConfig, width: f32) -> (f64, f64) {
     use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
 
-    let width = CONTROLS_WIDTH as f64;
+    let width = f64::from(width);
     let height = CONTROLS_HEIGHT as f64;
 
     if let ScreenCaptureTarget::Window { id } = &config.target
@@ -6433,7 +6433,7 @@ pub fn controls_window_height(issue: bool, options: bool) -> f32 {
 
 const AREA_CONTROLS_GAP: f32 = 12.;
 
-fn area_bar_bounds(area: Bounds<Pixels>, work: Bounds<Pixels>) -> Bounds<Pixels> {
+fn area_bar_bounds(area: Bounds<Pixels>, work: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     let bar = px(CONTROLS_BAR_HEIGHT);
     let gap = px(AREA_CONTROLS_GAP);
     let below = area.bottom() + gap;
@@ -6445,11 +6445,11 @@ fn area_bar_bounds(area: Bounds<Pixels>, work: Bounds<Pixels>) -> Bounds<Pixels>
     } else {
         area.bottom() - px(TARGET_CONTROLS_OFFSET_Y as f32) - bar
     };
-    let x = area.origin.x + (area.size.width - px(CONTROLS_WIDTH)) / 2.;
+    let x = area.origin.x + (area.size.width - px(width)) / 2.;
     fit_window_bounds(
         Bounds {
             origin: point(x, y),
-            size: size(px(CONTROLS_WIDTH), bar),
+            size: size(px(width), bar),
         },
         work,
     )
@@ -6524,13 +6524,14 @@ fn open_controls(
     if TEST_CONTROLS_OPEN_FAILURE.with(|failure| failure.replace(false)) {
         anyhow::bail!("injected native failure");
     }
-    let (x, y) = controls_origin(config);
+    let width = crate::controls_window::controls_width(cx);
+    let (x, y) = controls_origin(config, width);
     let bounds = Bounds {
         origin: point(
             px(x as f32),
             px(y as f32 + CONTROLS_HEIGHT - CONTROLS_BAR_HEIGHT),
         ),
-        size: size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)),
+        size: size(px(width), px(CONTROLS_BAR_HEIGHT)),
     };
     let display = config
         .target
@@ -6558,7 +6559,7 @@ fn open_controls(
         .map(|display| display.visible_bounds())
         .or_else(|| display_work_area(display.as_ref(), cx));
     let bounds = match (area, available) {
-        (Some(area), Some(available)) => area_bar_bounds(area, inset_work_area(available)),
+        (Some(area), Some(available)) => area_bar_bounds(area, inset_work_area(available), width),
         (None, Some(available)) => remembered_controls_bounds(remembered, bounds, available),
         (_, None) => bounds,
     };
@@ -7165,7 +7166,7 @@ mod tests {
     #[test]
     fn the_bar_sits_centred_just_below_a_recorded_area() {
         let work = rect(0., 0., 1920., 1040.);
-        let bar = area_bar_bounds(rect(400., 200., 800., 400.), work);
+        let bar = area_bar_bounds(rect(400., 200., 800., 400.), work, CONTROLS_WIDTH);
         assert_eq!(bar.size, size(px(CONTROLS_WIDTH), px(CONTROLS_BAR_HEIGHT)));
         assert_eq!(bar.origin.x, px(800. - CONTROLS_WIDTH / 2.));
         assert_eq!(bar.origin.y, px(612.));
@@ -7174,14 +7175,14 @@ mod tests {
     #[test]
     fn an_area_on_the_bottom_edge_gets_the_bar_above_it() {
         let work = rect(0., 0., 1920., 1040.);
-        let bar = area_bar_bounds(rect(400., 600., 800., 440.), work);
+        let bar = area_bar_bounds(rect(400., 600., 800., 440.), work, CONTROLS_WIDTH);
         assert_eq!(bar.origin.y, px(600. - 12. - CONTROLS_BAR_HEIGHT));
     }
 
     #[test]
     fn a_whole_screen_area_keeps_the_bar_inside_near_its_bottom() {
         let work = rect(0., 0., 1920., 1040.);
-        let bar = area_bar_bounds(rect(0., 0., 1920., 1080.), work);
+        let bar = area_bar_bounds(rect(0., 0., 1920., 1080.), work, CONTROLS_WIDTH);
         assert_eq!(bar.bottom(), px(1080. - 48.).min(work.bottom()));
         assert!(bar.origin.y >= work.origin.y);
     }
@@ -7189,9 +7190,9 @@ mod tests {
     #[test]
     fn an_area_against_a_side_edge_keeps_the_bar_on_its_own_display() {
         let work = rect(-1920., 0., 1920., 1040.);
-        let bar = area_bar_bounds(rect(-1920., 100., 200., 200.), work);
+        let bar = area_bar_bounds(rect(-1920., 100., 200., 200.), work, CONTROLS_WIDTH);
         assert_eq!(bar.origin.x, work.origin.x);
-        let bar = area_bar_bounds(rect(-150., 100., 150., 200.), work);
+        let bar = area_bar_bounds(rect(-150., 100., 150., 200.), work, CONTROLS_WIDTH);
         assert_eq!(bar.right(), work.right());
     }
 

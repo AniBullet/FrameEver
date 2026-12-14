@@ -117,6 +117,47 @@ fn input_rects(
         .collect()
 }
 
+const TIME_TEXT_SIZE: f32 = 13.;
+const BAR_BAND_PADDING: f32 = 12.;
+const BAR_ROOM_BESIDE_TIME: f32 = 382.;
+const TIME_TEXT_SLACK: f32 = 4.;
+
+fn time_label_samples() -> Vec<String> {
+    let long = Duration::from_secs(10 * 3600);
+    let live = Phase::Recording { paused: false };
+    let paused = Phase::Recording { paused: true };
+    vec![
+        recording_time_label(Phase::Starting, Some(10), false, long, None),
+        recording_time_label(Phase::Starting, None, false, long, None),
+        recording_time_label(Phase::Stopping, None, false, long, None),
+        recording_time_label(live, None, true, long, None),
+        recording_time_label(paused, None, true, long, None),
+        recording_time_label(paused, None, false, long, None),
+        recording_time_label(live, None, false, long, Some(long)),
+        recording_time_label(live, None, false, long, None),
+    ]
+}
+
+pub(crate) fn controls_width(cx: &gpui::App) -> f32 {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui::Font {
+        weight: FontWeight::MEDIUM,
+        ..gpui::font(crate::theme::ui_font())
+    });
+    let widest = time_label_samples()
+        .iter()
+        .map(|label| {
+            label
+                .chars()
+                .map(|ch| f32::from(text.layout_width(font, px(TIME_TEXT_SIZE), ch)))
+                .sum::<f32>()
+        })
+        .fold(0., f32::max);
+    (BAR_ROOM_BESIDE_TIME + widest + TIME_TEXT_SLACK)
+        .ceil()
+        .max(crate::app_windows::CONTROLS_WIDTH)
+}
+
 fn tabular_numerals() -> gpui::FontFeatures {
     gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
 }
@@ -410,18 +451,22 @@ impl ControlsWindow {
 
     fn render_resting_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let inset = self.bar_inset.clone();
-        div().relative().child(self.render_bar(cx)).child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, _, _| {
-                    if inset.get().is_none() {
-                        inset.set(Some(f32::from(bounds.origin.x)));
-                    }
-                },
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(self.render_bar(cx))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, _, _| {
+                        if inset.get().is_none() {
+                            inset.set(Some(f32::from(bounds.origin.x)));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
-            .absolute()
-            .size_full(),
-        )
     }
     fn drawing(&self, cx: &gpui::App) -> bool {
         self.ink.as_ref().is_some_and(|ink| ink.read(cx).active())
@@ -947,7 +992,7 @@ impl ControlsWindow {
             .flex()
             .items_center()
             .gap(px(6.))
-            .text_size(px(13.))
+            .text_size(px(TIME_TEXT_SIZE))
             .text_color(if session.is_paused() {
                 self.theme.warning_text
             } else {
@@ -2233,10 +2278,15 @@ impl Render for ControlsWindow {
                     .right_0()
                     .bottom(px(FIXED_CARD_ROOM))
                     .h(px(bar_height))
-                    .p(px(12.))
+                    .p(px(BAR_BAND_PADDING))
                     .flex()
                     .map(|this| match self.bar_inset.get() {
-                        Some(inset) => this.pl(px(inset)),
+                        Some(inset) => this.child(
+                            div()
+                                .flex_shrink(1.)
+                                .min_w_0()
+                                .w(px(inset - BAR_BAND_PADDING)),
+                        ),
                         None => this.justify_center(),
                     })
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -3147,5 +3197,69 @@ mod bar_position_tests {
                 .update(cx, |_, window, _| window.remove_window())
                 .unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_long_paused_label_with_every_button_stays_inside_the_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            Feeds::init(cx);
+            RecordingSession::init(cx);
+            ScreenInk::init(cx);
+        });
+        let width = cx.update(|cx| controls_width(cx));
+        let bar = Bounds {
+            origin: point(px(400.), px(800.)),
+            size: size(px(width), px(CONTROLS_BAR_HEIGHT)),
+        };
+        let handle = cx
+            .update(|cx| {
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(
+                            crate::app_windows::controls_window_bounds(bar),
+                        )),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        let session = RecordingSession::global(cx);
+                        session.update(cx, |session, _| {
+                            session.record_studio_for_test(None);
+                            session.hold_elapsed_for_test(Duration::ZERO);
+                        });
+                        cx.new(|cx| ControlsWindow::new(session, true, window, cx))
+                    },
+                )
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let window = visual.update(|window, _| window.bounds());
+        let resting = on_screen(&mut visual, "controls-bar").unwrap();
+        assert!(
+            inside(window, resting),
+            "bar drawn at {resting:?}, outside {window:?}"
+        );
+        handle
+            .update(cx, |controls, _, cx| {
+                controls.session.update(cx, |session, cx| {
+                    session.phase = Phase::Recording { paused: true };
+                    session.hold_elapsed_for_test(Duration::from_secs(10 * 3600));
+                    session.storage_warning = true;
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let paused = on_screen(&mut visual, "controls-bar").unwrap();
+        assert!(
+            paused.size.width > resting.size.width,
+            "the paused bar {paused:?} is no wider than {resting:?}"
+        );
+        assert!(
+            inside(window, paused),
+            "paused bar drawn at {paused:?}, outside {window:?}"
+        );
     }
 }
