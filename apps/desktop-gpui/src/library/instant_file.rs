@@ -4,6 +4,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
+use frameever_export::loose::Probe;
 use frameever_utils::instant_file::{self as file, compressed_sibling};
 
 use super::{
@@ -27,23 +28,25 @@ fn size_of(path: &Path) -> Option<u64> {
         .map(|metadata| metadata.len())
 }
 
-static CODECS: LazyLock<Mutex<HashMap<PathBuf, (u128, bool)>>> = LazyLock::new(Default::default);
+static PROBES: LazyLock<Mutex<HashMap<PathBuf, (u128, Probe)>>> = LazyLock::new(Default::default);
 
-fn is_hevc(path: &Path) -> bool {
-    let Some(version) = source_version(path) else {
-        return false;
-    };
-    if let Ok(cache) = CODECS.lock()
-        && let Some((held, hevc)) = cache.get(path)
+fn probe(path: &Path) -> Option<Probe> {
+    let version = source_version(path)?;
+    if let Ok(cache) = PROBES.lock()
+        && let Some((held, probe)) = cache.get(path)
         && *held == version
     {
-        return *hevc;
+        return Some(*probe);
     }
-    let hevc = frameever_export::loose::is_hevc(path);
-    if let Ok(mut cache) = CODECS.lock() {
-        cache.insert(path.to_path_buf(), (version, hevc));
+    let probe = frameever_export::loose::probe(path);
+    if let Ok(mut cache) = PROBES.lock() {
+        cache.insert(path.to_path_buf(), (version, probe));
     }
-    hevc
+    Some(probe)
+}
+
+fn is_hevc(path: &Path) -> bool {
+    probe(path).is_some_and(|probe| probe.hevc)
 }
 
 pub fn compressible(path: &Path) -> bool {
@@ -51,9 +54,7 @@ pub fn compressible(path: &Path) -> bool {
 }
 
 pub fn saving_percent(path: &Path) -> Option<u64> {
-    let original = size_of(path).filter(|size| *size > 0)?;
-    let copy = size_of(&compressed_sibling(path))?;
-    Some(original.saturating_sub(copy) * 100 / original)
+    versions(path)?.saving_percent()
 }
 
 pub fn name(path: &Path) -> String {
@@ -65,12 +66,15 @@ pub fn name(path: &Path) -> String {
 pub fn entry(path: PathBuf) -> Entry {
     let original = size_of(&path).unwrap_or(0);
     let copy = size_of(&compressed_sibling(&path));
-    let compression = match copy {
-        Some(copy) => Compression::CompressedCopy {
+    let compression = match versions(&path) {
+        Some(VideoVersions::CompressedCopy { .. }) => Compression::CompressedCopy {
             playing: false,
-            saving_percent: (original > 0).then(|| original.saturating_sub(copy) * 100 / original),
+            saving_percent: saving_percent(&path),
         },
-        None => Compression::None,
+        Some(VideoVersions::CompressedOnly { .. }) => Compression::CompressedOnly {
+            saving_percent: saving_percent(&path),
+        },
+        _ => Compression::None,
     };
     Entry {
         kind: MediaKind::Instant,
@@ -160,9 +164,17 @@ pub fn replace_with_compressed(path: &Path) -> Result<(), String> {
 }
 
 pub fn versions(path: &Path) -> Option<VideoVersions> {
-    Some(VideoVersions::CompressedCopy {
-        original: size_of(path)?,
-        compressed: size_of(&compressed_sibling(path))?,
+    let size = size_of(path)?;
+    if let Some(compressed) = size_of(&compressed_sibling(path)) {
+        return Some(VideoVersions::CompressedCopy {
+            original: size,
+            compressed,
+        });
+    }
+    let probe = probe(path)?;
+    (probe.hevc || probe.original_size.is_some()).then_some(VideoVersions::CompressedOnly {
+        original: probe.original_size,
+        compressed: size,
     })
 }
 
@@ -503,6 +515,28 @@ mod tests {
             }
         );
         assert_eq!(pair.saving_percent(), Some(64));
+    }
+
+    #[test]
+    fn a_video_compressed_in_place_shows_as_compressed_with_its_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Demo.mp4");
+        write_h264(&path);
+        let original = size_of(&path).unwrap();
+        compress(&path, || false, |_, _| true).unwrap();
+        frameever_export::loose::keep_only_compressed(&path).unwrap();
+        let compressed = size_of(&path).unwrap();
+
+        let entries = scan(&[dir.path().to_path_buf()]);
+
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].compressible);
+        assert_eq!(
+            entries[0].compression,
+            Compression::CompressedOnly {
+                saving_percent: Some(original.saturating_sub(compressed) * 100 / original)
+            }
+        );
     }
 
     #[cfg(windows)]

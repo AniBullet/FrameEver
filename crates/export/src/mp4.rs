@@ -468,6 +468,7 @@ impl Mp4ExportSettings {
                     "output",
                     encoder_output_path.clone(),
                     true,
+                    &[],
                     |o| {
                         let builder = HevcEncoder::builder(video_info)
                             .with_bpp(self.effective_bpp())

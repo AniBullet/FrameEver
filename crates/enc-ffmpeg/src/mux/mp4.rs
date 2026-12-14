@@ -73,6 +73,7 @@ impl MP4File {
             tag,
             output,
             faststart,
+            &[],
             |o| {
                 video(o)
                     .map(Mp4VideoEncoder::H264)
@@ -86,6 +87,7 @@ impl MP4File {
         tag: &'static str,
         output: PathBuf,
         faststart: bool,
+        file_tags: &[(&str, &str)],
         video: impl FnOnce(&mut format::context::Output) -> Result<HevcEncoder, HevcEncoderError>,
         audio: impl FnOnce(
             &mut format::context::Output,
@@ -96,6 +98,7 @@ impl MP4File {
             tag,
             output,
             faststart,
+            file_tags,
             |o| {
                 video(o)
                     .map(Mp4VideoEncoder::Hevc)
@@ -109,6 +112,7 @@ impl MP4File {
         tag: &'static str,
         mut output: PathBuf,
         faststart: bool,
+        file_tags: &[(&str, &str)],
         video: impl FnOnce(&mut format::context::Output) -> Result<Mp4VideoEncoder, VideoInitError>,
         audio: impl FnOnce(
             &mut format::context::Output,
@@ -132,15 +136,27 @@ impl MP4File {
 
         info!("Prepared encoders for mp4 file");
 
+        let mut movflags = Vec::new();
         if faststart {
+            movflags.push("+faststart");
+        }
+        if !file_tags.is_empty() {
+            let mut metadata = ffmpeg::Dictionary::new();
+            for (key, value) in file_tags {
+                metadata.set(key, value);
+            }
+            output.set_metadata(metadata);
+            movflags.push("+use_metadata_tags");
+        }
+        if movflags.is_empty() {
+            output.write_header().map_err(InitError::Ffmpeg)?;
+        } else {
             let mut opts = ffmpeg::Dictionary::new();
-            opts.set("movflags", "+faststart");
+            opts.set("movflags", &movflags.concat());
             output
                 .write_header_with(opts)
                 .map(|_| ())
                 .map_err(InitError::Ffmpeg)?;
-        } else {
-            output.write_header().map_err(InitError::Ffmpeg)?;
         }
 
         Ok(Self {
@@ -355,6 +371,7 @@ mod tests {
             "av1-test",
             path.clone(),
             false,
+            &[],
             |o| HevcEncoder::builder(video_info()).with_av1().build(o),
             |_| None,
         )
@@ -386,6 +403,7 @@ mod tests {
             "hevc-test",
             path.clone(),
             false,
+            &[],
             |o| {
                 HevcEncoder::builder(video_info())
                     .with_external_conversion()

@@ -9,6 +9,7 @@ use frameever_enc_ffmpeg::{
 use frameever_media_info::{AudioInfo, VideoInfo};
 
 pub const COMPRESSION_BPP: f32 = 0.06;
+pub const ORIGINAL_SIZE_TAG: &str = "com.frameever.original_size";
 
 pub fn compress_to_hevc(
     input_path: &Path,
@@ -59,10 +60,14 @@ pub fn compress_to_hevc(
         fps,
     );
 
+    let original_size = std::fs::metadata(input_path)
+        .map(|metadata| metadata.len().to_string())
+        .unwrap_or_default();
     let mut file = MP4File::init_hevc(
         "compress",
         output_path.to_path_buf(),
         true,
+        &[(ORIGINAL_SIZE_TAG, &original_size)],
         |output| {
             HevcEncoder::builder(video_info)
                 .with_bpp(COMPRESSION_BPP)
@@ -208,6 +213,26 @@ pub(crate) mod tests {
         assert_eq!(stream.frames(), 45);
         assert_eq!(reports.first(), Some(&(0, 45)));
         assert_eq!(reports.last(), Some(&(45, 45)));
+    }
+
+    #[test]
+    fn the_compressed_copy_remembers_how_big_the_original_was() {
+        ffmpeg::init().ok();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("output.mp4");
+        let target = dir.path().join("output_compressed.mp4");
+        write_h264(&source, 10);
+
+        compress_to_hevc(&source, &target, |_, _| true).unwrap();
+
+        assert_eq!(
+            crate::loose::probe(&target),
+            crate::loose::Probe {
+                hevc: true,
+                original_size: Some(std::fs::metadata(&source).unwrap().len()),
+            }
+        );
+        assert_eq!(crate::loose::probe(&source).original_size, None);
     }
 
     #[test]

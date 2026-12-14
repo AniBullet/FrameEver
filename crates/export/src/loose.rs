@@ -16,6 +16,28 @@ pub fn is_hevc(video: &Path) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub hevc: bool,
+    pub original_size: Option<u64>,
+}
+
+pub fn probe(video: &Path) -> Probe {
+    let Ok(input) = ffmpeg::format::input(video) else {
+        return Probe::default();
+    };
+    Probe {
+        hevc: input
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .is_some_and(|stream| stream.parameters().id() == ffmpeg::codec::Id::HEVC),
+        original_size: input
+            .metadata()
+            .get(crate::compress::ORIGINAL_SIZE_TAG)
+            .and_then(|size| size.trim().parse().ok()),
+    }
+}
+
 pub fn can_compress(video: &Path) -> bool {
     !is_compressed_name(video) && !compressed_sibling(video).exists() && !is_hevc(video)
 }
