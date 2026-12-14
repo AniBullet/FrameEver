@@ -29,6 +29,8 @@ use std::{
 use tracing::*;
 
 mod completion;
+#[cfg(test)]
+mod finalize_benchmark;
 pub use completion::CleanInstantRecording;
 
 #[derive(Debug, thiserror::Error)]

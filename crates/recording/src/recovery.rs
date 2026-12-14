@@ -19,7 +19,7 @@ use frameever_project::{
     TimelineSegment, VideoMeta,
 };
 use relative_path::RelativePathBuf;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::output_pipeline::{HealthSender, PipelineHealthEvent, emit_health};
 use crate::studio_recording::CompletedRecording;
@@ -1007,6 +1007,16 @@ impl RecoveryManager {
             recover_complete_prefixes,
             Self::copy_recovered_prefix,
         );
+    }
+
+    fn has_pending_fragments(dir: &Path) -> bool {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| {
+            Self::pending_fragment_to_rescue(dir, &entry.path(), false).is_some()
+                || entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(".tmp"))
+        })
     }
 
     fn pending_fragment_to_rescue(
@@ -2326,7 +2336,13 @@ impl RecoveryManager {
         let _release = recording_lock::ReleaseWhenDone(project);
         Self::require_no_track_failure(project)?;
         let _lock = RecoveryLock::acquire(project)?;
-        let before = recovery_snapshot(project)?;
+        let mut timing = InstantFinalizeTiming {
+            input_bytes: recovery_input_bytes(content),
+            ..InstantFinalizeTiming::default()
+        };
+        let before = timing.measure(|timing| &mut timing.snapshot_before, || {
+            recovery_snapshot(project)
+        })?;
         let mut expected_audio = completed_audio || audio_dir.try_exists()?;
         if project.join("recording-meta.json").try_exists()? {
             let meta = RecordingMeta::load_for_project(project)
@@ -2354,25 +2370,39 @@ impl RecoveryManager {
         create_private_recovery_dir(&workspace)?;
         let staged = workspace.join("content");
         let result = (|| {
-            copy_recovery_input_with_durability(content, &staged, staging_durability)?;
-            validate_recovery_manifests(&staged, false)?;
-            let display = staged.join(
-                display_dir
-                    .file_name()
-                    .ok_or_else(|| RecoveryError::Validation("Missing display name".into()))?,
-            );
-            let audio = staged.join(
-                audio_dir
-                    .file_name()
-                    .ok_or_else(|| RecoveryError::Validation("Missing audio name".into()))?,
-            );
+            let read_in_place = video_validation == VideoValidation::Bounded
+                && !Self::has_pending_fragments(display_dir)
+                && !Self::has_pending_fragments(audio_dir);
+            let (display, audio) = if read_in_place {
+                std::fs::create_dir(&staged)?;
+                validate_recovery_manifests(content, false)?;
+                (display_dir.to_path_buf(), audio_dir.to_path_buf())
+            } else {
+                timing.measure(|timing| &mut timing.stage, || {
+                    copy_recovery_input_with_durability(content, &staged, staging_durability)
+                })?;
+                validate_recovery_manifests(&staged, false)?;
+                (
+                    staged.join(display_dir.file_name().ok_or_else(|| {
+                        RecoveryError::Validation("Missing display name".into())
+                    })?),
+                    staged.join(audio_dir.file_name().ok_or_else(|| {
+                        RecoveryError::Validation("Missing audio name".into())
+                    })?),
+                )
+            };
             let final_output = staged.join(
                 output
                     .file_name()
                     .ok_or_else(|| RecoveryError::Validation("Missing output name".into()))?,
             );
-            if final_output.is_file()
-                && let Ok(input) = ffmpeg::format::input(&final_output)
+            let prior_output = if read_in_place {
+                output
+            } else {
+                final_output.as_path()
+            };
+            if prior_output.is_file()
+                && let Ok(input) = ffmpeg::format::input(prior_output)
             {
                 expected_audio |= input.streams().best(ffmpeg::media::Type::Audio).is_some();
             }
@@ -2391,13 +2421,15 @@ impl RecoveryManager {
                     video_validation,
                 )?;
             }
-            let final_audio_validation = Self::finalize_instant_staged(
-                &display,
-                &audio,
-                &final_output,
-                video_validation,
-                expected_audio,
-            )?;
+            let final_audio_validation = timing.measure(|timing| &mut timing.mux, || {
+                Self::finalize_instant_staged(
+                    &display,
+                    &audio,
+                    &final_output,
+                    video_validation,
+                    expected_audio,
+                )
+            })?;
             if video_validation == VideoValidation::Full {
                 validate_recovery_track(
                     &final_output,
@@ -2411,9 +2443,14 @@ impl RecoveryManager {
                     None => validate_recovered_track(&final_output, ffmpeg::media::Type::Audio)?,
                 }
             }
-            sync_recovery_input(&final_output)?;
+            timing.measure(|timing| &mut timing.sync, || {
+                sync_recovery_input(&final_output)
+            })?;
             Self::require_no_track_failure(project)?;
-            if recovery_snapshot(project)? != before {
+            if timing.measure(|timing| &mut timing.snapshot_after, || {
+                recovery_snapshot(project)
+            })? != before
+            {
                 return Err(RecoveryError::Validation(
                     "Instant recording changed during finalization".into(),
                 ));
@@ -2421,9 +2458,12 @@ impl RecoveryManager {
             if output.try_exists()? {
                 copy_recovery_input(output, &workspace.join("original-output.mp4"))?;
             }
-            publish(&final_output, output)?;
+            timing.measure(|timing| &mut timing.publish, || {
+                publish(&final_output, output)
+            })?;
             Ok(output.to_path_buf())
         })();
+        timing.report(result.is_ok());
         if let Err(error) = cleanup(&workspace) {
             warn!(path = %workspace.display(), %error, "Could not remove temporary Instant finalization workspace");
         }
@@ -5066,6 +5106,35 @@ mod instant_cleanup_tests {
             let mut after = recovery_snapshot(project).unwrap();
             assert!(after.remove(Path::new("content/output.mp4")).is_some());
             assert_eq!(after, before);
+        }
+    }
+
+    #[test]
+    fn a_clean_instant_stop_reads_its_fragments_in_place_and_a_pending_one_is_staged() {
+        for pending in [false, true] {
+            let directory = playable_instant_project();
+            let project = directory.path();
+            let display = project.join("content/display");
+            if pending {
+                fs::write(display.join("segment_999.m4s.tmp"), b"x").unwrap();
+            }
+            let output = project.join("content/output.mp4");
+            let staged_display = Cell::new(None);
+            RecoveryManager::finalize_instant_output_with(
+                &display,
+                &project.join("content/audio"),
+                &output,
+                Some((project.to_path_buf(), false)),
+                |source, destination| {
+                    staged_display.set(Some(source.parent().unwrap().join("display").is_dir()));
+                    fs::rename(source, destination)
+                },
+                |workspace| fs::remove_dir_all(workspace),
+            )
+            .unwrap();
+
+            assert_eq!(staged_display.get(), Some(pending));
+            validate_recovered_track(&output, ffmpeg::media::Type::Video).unwrap();
         }
     }
 
@@ -8925,5 +8994,60 @@ mod timed_fragment_tests {
         );
         assert_eq!(std::fs::read(output).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
+    }
+}
+
+#[derive(Debug, Default)]
+struct InstantFinalizeTiming {
+    snapshot_before: std::time::Duration,
+    stage: std::time::Duration,
+    mux: std::time::Duration,
+    sync: std::time::Duration,
+    snapshot_after: std::time::Duration,
+    publish: std::time::Duration,
+    started: Option<std::time::Instant>,
+    input_bytes: u64,
+}
+
+impl InstantFinalizeTiming {
+    fn measure<T>(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> &mut std::time::Duration,
+        work: impl FnOnce() -> T,
+    ) -> T {
+        let started = std::time::Instant::now();
+        self.started.get_or_insert(started);
+        let result = work();
+        *step(self) += started.elapsed();
+        result
+    }
+
+    fn report(&self, finished: bool) {
+        let ms = |duration: std::time::Duration| duration.as_millis() as u64;
+        info!(
+            finished,
+            input_mb = self.input_bytes / (1024 * 1024),
+            total_ms = self.started.map_or(0, |started| ms(started.elapsed())),
+            snapshot_before_ms = ms(self.snapshot_before),
+            stage_ms = ms(self.stage),
+            mux_ms = ms(self.mux),
+            sync_ms = ms(self.sync),
+            snapshot_after_ms = ms(self.snapshot_after),
+            publish_ms = ms(self.publish),
+            "Instant finalization timing"
+        );
+    }
+}
+
+fn recovery_input_bytes(path: &Path) -> u64 {
+    match path.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| recovery_input_bytes(&entry.path()))
+            .sum(),
+        Ok(metadata) if metadata.is_file() => metadata.len(),
+        _ => 0,
     }
 }
