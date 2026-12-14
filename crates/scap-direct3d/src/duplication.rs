@@ -197,6 +197,7 @@ impl DuplicationCapturer {
                                 pixel_format,
                                 time,
                                 held: None,
+                                pending: std::sync::Mutex::new(None),
                                 ready,
                                 waited: AtomicBool::new(false),
                                 texture: slot.consumer.clone(),

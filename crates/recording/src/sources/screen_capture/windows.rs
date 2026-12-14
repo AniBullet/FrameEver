@@ -510,6 +510,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
             pixel_format: Direct3DCapture::PIXEL_FORMAT,
             crop,
             own_capture_device: crate::capture_engine::smooth() && window_id.is_none(),
+            copy_when_used: crate::capture_engine::smooth() && window_id.is_some(),
             ..Default::default()
         };
 
