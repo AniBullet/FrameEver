@@ -270,14 +270,14 @@ impl CursorPainter {
 pub struct LayerPainter {
     quad: CursorPainter,
     layers: Vec<Option<Layer>>,
-    uploads: usize,
+    writes: usize,
 }
 
 struct Layer {
     texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
     size: (u32, u32),
-    uploaded: Vec<u8>,
+    written: Vec<u8>,
 }
 
 unsafe impl Send for LayerPainter {}
@@ -287,7 +287,7 @@ impl LayerPainter {
         Ok(Self {
             quad: CursorPainter::with_blend(device, D3D11_BLEND_ONE)?,
             layers: Vec::new(),
-            uploads: 0,
+            writes: 0,
         })
     }
 
@@ -314,7 +314,7 @@ impl LayerPainter {
         let Some(layer) = self.layers[slot].as_mut() else {
             return Ok(());
         };
-        if layer.uploaded != picture {
+        if layer.written != picture {
             unsafe {
                 self.quad.context.UpdateSubresource(
                     &layer.texture,
@@ -325,9 +325,9 @@ impl LayerPainter {
                     0,
                 );
             }
-            layer.uploaded.clear();
-            layer.uploaded.extend_from_slice(picture);
-            self.uploads += 1;
+            layer.written.clear();
+            layer.written.extend_from_slice(picture);
+            self.writes += 1;
         }
         self.quad.draw(
             target,
@@ -368,7 +368,7 @@ impl LayerPainter {
                 texture,
                 view: view.ok_or_else(windows::core::Error::from_thread)?,
                 size: (width, height),
-                uploaded: Vec::new(),
+                written: Vec::new(),
             })
         }
     }
@@ -601,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_overlay_layer_is_uploaded_to_the_gpu_only_once_like_obs_input_overlay() {
+    fn an_unchanged_overlay_layer_is_written_to_the_gpu_only_once_like_obs_input_overlay() {
         let mut device = None;
         unsafe {
             D3D11CreateDevice(
@@ -626,10 +626,10 @@ mod tests {
             painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &keys).unwrap();
             painter.paint(&frame, (8, 8), 1, (4, 4), (3, 3), &click).unwrap();
         }
-        assert_eq!(painter.uploads, 2);
+        assert_eq!(painter.writes, 2);
         let pressed = [64u8; 2 * 2 * 4];
         painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &pressed).unwrap();
-        assert_eq!(painter.uploads, 3);
+        assert_eq!(painter.writes, 3);
     }
 
     #[test]
