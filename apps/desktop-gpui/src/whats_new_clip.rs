@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_newest_versions_clips_are_embedded() {
-        assert_eq!(VERSION, "1.2.0");
+        assert_eq!(VERSION, "1.3.0");
         assert_eq!(CLIPS.len(), crate::changelog::MAX_HIGHLIGHTS);
     }
 

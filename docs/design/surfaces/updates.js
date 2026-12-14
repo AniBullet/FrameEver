@@ -1,8 +1,8 @@
 const { L, icon, pick, shell, onChange } = FE;
 
 const s = { state: "available", policy: "manual" };
-const NEW = "1.2.0";
-const NOW = "1.1.4";
+const NEW = "1.3.0";
+const NOW = "1.2.3";
 const PERCENT = 42;
 
 const states = [
@@ -533,66 +533,66 @@ const wn = {
 	allWindow: false,
 };
 
-const LOOPS = [6000, 5000, 5000, 6000, 6000];
+const LOOPS = [6000, 6000, 5000, 5000, 5000];
 const HEADLINE = [
-	"Compare two clips on one timeline, start from a blank project, and let your agent drive FrameEver from the command line.",
-	"对比轨能在主轨下方同时播放第二个片段，空白项目和风格让剪辑不必从录制开始，按键显示成三维键帽并带声音，光标和自动缩放更顺，AI agent 能直接用帧刻的命令行；录制更稳，卡住的停止和丢失的显卡会说清楚。"
+	"Recording stays smooth under a full GPU; detach audio and set any clip speed.",
+	"录制更流畅；片段可分离音频、自定义倍速。"
 ];
 
 const HIGHLIGHTS = [
 	{
-		"icon": "columns-2",
+		"icon": "gauge",
 		"en": [
-			"Comparison track",
-			"Two clips at once, side by side, stacked or wiped"
+			"Smooth recording",
+			"Smooth video even when a game maxes out the GPU"
 		],
 		"zh": [
-			"对比轨",
-			"两段视频同屏，左右、上下、画中画或擦除"
+			"流畅录制",
+			"游戏占满显卡时，录像也不卡"
 		]
 	},
 	{
-		"icon": "square-dashed",
+		"icon": "square-split-horizontal",
 		"en": [
-			"Blank projects",
-			"Start without a recording and try 8 Looks on hover"
+			"Detach audio",
+			"Split mic and system sound into their own clips"
 		],
 		"zh": [
-			"空白项目",
-			"不录制也能新建，8 个风格悬停试看"
+			"分离音频",
+			"麦克风和系统声音拆成独立片段"
 		]
 	},
 	{
-		"icon": "keyboard",
+		"icon": "zap",
 		"en": [
-			"Keycaps and sounds",
-			"3D keycaps, with sounds for keys and clicks"
+			"Any speed",
+			"Type any speed from 0.25× to 8×"
 		],
 		"zh": [
-			"键帽与音效",
-			"三维键帽，按键和点击带六套音色"
+			"自定义倍速",
+			"0.25 到 8 倍，直接输入"
 		]
 	},
 	{
-		"icon": "mouse-pointer-2",
+		"icon": "film",
 		"en": [
-			"Cursor and zoom",
-			"A spring trail on the cursor; auto zoom follows it"
+			"Plain MP4",
+			"Instant recordings save as plain MP4 files"
 		],
 		"zh": [
-			"光标与缩放",
-			"光标带弹簧拖尾，自动缩放跟着光标走"
+			"普通 MP4",
+			"即时录制录完就是 mp4 文件"
 		]
 	},
 	{
-		"icon": "workflow",
+		"icon": "download",
 		"en": [
-			"AI agents",
-			"One click adds the skill so agents record and export"
+			"Exports in Library",
+			"Exported videos show up in your library"
 		],
 		"zh": [
-			"AI agent",
-			"一键装上 skill，agent 直接录制和导出"
+			"导出入库",
+			"导出的视频直接出现在资源库"
 		]
 	}
 ];
@@ -604,22 +604,11 @@ const CHANGES = [
 			"新增"
 		],
 		[
-			"对比轨：在主轨下方同时播放第二个片段，来自录制或 MP4 文件，可拖动、修剪、删除、撤销；导出与预览一致",
-			"对比布局：左右、上下、画中画、擦除、仅主轨、仅对比，带可拖动的分隔线，布局段之间平滑过渡",
-			"对比轨每一半可独立取景（填充、适应、缩放、平移），对比片段可单独静音和调音量并与主轨混音",
-			"新建空白项目：资源库的新建菜单和文件菜单都能创建，未添加内容时显示起始页，第一个片段替换空白画布",
-			"编辑器预设菜单顶部新增 8 个“风格”：悬停时在预览上试看，点击一次应用背景、边距、圆角、阴影、窗口框、光标和缩放，可撤销",
-			"三维键帽：经典、macOS、Windows、机械四种样式和浅色、深色、复古三种主题，按下回弹，打字文字逐个出现",
-			"编辑器按键页新增显示打字和打字按键（按词、按键、整句），光标页新增点击声音",
-			"按键和点击声音：六套随附的 CC0 音色（机械、低沉、笔记本、打字机、鼠标、触控板），预览、导出一致，选音色会试听",
-			"新增“柔和”字幕样式并作为新字幕的默认；选中字幕时检查器头部有“字幕样式”按钮；字幕在预览上可以悬停、点选、拖动和缩放",
-			"动态背景新增抖动样式，新背景默认抖动",
-			"安装器新增“让 AI agent 使用帧刻”选项；设置 › 高级 › 命令行新增“AI agent”行，Claude Code、Codex、Cursor 各一行，可安装和移除",
-			"frameever skill 按真实的命令行重写；`frameever agents remove` 移除已装的 skill；删除 MCP 服务器",
-			"资源库首次打开有四个示例智能文件夹，智能文件夹规则加“大小”",
-			"macOS 上 `frameever record --video-encoder hardware` 在默认会换成软件编码的尺寸和帧率下改用硬件编码器",
-			"录制中显卡驱动停止或重启时，停止后提示画面从哪一刻起不再变化；命令行也会报告停在第几秒",
-			"录制时持有跨进程录制锁，另一个 FrameEver 进程不再恢复、补完或收尾仍在录制的项目"
+			"新的流畅录制方式，设置里可切回原版",
+			"片段右键分离音频，可单独剪辑和调音量",
+			"片段倍速可自己输入，0.25 到 8 倍",
+			"即时录制直接存成普通 mp4 文件",
+			"资源库也列出导出的视频"
 		]
 	],
 	[
@@ -628,16 +617,9 @@ const CHANGES = [
 			"改进"
 		],
 		[
-			"新项目的光标：默认值换成跟随、点击动画和路径模糊，跟随用拖尾弹簧，每次按下、松开、拖动都落在点击的位置和时刻；旧项目保留原来的光标设置",
-			"新项目的自动缩放跟着光标停留的地方走，并把焦点放进摄像头气泡留出的最大空区；手动缩放的取景不变",
-			"屏幕、摄像头和光标的模糊沿每个像素这一帧走过的整条路径取样，缩放模糊以缩放原点为中心",
-			"隐私遮罩的效果按框的大小计算，新增纯色样式，新建的遮罩默认纯色",
-			"轨道都放得下时，鼠标滚轮沿时间平移；时间轴重绘更轻，轨道和片段的标签更清楚",
-			"导出先用不含图层滤镜的精简合成管线，用到滤镜的帧再换完整管线；macOS 导出少两次平面复制",
-			"Windows 录制按离每个帧时刻最近的画面取帧，60 Hz 上录 30 帧不再交替 16/50 毫秒；单屏录制的更新间隔跟随屏幕刷新率",
-			"资源库“已压缩”改为图标，悬停显示节省比例，和“已导出”一样",
-			"稳定版运行中也每小时检查一次更新，常驻托盘不再收不到新版提示；预览版从 2 小时改为 1 小时",
-			"清掉了云端功能留下的代码和名字；旧版本写下的项目、规则和报告照常读取"
+			"游戏占满显卡时录制更流畅",
+			"导入视频显示进度，用显卡编码更快",
+			"有更新时设置按钮上显示圆点"
 		]
 	],
 	[
@@ -646,15 +628,12 @@ const CHANGES = [
 			"修复"
 		],
 		[
-			"标题连续缩放时字形图集被填满后丢字",
-			"硬件解码在第一帧前失败时整段改用软件解码；导出中解码出错时从前一个关键帧重解，仍解不出就停下并说明录制可能损坏",
-			"Windows 上 NVENC 录到一半失效换成 libx264 后，驱动卡在释放里拖住编码线程",
-			"Windows 上停止晚于上限且轨道 5 秒没有进展时，应用提前交还，录制在资源库卡片后面继续保存；命令行不再等满 120 秒",
-			"命令行 Studio 录制中途采集失败时恢复已录下的部分，报告 captureFailed 并以 4 退出",
-			"字幕和按键层、软件渲染（WARP）下新字形和小图标的写入不再等所有排队的帧画完",
-			"macOS 上选择录制目标的覆盖层被全屏应用的窗口盖住",
-			"空白项目在资源库里的时长按画布算，保留时间戳重写的预览图也会重新读取",
-			"屏幕平移已经拖影时，静止的光标被拖影两次"
+			"暂停时录制条右侧被裁掉",
+			"置顶窗口切到前台时盖住录制条",
+			"空白项目导入视频后画面比例不对",
+			"跨屏区域录制拼接处缺一像素",
+			"只删导出时确认框写错",
+			"音频导出在详情里显示无法播放"
 		]
 	]
 ];

@@ -6,9 +6,25 @@ FrameEver · 帧刻（2.x 及以前名为 Cap - aniBullet Edition）各版本的
 
 ---
 
-## [1.2.4] — 2026-12-14
+## [1.3.0] — 未发布
 
 录制更流畅；片段可分离音频、自定义倍速。
+
+### 亮点
+- **流畅录制**：游戏占满显卡时，录像也不卡
+- **分离音频**：麦克风和系统声音拆成独立片段
+- **自定义倍速**：0.25 到 8 倍，直接输入
+- **普通 MP4**：即时录制录完就是 mp4 文件
+- **导出入库**：导出的视频直接出现在资源库
+
+### Highlights
+Recording stays smooth under a full GPU; detach audio and set any clip speed.
+
+- **Smooth recording**: smooth video even when a game maxes out the GPU
+- **Detach audio**: split mic and system sound into their own clips
+- **Any speed**: type any speed from 0.25× to 8×
+- **Plain MP4**: Instant recordings save as plain MP4 files
+- **Exports in Library**: exported videos show up in your library
 
 ### 新增
 - 新的流畅录制方式，设置里可切回原版
