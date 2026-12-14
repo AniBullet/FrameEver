@@ -2780,6 +2780,7 @@ mod self_test_tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_recording_lets_nvenc_queue_sixteen_frames_so_a_busy_gpu_does_not_block_each_frame() {
         let config =
