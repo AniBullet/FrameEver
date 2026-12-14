@@ -1883,6 +1883,7 @@ pub struct EditorWindow {
     pub(crate) generating_keyboard: bool,
     pub(crate) keyboard_generation_message: Option<String>,
     clip_speed: Option<ClipSpeedMenu>,
+    clip_speed_input: Option<Entity<ui::TextInputState>>,
     transition_popover: Option<transitions::TransitionPopover>,
     transition_drag_base: Option<TimelineConfiguration>,
     timeline_scroll: gpui::ScrollHandle,
@@ -2115,7 +2116,7 @@ fn add_track_tile_progress(delta: f32, index: usize) -> f32 {
 const CLIP_MENU_WIDTH: f32 = 300.;
 /// Roughly the menu's laid-out height; only decides which side of its anchor
 /// the card opens on.
-const CLIP_MENU_HEIGHT_ESTIMATE: f32 = 440.;
+const CLIP_MENU_HEIGHT_ESTIMATE: f32 = 468.;
 
 /// The clip settings menu (`ClipSettingsControl`, `TL/ClipTrack.tsx`), opened
 /// from the clip's cog or by right-clicking the clip.
@@ -2166,6 +2167,33 @@ enum ClipMenuTrailing {
     None,
     Hint(&'static str),
     Kbd(&'static str),
+}
+
+const CLIP_SPEED_PRESETS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0, 8.0];
+
+fn parse_clip_speed(text: &str) -> Option<f64> {
+    let number = text
+        .trim()
+        .trim_end_matches(['x', 'X', '×'])
+        .trim()
+        .replace(',', ".");
+    let speed = number
+        .parse::<f64>()
+        .ok()
+        .filter(|speed| speed.is_finite())?;
+    let speed = (speed * 20.).round() / 20.;
+    (0.25..=8.0).contains(&speed).then_some(speed)
+}
+
+fn custom_clip_speed_text(speed: f64) -> String {
+    if CLIP_SPEED_PRESETS
+        .iter()
+        .any(|preset| (preset - speed).abs() < 1e-6)
+    {
+        String::new()
+    } else {
+        format!("{}", (speed * 100.).round() / 100.)
+    }
 }
 
 fn format_clip_speed(speed: f64) -> String {
@@ -2581,6 +2609,7 @@ impl EditorWindow {
             generating_keyboard: false,
             keyboard_generation_message: None,
             clip_speed: None,
+            clip_speed_input: None,
             transition_popover: None,
             transition_drag_base: None,
             timeline_scroll: gpui::ScrollHandle::new(),
@@ -9943,7 +9972,73 @@ impl EditorWindow {
             "clip menu opened"
         );
         self.clip_speed = Some(menu);
+        self.reset_clip_speed_input(window, cx);
         cx.notify();
+    }
+
+    fn reset_clip_speed_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.clip_speed.map(|menu| menu.index) else {
+            return;
+        };
+        let Some(speed) = self
+            .project
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.segments.get(index))
+            .map(|segment| segment.timescale)
+        else {
+            return;
+        };
+        let input = match self.clip_speed_input.clone() {
+            Some(input) => input,
+            None => {
+                let input = cx.new(|cx| ui::TextInputState::single_line(window, cx));
+                let subscription = cx.subscribe_in(
+                    &input,
+                    window,
+                    |this: &mut Self, _input, event: &ui::TextInputEvent, window, cx| {
+                        this.on_clip_speed_input(event, window, cx);
+                    },
+                );
+                self.push_text_subscription(subscription);
+                self.clip_speed_input = Some(input.clone());
+                input
+            }
+        };
+        input.update(cx, |input, cx| {
+            input.set_placeholder(t!("Custom"));
+            input.set_text(custom_clip_speed_text(speed), cx);
+        });
+    }
+
+    fn on_clip_speed_input(
+        &mut self,
+        event: &ui::TextInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ui::TextInputEvent::Confirmed => {
+                self.commit_clip_speed_input(window, cx);
+                window.focus(&self.focus_handle_for_menu(), cx);
+            }
+            ui::TextInputEvent::Blurred => self.commit_clip_speed_input(window, cx),
+            ui::TextInputEvent::Cancelled => {
+                self.reset_clip_speed_input(window, cx);
+                window.focus(&self.focus_handle_for_menu(), cx);
+            }
+            ui::TextInputEvent::Changed => {}
+        }
+    }
+
+    fn commit_clip_speed_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(menu), Some(input)) = (self.clip_speed, self.clip_speed_input.clone()) else {
+            return;
+        };
+        if let Some(speed) = parse_clip_speed(input.read(cx).text()) {
+            self.set_clip_timescale(menu.index, speed, window, cx);
+        }
+        self.reset_clip_speed_input(window, cx);
     }
 
     /// `FRAMEEVER_GPUI_AUTO_ADD_TRACK` (see `app_windows::drive_auto_sidebar`).
@@ -10359,7 +10454,7 @@ impl EditorWindow {
             .rename_in_progress()
             .filter(|(editing, _)| *editing == index)
             .map(|(_, input)| input);
-        let speeds = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0];
+        let speed_input = self.clip_speed_input.clone();
         let audio_modes = [
             (ClipSpeedAudioMode::Mute, t!("Mute")),
             (ClipSpeedAudioMode::MaintainPitch, t!("Keep pitch")),
@@ -10474,19 +10569,44 @@ impl EditorWindow {
                     .flex_col()
                     .gap(px(4.))
                     .child(clip_menu_section(&theme, t!("SPEED")))
-                    .child(chip_row().children(speeds.into_iter().map(|speed| {
-                        let selected = (timescale - speed).abs() < 1e-6;
-                        chip(
-                            SharedString::from(format!("clip-speed-{speed}")),
-                            selected,
-                            format_clip_speed(speed),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.set_clip_timescale(index, speed, window, cx);
-                            },
-                        ))
-                    }))),
+                    .children(
+                        CLIP_SPEED_PRESETS
+                            .chunks(5)
+                            .enumerate()
+                            .map(|(row, speeds)| {
+                                chip_row()
+                                    .children(speeds.iter().map(|&speed| {
+                                        let selected = (timescale - speed).abs() < 1e-6;
+                                        chip(
+                                            SharedString::from(format!("clip-speed-{speed}")),
+                                            selected,
+                                            format_clip_speed(speed),
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_clip_timescale(index, speed, window, cx);
+                                            this.reset_clip_speed_input(window, cx);
+                                        }))
+                                        .into_any_element()
+                                    }))
+                                    .when(row == 1, |this| {
+                                        this.children(speed_input.as_ref().map(|input| {
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .px(px(6.))
+                                                .child(
+                                                    ui::TextInput::plain(
+                                                        &theme,
+                                                        "clip-speed-custom",
+                                                        input,
+                                                    )
+                                                    .text_size(px(11.5)),
+                                                )
+                                                .into_any_element()
+                                        }))
+                                    })
+                            }),
+                    ),
             )
             .child(
                 div()
@@ -18204,5 +18324,63 @@ mod typed_keys_ui_tests {
             let _ = editor.render_keyboard_tab(cx);
             let _ = editor.render_cursor_tab(cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod clip_speed_tests {
+    use super::*;
+
+    #[test]
+    fn typed_clip_speeds_round_to_a_twentieth_and_stay_in_range() {
+        assert_eq!(parse_clip_speed("1.25"), Some(1.25));
+        assert_eq!(parse_clip_speed(" 1.3x "), Some(1.3));
+        assert_eq!(parse_clip_speed("0,75"), Some(0.75));
+        assert_eq!(parse_clip_speed("1.234"), Some(1.25));
+        assert_eq!(parse_clip_speed("8"), Some(8.0));
+        assert_eq!(parse_clip_speed("0.2"), None);
+        assert_eq!(parse_clip_speed("9"), None);
+        assert_eq!(parse_clip_speed("fast"), None);
+        assert_eq!(parse_clip_speed(""), None);
+        assert!(CLIP_SPEED_PRESETS.contains(&0.75));
+        assert!(CLIP_SPEED_PRESETS.contains(&1.25));
+    }
+
+    #[gpui::test]
+    fn a_typed_speed_sets_the_clip_and_a_bad_one_is_dropped(cx: &mut gpui::TestAppContext) {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().to_path_buf();
+        let (editor, cx) =
+            cx.add_window_view(move |window, cx| EditorWindow::new(path.clone(), window, cx));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.project.timeline = Some(
+                serde_json::from_value(serde_json::json!({
+                    "segments": [
+                        {"recordingSegment": 0, "timescale": 1.0, "start": 0.0, "end": 4.0}
+                    ],
+                    "zoomSegments": []
+                }))
+                .unwrap(),
+            );
+            editor.history.record(&editor.project);
+            editor.open_clip_menu_at(0, point(px(200.), px(400.)), window, cx);
+            let input = editor.clip_speed_input.clone().unwrap();
+            let timescale = |editor: &EditorWindow| {
+                editor.project.timeline.as_ref().unwrap().segments[0].timescale
+            };
+            for (typed, expected, shown) in
+                [("1.3", 1.3, "1.3"), ("12", 1.3, "1.3"), ("1.25x", 1.25, "")]
+            {
+                input.update(cx, |input, cx| input.set_text(typed.to_string(), cx));
+                editor.on_clip_speed_input(&ui::TextInputEvent::Confirmed, window, cx);
+                assert!(
+                    (timescale(editor) - expected).abs() < 1e-9,
+                    "typing {typed} left the clip at {}",
+                    timescale(editor)
+                );
+                assert_eq!(input.read(cx).text(), shown);
+            }
+        });
+        drop(project);
     }
 }
