@@ -32,6 +32,13 @@ pub fn priority_class(hardware_scheduling: bool) -> D3DKMT_SCHEDULINGPRIORITYCLA
 pub const MAXIMUM_FRAME_LATENCY: u32 = 16;
 
 pub fn raise(device: &ID3D11Device) {
+    raise_for(crate::capture_engine::current(), device);
+}
+
+pub fn raise_for(engine: crate::capture_engine::CaptureEngine, device: &ID3D11Device) {
+    if engine == crate::capture_engine::CaptureEngine::Classic {
+        return;
+    }
     if let Ok(dxgi) = device.cast::<IDXGIDevice1>() {
         match unsafe { dxgi.SetMaximumFrameLatency(MAXIMUM_FRAME_LATENCY) } {
             Ok(()) => tracing::info!(MAXIMUM_FRAME_LATENCY, "raised the GPU frame queue"),
@@ -106,6 +113,34 @@ mod tests {
         let latency =
             unsafe { device.cast::<IDXGIDevice1>().unwrap().GetMaximumFrameLatency() }.unwrap();
         assert_eq!(latency, MAXIMUM_FRAME_LATENCY);
+    }
+
+    #[test]
+    fn classic_capture_leaves_the_device_as_upstream_created_it() {
+        use windows::Win32::Graphics::{
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
+        };
+        let mut device = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let device = device.unwrap();
+        raise_for(crate::capture_engine::CaptureEngine::Classic, &device);
+        let latency =
+            unsafe { device.cast::<IDXGIDevice1>().unwrap().GetMaximumFrameLatency() }.unwrap();
+        assert_ne!(latency, MAXIMUM_FRAME_LATENCY);
     }
 
     #[test]

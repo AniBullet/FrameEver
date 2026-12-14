@@ -30,6 +30,16 @@ pub struct KeepComposing {
 }
 
 impl KeepComposing {
+    pub fn for_engine(
+        engine: crate::capture_engine::CaptureEngine,
+        position: (i32, i32),
+    ) -> Option<Self> {
+        match engine {
+            crate::capture_engine::CaptureEngine::Smooth => Self::at(position),
+            crate::capture_engine::CaptureEngine::Classic => None,
+        }
+    }
+
     pub fn at(position: (i32, i32)) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (opened, shown) = mpsc::sync_channel(1);
@@ -128,6 +138,15 @@ mod tests {
         let keeping = KeepComposing::at((0, 0)).unwrap();
         assert!(shown());
         drop(keeping);
+        assert!(!shown());
+    }
+
+    #[test]
+    fn classic_capture_records_without_the_hidden_pixel_like_upstream() {
+        assert!(
+            KeepComposing::for_engine(crate::capture_engine::CaptureEngine::Classic, (0, 0))
+                .is_none()
+        );
         assert!(!shown());
     }
 }
