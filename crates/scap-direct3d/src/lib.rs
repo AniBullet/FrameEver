@@ -376,7 +376,6 @@ pub struct Settings {
     pub crop: Option<D3D11_BOX>,
     pub fps: Option<u32>,
     pub own_capture_device: bool,
-    pub copy_when_used: bool,
 }
 
 impl Settings {
@@ -578,14 +577,10 @@ impl Capturer {
         })()
         .map_err(NewCapturerError::Direct3DDevice)?;
 
-        let frame_pool_size = if settings.copy_when_used {
-            2
-        } else {
-            settings
-                .fps
-                .map(|fps| ((fps as f32 / 30.0 * 2.0).ceil() as i32).clamp(2, 4))
-                .unwrap_or(2)
-        };
+        let frame_pool_size = settings
+            .fps
+            .map(|fps| ((fps as f32 / 30.0 * 2.0).ceil() as i32).clamp(2, 4))
+            .unwrap_or(2);
 
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &direct3d_device,
@@ -707,7 +702,6 @@ impl Capturer {
                                 pixel_format: settings.pixel_format,
                                 time,
                                 held: None,
-                                pending: Mutex::new(None),
                                 ready,
                                 waited: AtomicBool::new(false),
                                 texture: consumer,
@@ -735,28 +729,20 @@ impl Capturer {
                             {
                                 cropped_texture = create_crop_texture(crop)?;
                             }
-                            let pending = if settings.copy_when_used {
-                                Some(Pending {
-                                    frame,
-                                    source: texture,
-                                    region: crop,
-                                })
-                            } else {
-                                unsafe {
-                                    d3d_context.CopySubresourceRegion(
-                                        &cropped_texture,
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        &texture,
-                                        0,
-                                        Some(&crop),
-                                    );
-                                }
-                                drop(frame);
-                                None
-                            };
+                            unsafe {
+                                d3d_context.CopySubresourceRegion(
+                                    &cropped_texture,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    &texture,
+                                    0,
+                                    Some(&crop),
+                                );
+                            }
+
+                            drop(frame);
                             let crop_pool = crop_pool.clone();
                             let returned = cropped_texture.clone();
                             Frame {
@@ -765,7 +751,6 @@ impl Capturer {
                                 pixel_format: settings.pixel_format,
                                 time,
                                 held: None,
-                                pending: Mutex::new(pending),
                                 ready: None,
                                 waited: AtomicBool::new(false),
                                 texture: cropped_texture,
@@ -871,7 +856,6 @@ pub struct Frame {
     pixel_format: PixelFormat,
     time: TimeSpan,
     held: Option<Direct3D11CaptureFrame>,
-    pending: Mutex<Option<Pending>>,
     ready: Option<(Arc<bridge::Bridge>, u64)>,
     waited: AtomicBool,
     texture: ID3D11Texture2D,
@@ -881,18 +865,8 @@ pub struct Frame {
     recycle: Option<Box<dyn FnOnce() + Send>>,
 }
 
-struct Pending {
-    frame: Direct3D11CaptureFrame,
-    source: ID3D11Texture2D,
-    region: D3D11_BOX,
-}
-
 impl Drop for Frame {
     fn drop(&mut self) {
-        self.pending
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
         if let Some(recycle) = self.recycle.take() {
             recycle();
         }
@@ -932,26 +906,6 @@ impl Frame {
             && let Err(error) = bridge.wait_ready(*value)
         {
             tracing::warn!(%error, "Could not wait for the captured frame on the encoder device");
-        }
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(pending) = pending {
-            unsafe {
-                self.d3d_context.CopySubresourceRegion(
-                    &self.texture,
-                    0,
-                    0,
-                    0,
-                    0,
-                    &pending.source,
-                    0,
-                    Some(&pending.region),
-                );
-            }
-            drop(pending.frame);
         }
         &self.texture
     }
