@@ -269,7 +269,15 @@ impl CursorPainter {
 
 pub struct LayerPainter {
     quad: CursorPainter,
-    layer: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
+    layers: Vec<Option<Layer>>,
+    uploads: usize,
+}
+
+struct Layer {
+    texture: ID3D11Texture2D,
+    view: ID3D11ShaderResourceView,
+    size: (u32, u32),
+    uploaded: Vec<u8>,
 }
 
 unsafe impl Send for LayerPainter {}
@@ -278,7 +286,8 @@ impl LayerPainter {
     pub fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
         Ok(Self {
             quad: CursorPainter::with_blend(device, D3D11_BLEND_ONE)?,
-            layer: None,
+            layers: Vec::new(),
+            uploads: 0,
         })
     }
 
@@ -286,62 +295,82 @@ impl LayerPainter {
         &mut self,
         target: &ID3D11Texture2D,
         target_size: (u32, u32),
+        slot: usize,
         (x, y): (u32, u32),
         (width, height): (u32, u32),
         premultiplied_rgba: &[u8],
     ) -> windows::core::Result<()> {
-        if width == 0 || height == 0 || premultiplied_rgba.len() < (width * height * 4) as usize {
+        let bytes = (width * height * 4) as usize;
+        if width == 0 || height == 0 || premultiplied_rgba.len() < bytes {
             return Ok(());
         }
-        if !matches!(&self.layer, Some((_, _, w, h)) if (*w, *h) == (width, height)) {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                ..Default::default()
-            };
-            let mut texture: Option<ID3D11Texture2D> = None;
-            let mut view = None;
-            unsafe {
-                self.quad
-                    .device
-                    .CreateTexture2D(&desc, None, Some(&mut texture))?;
-                let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
-                crate::keep_resident(&texture);
-                self.quad
-                    .device
-                    .CreateShaderResourceView(&texture, None, Some(&mut view))?;
-                self.layer = Some((
-                    texture,
-                    view.ok_or_else(windows::core::Error::from_thread)?,
-                    width,
-                    height,
-                ));
-            }
+        let picture = &premultiplied_rgba[..bytes];
+        if self.layers.len() <= slot {
+            self.layers.resize_with(slot + 1, || None);
         }
-        let Some((texture, view, _, _)) = &self.layer else {
+        if !matches!(&self.layers[slot], Some(layer) if layer.size == (width, height)) {
+            self.layers[slot] = Some(self.layer((width, height))?);
+        }
+        let Some(layer) = self.layers[slot].as_mut() else {
             return Ok(());
         };
-        unsafe {
-            self.quad.context.UpdateSubresource(
-                texture,
-                0,
-                None,
-                premultiplied_rgba.as_ptr().cast(),
-                width * 4,
-                0,
-            );
+        if layer.uploaded != picture {
+            unsafe {
+                self.quad.context.UpdateSubresource(
+                    &layer.texture,
+                    0,
+                    None,
+                    picture.as_ptr().cast(),
+                    width * 4,
+                    0,
+                );
+            }
+            layer.uploaded.clear();
+            layer.uploaded.extend_from_slice(picture);
+            self.uploads += 1;
         }
-        self.quad
-            .draw(target, target_size, (x as i32, y as i32), (width, height), view)
+        self.quad.draw(
+            target,
+            target_size,
+            (x as i32, y as i32),
+            (width, height),
+            &layer.view,
+        )
+    }
+
+    fn layer(&self, (width, height): (u32, u32)) -> windows::core::Result<Layer> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let mut texture: Option<ID3D11Texture2D> = None;
+        let mut view = None;
+        unsafe {
+            self.quad
+                .device
+                .CreateTexture2D(&desc, None, Some(&mut texture))?;
+            let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
+            crate::keep_resident(&texture);
+            self.quad
+                .device
+                .CreateShaderResourceView(&texture, None, Some(&mut view))?;
+            Ok(Layer {
+                texture,
+                view: view.ok_or_else(windows::core::Error::from_thread)?,
+                size: (width, height),
+                uploaded: Vec::new(),
+            })
+        }
     }
 }
 
@@ -559,7 +588,7 @@ mod tests {
             255, 0, 0, 255, 0, 0, 0, 0, //
             0, 128, 0, 128, 255, 255, 255, 255,
         ];
-        painter.paint(&frame, (8, 8), (2, 3), (2, 2), &layer).unwrap();
+        painter.paint(&frame, (8, 8), 0, (2, 3), (2, 2), &layer).unwrap();
         let pixels = read(&device, &frame, 8);
         let at = |x: usize, y: usize| pixels[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
         assert_eq!(at(2, 3), [255, 0, 0, 255]);
@@ -569,6 +598,38 @@ mod tests {
         assert_eq!(at(3, 4), [255, 255, 255, 255]);
         assert_eq!(at(1, 3), [0, 0, 200, 255]);
         assert_eq!(at(4, 4), [0, 0, 200, 255]);
+    }
+
+    #[test]
+    fn an_unchanged_overlay_layer_is_uploaded_to_the_gpu_only_once_like_obs_input_overlay() {
+        let mut device = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let device = device.unwrap();
+        let mut painter = LayerPainter::new(&device).unwrap();
+        let frame = texture(&device, 8, D3D11_BIND_RENDER_TARGET.0 as u32, Some([0, 0, 200, 255]));
+        let keys = [255u8; 2 * 2 * 4];
+        let click = [128u8; 3 * 3 * 4];
+        for _ in 0..5 {
+            painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &keys).unwrap();
+            painter.paint(&frame, (8, 8), 1, (4, 4), (3, 3), &click).unwrap();
+        }
+        assert_eq!(painter.uploads, 2);
+        let pressed = [64u8; 2 * 2 * 4];
+        painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &pressed).unwrap();
+        assert_eq!(painter.uploads, 3);
     }
 
     #[test]

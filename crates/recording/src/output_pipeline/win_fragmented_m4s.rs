@@ -1002,11 +1002,12 @@ fn paint_overlays_on_gpu(
     let input = baker
         .input_layer(size)
         .map(|(origin, extent, picture)| (origin, extent, picture.to_vec()));
-    input.iter().chain(clicks.iter()).all(|((left, top), (width, height), picture)| {
+    input.iter().chain(clicks.iter()).enumerate().all(|(slot, ((left, top), (width, height), picture))| {
         painter
             .paint(
                 texture,
                 size,
+                slot,
                 (*left as u32, *top as u32),
                 (*width as u32, *height as u32),
                 picture,
