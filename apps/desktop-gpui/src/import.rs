@@ -3267,12 +3267,20 @@ mod tests {
         );
     }
 
+    fn hardware_h264_candidates() -> Vec<&'static str> {
+        h264_encoder_candidates()
+            .iter()
+            .copied()
+            .filter(|name| *name != "libx264")
+            .collect()
+    }
+
     #[test]
     fn a_hardware_encoder_that_fails_its_round_trip_falls_back_to_libx264() {
         ffmpeg::init().unwrap();
         let root = temp_dir("round-trip-fallback");
         let mut output = avformat::output(&root.join("out.mp4")).unwrap();
-        FAILING_ROUND_TRIPS.set(vec!["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]);
+        FAILING_ROUND_TRIPS.set(hardware_h264_candidates());
         let encoder = open_h264_encoder(
             &mut output,
             320,
@@ -3327,7 +3335,7 @@ mod tests {
             let root = temp_dir("import-speed");
             std::fs::write(root.join("recording-meta.json"), b"{}").unwrap();
             if forced_software {
-                FAILING_ROUND_TRIPS.set(vec!["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]);
+                FAILING_ROUND_TRIPS.set(hardware_h264_candidates());
             }
             let started = std::time::Instant::now();
             transcode_editor_video(
