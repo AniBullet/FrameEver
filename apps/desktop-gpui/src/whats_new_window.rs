@@ -228,12 +228,6 @@ impl WhatsNewWindow {
             self.show_frame(window);
             cx.notify();
         }
-        let was_paused = self.carousel.paused();
-        self.carousel
-            .set_focus(self.tabs_focus.contains_focused(window, cx));
-        if was_paused != self.carousel.paused() {
-            cx.notify();
-        }
         if self.showing_changes || !self.carousel.animating() {
             return;
         }
@@ -244,11 +238,7 @@ impl WhatsNewWindow {
 
     fn show_frame(&mut self, window: &mut Window) {
         let active = self.carousel.active();
-        let position = if self.carousel.shows_play_button() {
-            0
-        } else {
-            self.carousel.position_ms()
-        };
+        let position = self.carousel.position_ms();
         let still = whats_new_clip::stills().get(active).cloned();
         let next = if position == 0 {
             if let Some(clip) = self.clips[active].as_mut() {
@@ -304,7 +294,6 @@ impl WhatsNewWindow {
 
     fn show_changes(&mut self, cx: &mut Context<Self>) {
         self.showing_changes = true;
-        self.carousel.pin();
         self.carousel.set_hover(false);
         cx.notify();
     }
@@ -335,11 +324,7 @@ impl WhatsNewWindow {
         let theme = self.theme;
         let active = self.carousel.active();
         let showing_changes = self.showing_changes;
-        let progress = if self.carousel.shows_play_button() {
-            0.
-        } else {
-            self.carousel.progress().clamp(0., 1.)
-        };
+        let progress = self.carousel.progress().clamp(0., 1.);
         let change_count = self.notes.change_count();
         div()
             .id("whats-new-tabs")
@@ -396,7 +381,6 @@ impl WhatsNewWindow {
             .carousel
             .strip_position(motion::ease_move)
             .clamp(0., count.saturating_sub(1) as f32);
-        let play = self.carousel.shows_play_button();
         no_drag(div())
             .id("whats-new-stage")
             .relative()
@@ -432,43 +416,6 @@ impl WhatsNewWindow {
                         )
                     })),
             )
-            .when(play, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .id("whats-new-play")
-                                .role(gpui::Role::Button)
-                                .aria_label(t!("Play"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(44.))
-                                .rounded_full()
-                                .bg(theme.primary)
-                                .cursor_pointer()
-                                .tooltip(move |_, cx| ui::Tooltip::new(&theme, t!("Play")).view(cx))
-                                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
-                                .child(
-                                    svg()
-                                        .path("icons/play.svg")
-                                        .size(px(20.))
-                                        .text_color(theme.primary_foreground),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.carousel.play_once();
-                                    this.last_tick = Instant::now();
-                                    this.show_frame(window);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
     }
 
     fn changes(&self) -> impl IntoElement {
@@ -760,19 +707,27 @@ mod tests {
     }
 
     #[gpui::test]
-    fn picking_a_tab_shows_that_clip_and_stops_the_auto_advance(cx: &mut gpui::TestAppContext) {
+    fn picking_a_tab_plays_that_clip_and_then_moves_on(cx: &mut gpui::TestAppContext) {
         let (view, cx) = window(cx, None);
         view.update_in(cx, |this, window, cx| this.show_tab(3, window, cx));
-        view.read_with(cx, |this, _| {
+        let first = view.read_with(cx, |this, _| {
             assert_eq!(this.carousel.active(), 3);
-            assert_eq!(this.carousel.mode(), crate::carousel::Mode::Pinned);
+            assert!(this.carousel.animating());
+            this.frames[3].clone().unwrap()
         });
+        view.update_in(cx, |this, window, cx| {
+            this.carousel.tick(800);
+            this.show_frame(window);
+            cx.notify();
+        });
+        let later = view.read_with(cx, |this, _| this.frames[3].clone().unwrap());
+        assert!(!Arc::ptr_eq(&first, &later));
         view.update_in(cx, |this, window, cx| {
             this.carousel.tick(60_000);
             this.show_frame(window);
             cx.notify();
         });
-        view.read_with(cx, |this, _| assert_eq!(this.carousel.active(), 3));
+        view.read_with(cx, |this, _| assert_eq!(this.carousel.active(), 4));
     }
 
     #[gpui::test]
@@ -795,19 +750,14 @@ mod tests {
     }
 
     #[gpui::test]
-    fn reduced_motion_opens_on_a_still_with_play_and_play_runs_the_clip_once(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn reduced_motion_still_plays_the_clips_and_moves_on(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
         let (view, cx) = window(cx, None);
         let still = view.read_with(cx, |this, _| {
-            assert!(this.carousel.shows_play_button());
-            assert!(!this.carousel.animating());
+            assert!(this.carousel.animating());
             this.frames[0].clone().unwrap()
         });
-        assert!(Arc::ptr_eq(&still, &whats_new_clip::stills()[0]));
         view.update_in(cx, |this, window, cx| {
-            this.carousel.play_once();
             this.carousel.tick(800);
             this.show_frame(window);
             cx.notify();
@@ -815,13 +765,13 @@ mod tests {
         let playing = view.read_with(cx, |this, _| this.frames[0].clone().unwrap());
         assert!(!Arc::ptr_eq(&still, &playing));
         view.update_in(cx, |this, window, cx| {
-            this.carousel.tick(10_000);
+            this.carousel.tick(60_000);
             this.show_frame(window);
             cx.notify();
         });
         view.read_with(cx, |this, _| {
-            assert!(this.carousel.shows_play_button());
-            assert_eq!(this.carousel.active(), 0);
+            assert_eq!(this.carousel.active(), 1);
+            assert!(!this.carousel.sliding());
         });
     }
 
@@ -849,7 +799,6 @@ mod tests {
         });
         view.read_with(cx, |this, _| {
             assert!(this.showing_changes);
-            assert_eq!(this.carousel.mode(), crate::carousel::Mode::Pinned);
             assert_eq!(this.carousel.active(), 0);
         });
         let problems = crate::accessibility::unnamed_controls_after_drawing(cx);
@@ -896,11 +845,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_changelog_tile_opens_the_window_on_its_tab(cx: &mut gpui::TestAppContext) {
+    fn the_changelog_tile_opens_the_window_on_its_tab_and_plays(cx: &mut gpui::TestAppContext) {
         let (view, cx) = window(cx, Some(2));
         view.read_with(cx, |this, _| {
             assert_eq!(this.carousel.active(), 2);
-            assert_eq!(this.carousel.mode(), crate::carousel::Mode::Pinned);
+            assert!(this.carousel.animating());
         });
     }
 }
