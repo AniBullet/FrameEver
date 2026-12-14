@@ -1373,6 +1373,9 @@ impl output_pipeline::VideoSource for VideoSource {
                 let drop_guard = cancel_token.drop_guard();
 
                 trace!("Starting D3D capturer");
+                let _composing = Display::from_id(&display_id)
+                    .and_then(|display| display.raw_handle().physical_position())
+                    .and_then(|at| crate::keep_composing::KeepComposing::at((at.x() as i32, at.y() as i32)));
                 let start_result = start_capturers(&mut capturers);
                 if let Err(ref e) = start_result {
                     error!("Failed to start D3D capturer: {}", e);

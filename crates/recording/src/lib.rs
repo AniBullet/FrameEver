@@ -12,6 +12,8 @@ pub mod frame_overlays;
 pub mod gamepad;
 #[cfg(windows)]
 mod gpu_priority;
+#[cfg(windows)]
+pub mod keep_composing;
 pub mod input_reader;
 pub mod instant_recording;
 pub mod live_input_display;
