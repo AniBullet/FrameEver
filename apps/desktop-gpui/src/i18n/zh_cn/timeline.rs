@@ -103,6 +103,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ),
     ("Mute", "静音"),
     ("Keep pitch", "保持音调"),
+    ("Detach audio", "分离音频"),
     ("Match speed", "随速变调"),
     ("SPEED", "速度"),
     ("AUDIO", "音频"),

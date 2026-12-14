@@ -998,7 +998,7 @@ pub fn track_audio_project(project: &ProjectConfiguration) -> ProjectConfigurati
     project.audio.mic_volume_db = 0.0;
     project.audio.system_volume_db = 0.0;
     if let Some(timeline) = project.timeline.as_mut() {
-        timeline.audio_segments.clear();
+        timeline.audio_segments.retain(|segment| !segment.is_file());
     }
     project
 }

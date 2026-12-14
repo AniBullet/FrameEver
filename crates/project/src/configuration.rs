@@ -2055,12 +2055,34 @@ pub struct AudioTrackSegment {
     /// without re-decoding the file.
     #[serde(default)]
     pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<RecordedAudio>,
 }
 
 impl AudioTrackSegment {
     fn default_enabled() -> bool {
         true
     }
+
+    pub fn is_file(&self) -> bool {
+        self.recorded.is_none()
+    }
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordedAudioSource {
+    Microphone,
+    System,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedAudio {
+    pub recording_clip: u32,
+    pub source: RecordedAudioSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_eq: Option<VoiceEq>,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Debug, Default)]

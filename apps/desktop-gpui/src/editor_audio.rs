@@ -93,6 +93,7 @@ pub(crate) fn replace_audio_asset(
         return false;
     };
     segment.path = path;
+    segment.recorded = None;
     segment.name = Some(name);
     segment.duration = (duration > 0.0).then_some(duration);
     segment.trim_start = 0.0;

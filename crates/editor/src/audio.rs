@@ -12,8 +12,8 @@ use frameever_media::MediaError;
 use frameever_media_info::AudioInfo;
 use frameever_project::{
     AudioConfiguration, ClipOffsets, ClipSpeedAudioMode, ClipTransitionType, ProjectConfiguration,
-    TimelineConfiguration, TimelineFrameMapping, TimelineSegment, TimelineSource, VoiceDeclick,
-    VoiceIsolation,
+    RecordedAudioSource, TimelineConfiguration, TimelineFrameMapping, TimelineSegment,
+    TimelineSource, VoiceDeclick, VoiceEq, VoiceIsolation,
 };
 use ringbuf::{
     HeapRb,
@@ -49,6 +49,7 @@ pub struct AudioRenderer {
     voice_enhancement: VoiceEnhancementCache,
     input_sounds: Option<Arc<InputSounds>>,
     video_enhancement: Vec<VoiceEnhancementCache>,
+    detached_enhancement: Vec<VoiceEnhancementCache>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +188,7 @@ struct SpeedAudioProcessor {
 struct ClipAudio<'a> {
     data: &'a [AudioSegment],
     voice_tone: Option<VoiceToneSettings>,
+    microphone: Option<bool>,
 }
 
 impl AudioRenderer {
@@ -215,6 +217,7 @@ impl AudioRenderer {
             voice_enhancement: VoiceEnhancementCache::default(),
             input_sounds: None,
             video_enhancement: Vec::new(),
+            detached_enhancement: Vec::new(),
         }
     }
 
@@ -298,6 +301,7 @@ impl AudioRenderer {
             if !self.music.is_empty() && !timeline.audio_segments.is_empty() {
                 mix_music(&self.music, timeline, frame_start, written, &mut buf);
             }
+            self.mix_detached_recordings(timeline, project, frame_start, written, &mut buf);
             if let Some(video) = video {
                 self.mix_video_tracks(video, project, frame_start, written, &mut buf);
             }
@@ -309,6 +313,80 @@ impl AudioRenderer {
         }
 
         self.render_linear_frame_raw(samples, project)
+    }
+
+    fn mix_detached_recordings(
+        &mut self,
+        timeline: &TimelineConfiguration,
+        project: &ProjectConfiguration,
+        start: usize,
+        count: usize,
+        buf: &mut [f32],
+    ) {
+        let segments = &timeline.audio_segments;
+        if self.detached_enhancement.len() < segments.len() {
+            self.detached_enhancement
+                .resize_with(segments.len(), VoiceEnhancementCache::default);
+        }
+        let rate = f64::from(Self::SAMPLE_RATE);
+        for (index, segment) in segments.iter().enumerate() {
+            let Some(recorded) = segment.recorded else {
+                continue;
+            };
+            let gain = music_gain(segment.volume_db);
+            if !segment.enabled || segment.end <= segment.start || gain <= 0.0 {
+                continue;
+            }
+            let segment_start = (segment.start.max(0.0) * rate).round() as usize;
+            let segment_end = (segment.end.max(0.0) * rate).round() as usize;
+            let lo = segment_start.max(start);
+            let hi = segment_end.min(start + count);
+            if lo >= hi {
+                continue;
+            }
+            let local = lo - segment_start;
+            let samples = hi - lo;
+            let mut scratch = vec![0.0; samples * 2];
+            let rendered = render_audio_data_chunk(
+                ClipAudio {
+                    data: &self.data,
+                    voice_tone: voice_eq_tone(recorded.voice_eq),
+                    microphone: Some(recorded.source == RecordedAudioSource::Microphone),
+                },
+                project,
+                AudioRendererCursor {
+                    clip_index: recorded.recording_clip,
+                    timescale: 1.0,
+                    samples: (segment.trim_start.max(0.0) * rate).round() as usize + local,
+                },
+                samples,
+                0,
+                &mut scratch,
+                &mut self.detached_enhancement[index],
+            );
+            let length = segment_end - segment_start;
+            let fade_in = (segment.fade_in.max(0.0) * rate).round() as usize;
+            let fade_out = (segment.fade_out.max(0.0) * rate).round() as usize;
+            let target = &mut buf[(lo - start) * 2..(lo - start + rendered) * 2];
+            for (frame, (out, source)) in target
+                .chunks_exact_mut(2)
+                .zip(scratch.chunks_exact(2))
+                .enumerate()
+            {
+                let position = local + frame;
+                let mut frame_gain = gain;
+                if fade_in > 0 && position < fade_in {
+                    frame_gain *= position as f32 / fade_in as f32;
+                }
+                let until_end = length - position;
+                if fade_out > 0 && until_end <= fade_out {
+                    frame_gain *= (until_end as f32 / fade_out as f32).clamp(0.0, 1.0);
+                }
+                for (out, sample) in out.iter_mut().zip(source) {
+                    *out = (*out + sample * frame_gain).clamp(-1.0, 1.0);
+                }
+            }
+        }
     }
 
     fn mix_video_tracks(
@@ -329,6 +407,7 @@ impl AudioRenderer {
                 ClipAudio {
                     data: &self.data,
                     voice_tone: None,
+                    microphone: None,
                 },
                 project,
                 AudioRendererCursor {
@@ -886,6 +965,7 @@ impl AudioRenderer {
                 ClipAudio {
                     data: &self.data,
                     voice_tone: key.voice_tone,
+                    microphone: None,
                 },
                 project,
                 requested_source_sample,
@@ -923,6 +1003,7 @@ impl AudioRenderer {
             ClipAudio {
                 data: &self.data,
                 voice_tone,
+                microphone: None,
             },
             project,
             cursor,
@@ -993,7 +1074,13 @@ pub fn voice_eq_filters(voice_eq: &frameever_project::VoiceEq) -> [Option<ToneFi
 }
 
 pub(crate) fn segment_voice_tone(segment: &TimelineSegment) -> Option<VoiceToneSettings> {
-    let voice_eq = segment.active_voice_eq()?;
+    voice_eq_tone(segment.voice_eq)
+}
+
+pub(crate) fn voice_eq_tone(voice_eq: Option<VoiceEq>) -> Option<VoiceToneSettings> {
+    let voice_eq = voice_eq
+        .filter(VoiceEq::is_active)
+        .map(|voice_eq| voice_eq.sanitized())?;
     let settings = VoiceToneSettings {
         filters: if voice_eq.shapes_tone() {
             voice_eq_filters(&voice_eq)
@@ -1018,11 +1105,19 @@ fn render_audio_data_chunk(
     out: &mut [f32],
     enhancement: &mut VoiceEnhancementCache,
 ) -> usize {
-    let ClipAudio { data, voice_tone } = clip;
+    let ClipAudio {
+        data,
+        voice_tone,
+        microphone,
+    } = clip;
     let Some(segment) = data.get(cursor.clip_index as usize) else {
         return 0;
     };
-    let tracks = &segment.tracks;
+    let tracks = segment
+        .tracks
+        .iter()
+        .filter(|track| microphone.is_none_or(|microphone| track.is_microphone == microphone))
+        .collect::<Vec<_>>();
 
     if tracks.is_empty() {
         return 0;
@@ -1514,7 +1609,7 @@ fn mix_music(
     let frame_end = frame_start + samples as i64;
 
     for segment in &timeline.audio_segments {
-        if !segment.enabled || segment.end <= segment.start {
+        if !segment.enabled || segment.end <= segment.start || !segment.is_file() {
             continue;
         }
 
@@ -3456,6 +3551,67 @@ mod tests {
         assert!((samples[0] - expected(8000)).abs() < 0.001);
     }
 
+    fn detached(
+        source: frameever_project::RecordedAudioSource,
+        start: f64,
+        end: f64,
+        trim_start: f64,
+    ) -> frameever_project::AudioTrackSegment {
+        frameever_project::AudioTrackSegment {
+            start,
+            end,
+            track: 0,
+            path: String::new(),
+            name: None,
+            enabled: true,
+            trim_start,
+            volume_db: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            duration: None,
+            recorded: Some(frameever_project::RecordedAudio {
+                recording_clip: 0,
+                source,
+                voice_eq: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn detached_recorded_audio_plays_at_its_own_place_while_the_clip_stays_silent() {
+        let (_dir, mut renderer, mut project) =
+            single_clip_fixture(&[4000, 8000, 12000], vec![segment(0, 0.0, 3.0, 1.0)]);
+        renderer.data[0].tracks[0] = renderer.data[0].tracks[0]
+            .clone()
+            .with_microphone_enhancement();
+        let timeline = project.timeline.as_mut().unwrap();
+        timeline.segments[0].speed_audio_mode = Some(ClipSpeedAudioMode::Mute);
+        timeline.audio_segments = vec![
+            detached(
+                frameever_project::RecordedAudioSource::Microphone,
+                1.0,
+                3.0,
+                0.0,
+            ),
+            detached(
+                frameever_project::RecordedAudioSource::System,
+                0.0,
+                3.0,
+                0.0,
+            ),
+        ];
+
+        let stream = render_export_audio(&mut renderer, &project, 30, 90);
+        assert_eq!(left_at_second(&stream, 0), 0.0);
+        assert!((left_at_second(&stream, 1) - expected(4000)).abs() < 0.001);
+        assert!((left_at_second(&stream, 2) - expected(8000)).abs() < 0.001);
+
+        project.timeline.as_mut().unwrap().audio_segments[0].volume_db = -6.0;
+        let quieter = render_export_audio(&mut renderer, &project, 30, 90);
+        let ratio = left_at_second(&quieter, 2) / left_at_second(&stream, 2);
+        assert!((ratio - 10f32.powf(-6.0 / 20.0)).abs() < 0.01, "{ratio}");
+    }
+
     #[test]
     fn clip_volume_is_local_across_boundaries_playback_and_export() {
         let (_dir, mut renderer, mut project) = single_clip_fixture(
@@ -4281,6 +4437,7 @@ mod tests {
             fade_in,
             fade_out,
             duration: Some(end - start),
+            recorded: None,
         }
     }
 

@@ -71,15 +71,38 @@ fn clip_audio_changed(previous: &ProjectConfiguration, next: &ProjectConfigurati
             offsets.system_audio,
         )
     };
-    match (&previous.timeline, &next.timeline) {
-        (Some(previous_timeline), Some(next_timeline)) => !previous_timeline
-            .segments
+    let detached = |timeline: &frameever_project::TimelineConfiguration| {
+        timeline
+            .audio_segments
             .iter()
-            .map(|segment| settings(previous, segment))
-            .eq(next_timeline
+            .filter_map(|segment| {
+                segment.recorded.map(|recorded| {
+                    (
+                        recorded,
+                        segment.enabled,
+                        segment.start,
+                        segment.end,
+                        segment.trim_start,
+                        segment.volume_db,
+                        segment.fade_in,
+                        segment.fade_out,
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    match (&previous.timeline, &next.timeline) {
+        (Some(previous_timeline), Some(next_timeline)) => {
+            !previous_timeline
                 .segments
                 .iter()
-                .map(|segment| settings(next, segment))),
+                .map(|segment| settings(previous, segment))
+                .eq(next_timeline
+                    .segments
+                    .iter()
+                    .map(|segment| settings(next, segment)))
+                || detached(previous_timeline) != detached(next_timeline)
+        }
         (None, None) => false,
         _ => true,
     }

@@ -38,7 +38,10 @@ pub fn load_music_tracks(
     let sample_rate = AudioData::SAMPLE_RATE as f64;
 
     for segment in &timeline.audio_segments {
-        if !segment.enabled || segment.end <= segment.start || segment.volume_db <= MUSIC_SILENCE_DB
+        if !segment.enabled
+            || !segment.is_file()
+            || segment.end <= segment.start
+            || segment.volume_db <= MUSIC_SILENCE_DB
         {
             continue;
         }

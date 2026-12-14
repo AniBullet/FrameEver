@@ -28,8 +28,9 @@
 use frameever_project::{
     AudioTrackSegment, Camera3DProperties, Camera3DSegment, CaptionTrackSegment,
     ClipSpeedAudioMode, CursorClickEvent, KeyboardTrackSegment, MaskKind, MaskSegment,
-    OverlayTrack, ProjectConfiguration, SceneMode, SceneSegment, ShapeSegment, TextSegment,
-    TimelineConfiguration, TimelineSegment, VoiceEq, XY, ZoomSegment, mask_effect_contract,
+    OverlayTrack, ProjectConfiguration, RecordedAudio, RecordedAudioSource, SceneMode,
+    SceneSegment, ShapeSegment, TextSegment, TimelineConfiguration, TimelineSegment, VoiceEq, XY,
+    ZoomSegment, mask_effect_contract,
 };
 
 use frameever_project::auto_zoom::auto_zoom_segments;
@@ -1845,6 +1846,7 @@ pub fn default_audio_segment(
         volume_db: 0.0,
         fade_in: 0.0,
         fade_out: 0.0,
+        recorded: None,
         duration,
     }
 }
@@ -2964,6 +2966,56 @@ pub fn set_clip_muted(timeline: &mut TimelineConfiguration, index: usize, muted:
     }
     segment.speed_audio_mode = next;
     true
+}
+
+pub fn detach_clip_audio(
+    timeline: &mut TimelineConfiguration,
+    index: usize,
+    sources: &[RecordedAudioSource],
+    source_duration: Option<f64>,
+) -> Vec<usize> {
+    let Some(segment) = timeline.segments.get(index).cloned() else {
+        return Vec::new();
+    };
+    let volume = segment.volume();
+    if sources.is_empty() || segment.speed_audio_muted() || volume <= 0.0 {
+        return Vec::new();
+    }
+    let start = editor_timeline::clip_timeline_offsets(timeline)[index];
+    let length = (segment.end - segment.start).max(0.0);
+    let volume_db = (20.0 * volume.log10()) as f32;
+    let first_lane = used_lane_count(&timeline.audio_segments);
+    let mut added = Vec::new();
+    for (lane, source) in (first_lane..).zip(sources) {
+        let detached = AudioTrackSegment {
+            start,
+            end: start + length,
+            track: lane,
+            path: String::new(),
+            name: None,
+            enabled: true,
+            trim_start: segment.start,
+            volume_db,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            duration: source_duration,
+            recorded: Some(RecordedAudio {
+                recording_clip: segment.recording_clip,
+                source: *source,
+                voice_eq: (*source == RecordedAudioSource::Microphone)
+                    .then(|| segment.active_voice_eq())
+                    .flatten(),
+            }),
+        };
+        insert_audio_segment(timeline, detached);
+    }
+    for (position, item) in timeline.audio_segments.iter().enumerate() {
+        if item.track >= first_lane && item.recorded.is_some() {
+            added.push(position);
+        }
+    }
+    set_clip_muted(timeline, index, true);
+    added
 }
 
 pub fn set_clip_segment_speed_audio_mode(
@@ -5529,6 +5581,49 @@ mod tests {
             0,
             ClipSpeedAudioMode::MaintainPitch
         ));
+    }
+
+    #[test]
+    fn detaching_clip_audio_puts_each_source_on_its_own_lane_and_silences_the_clip() {
+        let mut timeline: TimelineConfiguration = serde_json::from_value(serde_json::json!({
+            "segments": [
+                {"recordingSegment": 0, "timescale": 1.0, "start": 0.0, "end": 2.0},
+                {"recordingSegment": 1, "timescale": 2.0, "start": 5.0, "end": 9.0,
+                 "volume": 0.5, "speedAudioMode": "maintainPitch",
+                 "voiceEq": {"enabled": true, "preset": "clear"}}
+            ],
+            "audioSegments": [
+                {"start": 0.0, "end": 1.0, "track": 0, "path": "music.mp3"}
+            ],
+            "zoomSegments": []
+        }))
+        .unwrap();
+        let sources = [RecordedAudioSource::Microphone, RecordedAudioSource::System];
+        let voice_eq = timeline.segments[1].active_voice_eq();
+
+        let added = detach_clip_audio(&mut timeline, 1, &sources, Some(12.0));
+
+        assert_eq!(added.len(), 2);
+        let detached = added
+            .iter()
+            .map(|index| &timeline.audio_segments[*index])
+            .collect::<Vec<_>>();
+        for (segment, (lane, source)) in detached.iter().zip([1, 2].into_iter().zip(sources)) {
+            assert_eq!(segment.track, lane);
+            assert_eq!((segment.start, segment.end), (2.0, 6.0));
+            assert_eq!(segment.trim_start, 5.0);
+            assert_eq!(segment.duration, Some(12.0));
+            assert!((segment.volume_db - (20.0 * 0.5f64.log10()) as f32).abs() < 1e-4);
+            let recorded = segment.recorded.unwrap();
+            assert_eq!(recorded.recording_clip, 1);
+            assert_eq!(recorded.source, source);
+            let expected_eq = voice_eq.filter(|_| source == RecordedAudioSource::Microphone);
+            assert_eq!(recorded.voice_eq, expected_eq);
+        }
+        assert!(timeline.segments[1].speed_audio_muted());
+        assert!(!timeline.segments[0].speed_audio_muted());
+        assert!(detach_clip_audio(&mut timeline, 1, &sources, None).is_empty());
+        assert_eq!(timeline.audio_segments.len(), 3);
     }
 }
 

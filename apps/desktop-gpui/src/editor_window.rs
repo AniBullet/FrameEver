@@ -10163,6 +10163,45 @@ impl EditorWindow {
         self.note_edit("clip-speed", Some(TrackKind::Clip));
     }
 
+    fn detach_clip_audio(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(summary) = self.summary() else {
+            return;
+        };
+        let sources = [
+            summary
+                .has_microphone
+                .then_some(frameever_project::RecordedAudioSource::Microphone),
+            summary
+                .has_system_audio
+                .then_some(frameever_project::RecordedAudioSource::System),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let source_duration = self
+            .project
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.segments.get(index))
+            .and_then(|segment| {
+                self.clip_display_durations
+                    .get(segment.recording_clip as usize)
+                    .copied()
+            });
+        self.clip_speed = None;
+        let Some(timeline) = self.project.timeline.as_mut() else {
+            return;
+        };
+        let added = edits::detach_clip_audio(timeline, index, &sources, source_duration);
+        let Some(first) = added.first().copied() else {
+            return;
+        };
+        self.tracks.audio = edits::used_lane_count(&timeline.audio_segments).max(self.tracks.audio);
+        self.set_selection(Some(Selection::single(TrackKind::Audio, first)), cx);
+        self.project_changed(window, cx);
+        self.note_edit("detach-audio", Some(TrackKind::Audio));
+    }
+
     pub(crate) fn set_clip_volume(
         &mut self,
         index: usize,
@@ -10417,6 +10456,11 @@ impl EditorWindow {
         let cursor_hidden = segment.hides_cursor();
         let voice_eq_summary = crate::editor_voice_eq::voice_eq_summary(segment);
         let has_microphone = self.summary().is_some_and(|summary| summary.has_microphone);
+        let can_detach = !muted
+            && segment.volume() > 0.0
+            && self
+                .summary()
+                .is_some_and(|summary| summary.has_microphone || summary.has_system_audio);
         let normal_speed = (timescale - 1.0).abs() < f64::EPSILON;
         let title = match self.timeline.clips.get(index).map(|clip| &clip.detail) {
             Some(timeline::SegmentDetail::Clip { name, .. }) => name.clone(),
@@ -10621,6 +10665,22 @@ impl EditorWindow {
                         muted,
                         cx,
                     ))
+                    .child(
+                        clip_menu_row(
+                            &theme,
+                            "clip-menu-detach-audio",
+                            "icons/square-split-horizontal.svg",
+                            t!("Detach audio"),
+                            ClipMenuTrailing::None,
+                            can_detach,
+                            false,
+                        )
+                        .when(can_detach, |this| {
+                            this.on_click(cx.listener(move |this, _, window, cx| {
+                                this.detach_clip_audio(index, window, cx);
+                            }))
+                        }),
+                    )
                     .child(if normal_speed {
                         clip_menu_toggle_row(
                             &theme,

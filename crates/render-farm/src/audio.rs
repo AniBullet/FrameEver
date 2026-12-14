@@ -260,6 +260,25 @@ fn source_windows(project: &LoadedProject, from: f64, to: f64) -> Vec<Option<(f6
         }
         time += 0.02;
     }
+    let detached = project
+        .config
+        .timeline
+        .iter()
+        .flat_map(|timeline| &timeline.audio_segments)
+        .filter(|segment| segment.enabled && segment.start < to && segment.end > from);
+    for segment in detached {
+        let Some(recorded) = segment.recorded else {
+            continue;
+        };
+        let low = segment.trim_start + (from - segment.start).max(0.0);
+        let high = segment.trim_start + (to.min(segment.end) - segment.start);
+        if let Some(window) = windows.get_mut(recorded.recording_clip as usize) {
+            *window = Some(match *window {
+                Some((first, last)) => (first.min(low), last.max(high)),
+                None => (low, high),
+            });
+        }
+    }
     let margin = 5.0
         + project
             .config

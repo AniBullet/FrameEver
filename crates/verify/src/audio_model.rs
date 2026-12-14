@@ -193,7 +193,7 @@ impl AudioTruth {
         }
         if let Some(timeline) = &config.timeline {
             for segment in &timeline.audio_segments {
-                if truth.music.iter().any(|(p, _)| *p == segment.path) {
+                if !segment.is_file() || truth.music.iter().any(|(p, _)| *p == segment.path) {
                     continue;
                 }
                 let path = Path::new(&segment.path);
@@ -511,6 +511,18 @@ impl AudioModel {
         }
 
         for music in &timeline.audio_segments {
+            if let Some(recorded) = music.recorded {
+                unchecked.push(UncheckedWindow {
+                    source: match recorded.source {
+                        frameever_project::RecordedAudioSource::Microphone => AudioSource::Mic,
+                        frameever_project::RecordedAudioSource::System => AudioSource::System,
+                    },
+                    start: music.start,
+                    end: music.end,
+                    reason: "detached recorded audio".into(),
+                });
+                continue;
+            }
             let gain = if music.volume_db <= -60.0 {
                 continue;
             } else {

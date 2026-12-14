@@ -580,6 +580,13 @@ fn visible_box(start: f64, end: f64, transform: Transform, secs_per_pixel: f64) 
 // Waveform peaks
 // ---------------------------------------------------------------------------
 
+pub fn recorded_audio_label(source: frameever_project::RecordedAudioSource) -> &'static str {
+    match source {
+        frameever_project::RecordedAudioSource::Microphone => t!("Microphone"),
+        frameever_project::RecordedAudioSource::System => t!("System audio"),
+    }
+}
+
 pub fn waveform_peaks(blocks: &[&[f32]], channels: u16) -> Vec<f32> {
     frameever_gpui_kernels::waveform::peaks(blocks, channels)
 }
@@ -1238,6 +1245,7 @@ pub enum SegmentDetail {
         fade_out: f64,
         trim_start: f64,
         volume_db: f64,
+        recorded: Option<frameever_project::RecordedAudio>,
     },
     /// `TL/CaptionsTrack.tsx:176-273`.
     Caption {
@@ -1338,10 +1346,18 @@ impl TimelineModel {
     }
 
     pub fn music_peaks(&self, segment: &Segment) -> Option<Arc<Vec<f32>>> {
-        let SegmentDetail::Audio { path, .. } = &segment.detail else {
+        let SegmentDetail::Audio { path, recorded, .. } = &segment.detail else {
             return None;
         };
-        self.music_waveforms.get(path).cloned()
+        match recorded {
+            Some(recorded) => match recorded.source {
+                frameever_project::RecordedAudioSource::Microphone => &self.mic_waveforms,
+                frameever_project::RecordedAudioSource::System => &self.system_waveforms,
+            }
+            .get(recorded.recording_clip as usize)
+            .cloned(),
+            None => self.music_waveforms.get(path).cloned(),
+        }
     }
 
     pub fn missing_music_waveforms(&self, pending: impl Fn(&str) -> bool) -> Vec<SharedString> {
@@ -1547,13 +1563,22 @@ impl TimelineModel {
                         .name
                         .clone()
                         .filter(|name| !name.is_empty())
-                        .map_or_else(|| SharedString::new_static(t!("Audio")), SharedString::from),
+                        .map_or_else(
+                            || {
+                                SharedString::new_static(match segment.recorded {
+                                    Some(recorded) => recorded_audio_label(recorded.source),
+                                    None => t!("Audio"),
+                                })
+                            },
+                            SharedString::from,
+                        ),
                     path: SharedString::from(segment.path.clone()),
                     enabled: segment.enabled,
                     fade_in: segment.fade_in,
                     fade_out: segment.fade_out,
                     trim_start: segment.trim_start,
                     volume_db: f64::from(segment.volume_db),
+                    recorded: segment.recorded,
                 },
             })
             .collect();
