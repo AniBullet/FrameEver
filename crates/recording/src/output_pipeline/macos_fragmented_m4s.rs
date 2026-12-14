@@ -362,6 +362,7 @@ impl MacOSFragmentedM4SMuxer {
             video_bitrate: self.video_bitrate,
             output_size: self.output_size,
             prefer_videotoolbox_hw_input: true,
+            native_nvenc: false,
             video_encoder: self.video_encoder,
         };
 
