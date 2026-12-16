@@ -31,9 +31,28 @@ Vertex vs_main(uint id : SV_VertexID) {
     v.uv = t;
     return v;
 }
-Texture2D cursor_texture : register(t0);
-SamplerState cursor_sampler : register(s0);
-float4 ps_main(Vertex v) : SV_Target { return cursor_texture.Sample(cursor_sampler, v.uv); }
+Texture2D source_texture : register(t0);
+SamplerState source_sampler : register(s0);
+float4 ps_main(Vertex v) : SV_Target { return source_texture.Sample(source_sampler, v.uv); }
+float4 copy_bgra(Vertex v) : SV_Target { return source_texture.Load(int3(v.position.xy, 0)); }
+float4 rotate90(Vertex v) : SV_Target {
+    uint w, h;
+    source_texture.GetDimensions(w, h);
+    uint2 p = uint2(v.position.xy);
+    return source_texture.Load(int3(p.y, h - 1 - p.x, 0));
+}
+float4 rotate180(Vertex v) : SV_Target {
+    uint w, h;
+    source_texture.GetDimensions(w, h);
+    uint2 p = uint2(v.position.xy);
+    return source_texture.Load(int3(w - 1 - p.x, h - 1 - p.y, 0));
+}
+float4 rotate270(Vertex v) : SV_Target {
+    uint w, h;
+    source_texture.GetDimensions(w, h);
+    uint2 p = uint2(v.position.xy);
+    return source_texture.Load(int3(w - 1 - p.y, p.x, 0));
+}
 "#;
 
 struct Shape {
@@ -57,16 +76,17 @@ pub(crate) struct CursorPainter {
 
 impl CursorPainter {
     pub(crate) fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
-        Self::with_blend(device, D3D11_BLEND_SRC_ALPHA)
+        Self::with_shader(device, c"ps_main", Some(D3D11_BLEND_SRC_ALPHA))
     }
 
-    fn with_blend(
+    fn with_shader(
         device: &ID3D11Device,
-        source_blend: windows::Win32::Graphics::Direct3D11::D3D11_BLEND,
+        entry: &std::ffi::CStr,
+        source_blend: Option<windows::Win32::Graphics::Direct3D11::D3D11_BLEND>,
     ) -> windows::core::Result<Self> {
         let context = unsafe { device.GetImmediateContext() }?;
         let vertex_code = compile(c"vs_main", c"vs_5_0")?;
-        let pixel_code = compile(c"ps_main", c"ps_5_0")?;
+        let pixel_code = compile(entry, c"ps_5_0")?;
         let mut vertex = None;
         let mut pixel = None;
         let mut sampler = None;
@@ -89,8 +109,8 @@ impl CursorPainter {
             )?;
             let mut blend_desc = D3D11_BLEND_DESC::default();
             blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-                BlendEnable: true.into(),
-                SrcBlend: source_blend,
+                BlendEnable: source_blend.is_some().into(),
+                SrcBlend: source_blend.unwrap_or(D3D11_BLEND_ONE),
                 DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
                 BlendOp: D3D11_BLEND_OP_ADD,
                 SrcBlendAlpha: D3D11_BLEND_ONE,
@@ -267,6 +287,38 @@ impl CursorPainter {
     }
 }
 
+pub(crate) struct DesktopRotation {
+    quad: CursorPainter,
+    view: ID3D11ShaderResourceView,
+}
+
+impl DesktopRotation {
+    pub(crate) fn new(
+        device: &ID3D11Device,
+        source: &ID3D11Texture2D,
+        rotation: windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION,
+    ) -> windows::core::Result<Self> {
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        let entry = match rotation {
+            DXGI_MODE_ROTATION_IDENTITY => c"copy_bgra",
+            DXGI_MODE_ROTATION_ROTATE90 => c"rotate90",
+            DXGI_MODE_ROTATION_ROTATE180 => c"rotate180",
+            DXGI_MODE_ROTATION_ROTATE270 => c"rotate270",
+            _ => return Err(windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED.into()),
+        };
+        let mut view = None;
+        unsafe { device.CreateShaderResourceView(source, None, Some(&mut view)) }?;
+        Ok(Self {
+            quad: CursorPainter::with_shader(device, entry, None)?,
+            view: view.ok_or_else(windows::core::Error::from_thread)?,
+        })
+    }
+
+    pub(crate) fn draw(&self, target: &ID3D11Texture2D, size: (u32, u32)) -> windows::core::Result<()> {
+        self.quad.draw(target, size, (0, 0), size, &self.view)
+    }
+}
+
 pub struct LayerPainter {
     quad: CursorPainter,
     layers: Vec<Option<Layer>>,
@@ -285,7 +337,7 @@ unsafe impl Send for LayerPainter {}
 impl LayerPainter {
     pub fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
         Ok(Self {
-            quad: CursorPainter::with_blend(device, D3D11_BLEND_ONE)?,
+            quad: CursorPainter::with_shader(device, c"ps_main", Some(D3D11_BLEND_ONE))?,
             layers: Vec::new(),
             writes: 0,
         })
@@ -450,7 +502,7 @@ fn blob(code: &ID3DBlob) -> &[u8] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use windows::Win32::{
         Foundation::HMODULE,
@@ -493,9 +545,13 @@ mod tests {
     }
 
     fn read(device: &ID3D11Device, source: &ID3D11Texture2D, size: u32) -> Vec<u8> {
+        read_rect(device, source, size, size)
+    }
+
+    pub(crate) fn read_rect(device: &ID3D11Device, source: &ID3D11Texture2D, width: u32, height: u32) -> Vec<u8> {
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: size,
-            Height: size,
+            Width: width,
+            Height: height,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -516,13 +572,28 @@ mod tests {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
             let mut out = Vec::new();
-            for row in 0..size as usize {
+            for row in 0..height as usize {
                 let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
-                out.extend_from_slice(std::slice::from_raw_parts(start, size as usize * 4));
+                out.extend_from_slice(std::slice::from_raw_parts(start, width as usize * 4));
             }
             context.Unmap(&staging, 0);
             out
         }
+    }
+
+    pub(crate) fn red_cursor(device: &ID3D11Device, position: (i32, i32)) -> CursorPainter {
+        let mut painter = CursorPainter::new(device).unwrap();
+        let shape = texture(device, 2, D3D11_BIND_SHADER_RESOURCE.0 as u32, Some([255, 0, 0, 255]));
+        let mut view = None;
+        unsafe { device.CreateShaderResourceView(&shape, None, Some(&mut view)) }.unwrap();
+        painter.shape = Some(Shape {
+            view: view.unwrap(),
+            width: 2,
+            height: 2,
+        });
+        painter.visible = true;
+        painter.position = position;
+        painter
     }
 
     #[test]
@@ -543,17 +614,7 @@ mod tests {
         }
         .unwrap();
         let device = device.unwrap();
-        let mut painter = CursorPainter::new(&device).unwrap();
-        let shape = texture(&device, 2, D3D11_BIND_SHADER_RESOURCE.0 as u32, Some([255, 0, 0, 255]));
-        let mut view = None;
-        unsafe { device.CreateShaderResourceView(&shape, None, Some(&mut view)) }.unwrap();
-        painter.shape = Some(Shape {
-            view: view.unwrap(),
-            width: 2,
-            height: 2,
-        });
-        painter.visible = true;
-        painter.position = (103, 51);
+        let painter = red_cursor(&device, (103, 51));
         let frame = texture(&device, 8, D3D11_BIND_RENDER_TARGET.0 as u32, None);
         painter.paint(&frame, (8, 8), (100, 50)).unwrap();
         let pixels = read(&device, &frame, 8);

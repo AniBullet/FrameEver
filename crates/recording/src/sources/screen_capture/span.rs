@@ -55,21 +55,19 @@ pub struct SpanLayout<D> {
     pub pieces: Vec<SpanPiece<D>>,
 }
 
-const MIN_PIECE_PX: u32 = 2;
-
 pub fn span_layout<D>(
     area: PixelRect,
     displays: impl IntoIterator<Item = (D, PixelRect)>,
 ) -> Option<SpanLayout<D>> {
     let area = PixelRect::new(area.x, area.y, area.width & !1, area.height & !1);
-    if area.width < MIN_PIECE_PX || area.height < MIN_PIECE_PX {
+    if area.width == 0 || area.height == 0 {
         return None;
     }
     let pieces: Vec<_> = displays
         .into_iter()
         .filter_map(|(display, bounds)| {
             let overlap = area.intersect(&bounds)?;
-            (overlap.width >= MIN_PIECE_PX && overlap.height >= MIN_PIECE_PX).then(|| SpanPiece {
+            Some(SpanPiece {
                 display,
                 source: PixelRect::new(
                     overlap.x - bounds.x,
@@ -129,6 +127,15 @@ mod tests {
     fn a_rounding_sliver_on_the_neighbour_does_not_span() {
         let area = PixelRect::new(1120, 100, 801, 600);
         assert_eq!(span_layout(area, side_by_side()), None);
+    }
+
+    #[test]
+    fn an_even_area_starting_one_pixel_before_a_seam_keeps_both_displays() {
+        let area = PixelRect::new(1919, 100, 800, 600);
+        let layout = span_layout(area, side_by_side()).unwrap();
+        assert_eq!(layout.pieces[0].source, PixelRect::new(1919, 100, 1, 600));
+        assert_eq!(layout.pieces[1].source, PixelRect::new(0, 100, 799, 600));
+        assert_eq!(layout.pieces[1].dest_x, 1);
     }
 
     #[test]

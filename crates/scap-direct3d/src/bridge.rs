@@ -111,36 +111,26 @@ impl Bridge {
         source: &ID3D11Texture2D,
         region: D3D11_BOX,
     ) -> windows::core::Result<Slot> {
-        self.hand_over_painted(source, region, |_| Ok(()))
+        self.render((region.right - region.left, region.bottom - region.top), |target| {
+            unsafe {
+                self.capture_context.CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, Some(&region));
+            }
+            Ok(())
+        })
     }
 
-    pub(crate) fn hand_over_painted(
+    pub(crate) fn render(
         &self,
-        source: &ID3D11Texture2D,
-        region: D3D11_BOX,
-        paint: impl FnOnce(&ID3D11Texture2D) -> windows::core::Result<()>,
+        (width, height): (u32, u32),
+        draw: impl FnOnce(&ID3D11Texture2D) -> windows::core::Result<()>,
     ) -> windows::core::Result<Slot> {
-        let width = region.right - region.left;
-        let height = region.bottom - region.top;
         let mut slot = self.take(width, height)?;
         unsafe {
             if slot.released_at > 0 {
                 self.capture_context
                     .Wait(&self.back_on_capture, slot.released_at)?;
             }
-            self.capture_context.CopySubresourceRegion(
-                &slot.capture,
-                0,
-                0,
-                0,
-                0,
-                source,
-                0,
-                Some(&region),
-            );
-            if let Err(error) = paint(&slot.capture) {
-                tracing::warn!(%error, "Could not draw the cursor");
-            }
+            draw(&slot.capture)?;
             let value = self.ready.fetch_add(1, Ordering::SeqCst) + 1;
             self.capture_context.Signal(&self.ready_on_capture, value)?;
             self.capture_context.Flush();
@@ -168,13 +158,14 @@ impl Bridge {
     pub(crate) fn private_texture(
         &self,
         (width, height): (u32, u32),
+        format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
     ) -> windows::core::Result<ID3D11Texture2D> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: self.pixel_format.as_dxgi(),
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -258,7 +249,7 @@ fn shared_fence(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use windows::Win32::Graphics::{
         Direct3D::D3D_DRIVER_TYPE_HARDWARE,
@@ -270,7 +261,7 @@ mod tests {
 
     const SIZE: u32 = 64;
 
-    fn device() -> ID3D11Device {
+    pub(crate) fn device() -> ID3D11Device {
         let mut device = None;
         unsafe {
             D3D11CreateDevice(
@@ -342,9 +333,9 @@ mod tests {
             context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .unwrap();
-            let pixel = *(mapped.pData as *const u32);
+            let value = *mapped.pData.cast::<u32>();
             context.Unmap(&staging, 0);
-            pixel
+            value
         }
     }
 

@@ -262,6 +262,19 @@ mod tests {
     }
 
     #[test]
+    fn one_pixel_piece_does_not_overwrite_its_neighbour() {
+        let device = device();
+        let compositor =
+            SpanCompositor::new(&device, 64, 32, scap_direct3d::PixelFormat::R8G8B8A8Unorm)
+                .unwrap();
+        compositor.place(&solid(&device, 63, 32, [0, 0, 255, 255]), 63, 32, 1, 0);
+        compositor.place(&solid(&device, 1, 32, [255, 0, 0, 255]), 1, 32, 0, 0);
+        let frame = compositor.compose().unwrap();
+        assert_eq!(pixel(&frame, 0, 31), [255, 0, 0, 255]);
+        assert_eq!(pixel(&frame, 1, 31), [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn pieces_land_at_their_offsets_and_uncovered_parts_stay_black() {
         let device = device();
         let compositor =

@@ -2401,6 +2401,36 @@ mod window_frame_crop_tests {
     use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
 
     #[test]
+    fn area_dpi_preserves_physical_edges_for_landscape_and_portrait() {
+        use scap_targets::bounds::{LogicalBounds, LogicalPosition, LogicalSize};
+        for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (3440, 1440), (1366, 768)] {
+            for (width, height) in [(w, h), (h, w)] {
+                for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
+                    let scale = f64::from(dpi) / 96.0;
+                    let point = |px: u32| f64::from((f64::from(px) / scale) as f32);
+                    for (x, y, dx, dy) in [
+                        (0, 0, width, height),
+                        (111, 79, 402, 302),
+                        (width - 602, height - 448, 602, 448),
+                    ] {
+                        let physical = crate::screen_capture::logical_area_to_physical_bounds(
+                            LogicalBounds::new(LogicalPosition::new(point(x), point(y)), LogicalSize::new(point(dx), point(dy))),
+                            LogicalSize::new(f64::from(width) / scale, f64::from(height) / scale),
+                            PhysicalSize::new(f64::from(width), f64::from(height)),
+                        ).unwrap();
+                        let rect = window_frame_crop(physical, PhysicalPosition::new(0.0, 0.0));
+                        assert_eq!(
+                            (rect.left, rect.top, rect.right, rect.bottom),
+                            (x, y, x + dx, y + dy),
+                            "{width}x{height} at {dpi} dpi"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn area_startup_survives_a_missing_covering_window() {
         let missing: WindowId = "0".parse().unwrap();
         let result = capture_area(

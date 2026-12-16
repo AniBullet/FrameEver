@@ -517,8 +517,8 @@ fn logical_axis_to_physical(
     let start = position.clamp(0.0, logical_extent);
     let end = (position + size).clamp(0.0, logical_extent);
     let scale = physical_extent / logical_extent;
-    let physical_start = start.min(end) * scale;
-    let physical_end = start.max(end) * scale;
+    let physical_start = (start.min(end) * scale).round();
+    let physical_end = (start.max(end) * scale).round();
     let min_size = 2.0_f64.min(physical_extent);
     let size = (physical_end - physical_start).clamp(min_size, physical_extent);
     let position = physical_start.min(physical_extent - size).max(0.0);
@@ -1161,6 +1161,36 @@ mod tests {
                 physical.height(),
                 "full selection must span full physical height (logical {logical:?})"
             );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mixed_dpi_span_uses_the_same_pixels_from_either_display() {
+        use span::{PixelRect, span_layout};
+
+        let displays = [
+            ("portrait", PixelRect::new(-1440, -240, 1440, 2560)),
+            ("landscape", PixelRect::new(0, 0, 3840, 2160)),
+        ];
+        for (display, dpi) in [(displays[0].1, 168), (displays[1].1, 120)] {
+            let scale = f64::from(dpi) / 96.0;
+            let logical = |n: i32| f64::from((f64::from(n) / scale) as f32);
+            let crop = scaled_area(
+                LogicalBounds::new(
+                    LogicalPosition::new(logical(-202 - display.x), logical(73 - display.y)),
+                    LogicalSize::new(logical(604), logical(404)),
+                ),
+                LogicalSize::new(f64::from(display.width) / scale, f64::from(display.height) / scale),
+                PhysicalSize::new(f64::from(display.width), f64::from(display.height)),
+            ).unwrap();
+            let mut desktop = pixel_rect(crop);
+            desktop.x += display.x;
+            desktop.y += display.y;
+            let layout = span_layout(desktop, displays).unwrap();
+            assert_eq!(layout.pieces[0].source, PixelRect::new(1238, 313, 202, 404));
+            assert_eq!(layout.pieces[1].source, PixelRect::new(0, 73, 402, 404));
+            assert_eq!(layout.pieces[1].dest_x, 202);
         }
     }
 
