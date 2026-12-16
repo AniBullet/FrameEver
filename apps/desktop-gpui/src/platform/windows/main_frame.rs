@@ -12,8 +12,8 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFEC
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsIconic, IsZoomed, MINMAXINFO, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed, MINMAXINFO, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, WM_GETMINMAXINFO, WM_NCDESTROY, WM_NCHITTEST, WS_MAXIMIZEBOX,
 };
@@ -50,6 +50,19 @@ fn without_resize_edges(hit: LRESULT) -> LRESULT {
         HTLEFT | HTRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => HTBORDER as LRESULT,
         _ => hit,
     }
+}
+
+fn over_caption_buttons(hwnd: HWND, position: LPARAM) -> bool {
+    let Some(client) = client_rect_on_screen(hwnd) else {
+        return false;
+    };
+    let x = position as i16 as i32;
+    let y = (position >> 16) as i16 as i32;
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f64 / STANDARD_DPI;
+    let width = (2. * crate::main_window::CAPTION_BUTTON_WIDTH as f64 * scale).round() as i32;
+    let height = (crate::main_window::HEADER_HEIGHT as f64 * scale).round() as i32;
+    (client.right - width..client.right).contains(&x)
+        && (client.top..client.top + height).contains(&y)
 }
 
 pub fn install(native: &NativeWindow) {
@@ -89,7 +102,13 @@ unsafe extern "system" fn subclass(
     }
     let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
     match message {
-        WM_NCHITTEST if limits & FIXED_SIZE != 0 => without_resize_edges(result),
+        WM_NCHITTEST if limits & FIXED_SIZE != 0 => {
+            let hit = without_resize_edges(result);
+            if matches!(hit as u32, HTCAPTION | HTBORDER) && over_caption_buttons(hwnd, lparam) {
+                return HTCLIENT as LRESULT;
+            }
+            hit
+        }
         WM_GETMINMAXINFO => {
             unsafe { apply_size_limits(hwnd, lparam, limits) };
             result
@@ -286,6 +305,65 @@ pub fn place(native: &NativeWindow, placement: Placement, hide: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caption_close_on_an_inactive_window_receives_a_client_click() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HTCLIENT, SendMessageW, WS_POPUP,
+        };
+
+        unsafe extern "system" fn header(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if message == WM_NCHITTEST {
+                return if lparam >> 16 < 6 {
+                    HTTOPRIGHT
+                } else {
+                    HTCAPTION
+                } as LRESULT;
+            }
+            unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        }
+
+        unsafe {
+            let class: Vec<_> = "STATIC\0".encode_utf16().collect();
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                -600,
+                0,
+                480,
+                400,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(header), 1, 0), 0);
+            install(&NativeWindow(hwnd as isize));
+            let hit = |x: i16, y: isize| {
+                SendMessageW(hwnd, WM_NCHITTEST, 0, (y << 16) | x as u16 as isize)
+            };
+            let hits = [hit(-140, 18), hit(-123, 2), hit(-540, 18)];
+            assert_ne!(DestroyWindow(hwnd), 0);
+            assert_eq!(
+                hits,
+                [
+                    HTCLIENT as LRESULT,
+                    HTCLIENT as LRESULT,
+                    HTCAPTION as LRESULT
+                ]
+            );
+        }
+    }
 
     #[test]
     fn limits_survive_the_subclass_data_round_trip() {

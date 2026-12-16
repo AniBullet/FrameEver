@@ -39,6 +39,8 @@ use gpui::{Entity, FocusHandle, Task};
 use shell::{RecorderEscLayers, RecorderEscStep, ShellWindow};
 
 pub(crate) const HEADER_HEIGHT: f32 = 36.;
+#[cfg(target_os = "windows")]
+pub(crate) const CAPTION_BUTTON_WIDTH: f32 = 46.;
 
 const DEVICE_ROW_HEIGHT: f32 = 34.;
 const MEMORY_SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -3360,7 +3362,7 @@ impl MainWindow {
                     .tab_index(0),
                 theme,
             )
-            .w(px(46.))
+            .w(px(CAPTION_BUTTON_WIDTH))
             .h_full()
             .flex_shrink_0()
             .flex()
