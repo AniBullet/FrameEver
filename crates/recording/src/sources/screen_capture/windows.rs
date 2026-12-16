@@ -443,17 +443,31 @@ impl output_pipeline::VideoFrame for VideoFrame {
 
 fn window_covering(display: &DisplayId, area: CropBounds) -> Option<WindowId> {
     let display = Display::from_id(display)?.raw_handle().physical_bounds()?;
-    let left = display.position().x() + area.position().x();
-    let top = display.position().y() + area.position().y();
+    let window = Window::topmost_at(
+        display.position().x() + area.position().x() + area.size().width() / 2.0,
+        display.position().y() + area.position().y() + area.size().height() / 2.0,
+    )?;
+    covered_crop(display.position(), area, window.raw_handle().physical_bounds()?)?;
+    Some(window.id())
+}
+
+fn covered_crop(
+    origin: PhysicalPosition,
+    area: CropBounds,
+    bounds: CropBounds,
+) -> Option<D3D11_BOX> {
+    let left = origin.x() + area.position().x();
+    let top = origin.y() + area.position().y();
     let right = left + area.size().width();
     let bottom = top + area.size().height();
-    let window = Window::topmost_at((left + right) / 2.0, (top + bottom) / 2.0)?;
-    let bounds = window.raw_handle().physical_bounds()?;
     let covers = bounds.position().x() <= left
         && bounds.position().y() <= top
         && bounds.position().x() + bounds.size().width() >= right
         && bounds.position().y() + bounds.size().height() >= bottom;
-    covers.then(|| window.id())
+    covers.then(|| window_frame_crop(area, PhysicalPosition::new(
+        bounds.position().x() - origin.x(),
+        bounds.position().y() - origin.y(),
+    )))
 }
 
 fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
@@ -475,17 +489,12 @@ impl ScreenCaptureConfig<Direct3DCapture> {
     pub async fn to_sources(
         &self,
     ) -> anyhow::Result<(VideoSourceConfig, Option<SystemAudioSourceConfig>)> {
-        let window_id = self.config.window.clone().or_else(|| {
-            let area = self.config.crop_bounds?;
-            if !crate::capture_engine::smooth() || self.config.span.is_some() {
+        let window_id = self.config.window.clone();
+        let area_window = self.config.crop_bounds.and_then(|area| {
+            if window_id.is_some() || !crate::capture_engine::smooth() || self.config.span.is_some() {
                 return None;
             }
-            let window = window_covering(&self.config.display, area)?;
-            info!(
-                window = ?window,
-                "Capturing the window under the area, like OBS window capture"
-            );
-            Some(window)
+            Some((window_covering(&self.config.display, area)?, area))
         });
         let crop = match &window_id {
             None => self
@@ -544,6 +553,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 display_id: self.config.display.clone(),
                 span: self.config.span.clone().filter(|_| window_id.is_none()),
                 window_id,
+                area_window,
                 settings,
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
@@ -563,6 +573,7 @@ pub struct VideoSourceConfig {
     video_info: VideoInfo,
     display_id: DisplayId,
     window_id: Option<WindowId>,
+    area_window: Option<(WindowId, CropBounds)>,
     span: Option<SpanLayout<DisplayId>>,
     settings: scap_direct3d::Settings,
     pub d3d_device: ID3D11Device,
@@ -577,7 +588,7 @@ impl VideoSourceConfig {
 
 pub struct VideoSource {
     video_info: VideoInfo,
-    ctrl_tx: std::sync::mpsc::SyncSender<VideoControl>,
+    ctrl_tx: Arc<std::sync::mpsc::Sender<VideoControl>>,
     first_frame: Option<oneshot::Receiver<Result<(), String>>>,
 }
 
@@ -689,6 +700,7 @@ struct CaptureClosureEvent {
 struct CreateCapturerParams<'a> {
     display_id: &'a DisplayId,
     window_id: Option<&'a WindowId>,
+    area_window: Option<&'a (WindowId, CropBounds)>,
     span: Option<&'a SpanLayout<DisplayId>>,
     settings: &'a scap_direct3d::Settings,
     d3d_device: &'a ID3D11Device,
@@ -1027,6 +1039,24 @@ impl Capture {
     }
 }
 
+fn capture_window(id: &WindowId) -> anyhow::Result<Window> {
+    Window::from_id(id).ok_or_else(|| anyhow!("Window not found for ID: {id:?}"))
+}
+
+fn capture_area<T>(
+    candidate: Option<&WindowId>,
+    window: impl FnOnce(Window) -> anyhow::Result<T>,
+    display: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let Some(id) = candidate else {
+        return display();
+    };
+    capture_window(id).and_then(window).or_else(|error| {
+        warn!(%error, "Covering window unavailable, capturing the original display area");
+        display().map_err(|display| anyhow!("Covering window failed: {error:#}; area capture failed: {display:#}"))
+    })
+}
+
 fn create_d3d_capturers(
     params: &CreateCapturerParams,
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
@@ -1037,16 +1067,31 @@ fn create_d3d_capturers(
             .map(Capture::Graphics)
             .collect()),
         None if params.window_id.is_none() && crate::capture_engine::smooth() => {
-            match create_duplication_capturer(params, error_tx) {
-            Ok(capturer) => Ok(vec![Capture::Duplication(capturer)]),
-            Err(error) => {
-                warn!(%error, "Desktop duplication unavailable, capturing the display with WGC");
-                Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)])
-            }
+            let capture = capture_area(
+                params.area_window.map(|(id, _)| id),
+                |window| create_d3d_capturer(params, error_tx, Some(window)).map(Capture::Graphics),
+                || display_capture(
+                    create_duplication_capturer(params, error_tx).map(Capture::Duplication),
+                    || create_d3d_capturer(params, error_tx, None).map(Capture::Graphics),
+                ),
+            )?;
+            Ok(vec![capture])
         }
-        },
-        None => Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx)?)]),
+        None => {
+            let window = params.window_id.map(capture_window).transpose()?;
+            Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx, window)?)])
+        }
     }
+}
+
+fn display_capture<T>(
+    duplication: anyhow::Result<T>,
+    wgc: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    duplication.or_else(|error| {
+        warn!(%error, "Desktop duplication unavailable, capturing the display with WGC");
+        wgc().map_err(|wgc| anyhow!("Desktop duplication failed: {error:#}; WGC failed: {wgc:#}"))
+    })
 }
 
 fn create_duplication_capturer(
@@ -1059,7 +1104,6 @@ fn create_duplication_capturer(
         .inner();
     let mut admission = CadenceAdmission::new(params);
     let mut delivery = FrameDelivery::new(params);
-    let first_frame = params.first_frame.clone();
     let capturer = scap_direct3d::DuplicationCapturer::new(
         monitor,
         params.settings.crop,
@@ -1072,11 +1116,7 @@ fn create_duplication_capturer(
             Ok(())
         },
         closed_callback(params, error_tx),
-    )
-    .map_err(|error| {
-        first_frame.complete(Err(format!("Desktop duplication failed: {error}")));
-        anyhow!("{error}")
-    })?;
+    )?;
     info!("Capturing the display with desktop duplication");
     Ok(capturer)
 }
@@ -1142,10 +1182,24 @@ fn create_span_capturers(
 fn create_d3d_capturer(
     params: &CreateCapturerParams,
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
+    window: Option<Window>,
 ) -> anyhow::Result<scap_direct3d::Capturer> {
-    let capture_item = match params.window_id {
-        Some(window_id) => Window::from_id(window_id)
-            .ok_or_else(|| anyhow!("Window not found for ID: {window_id:?}"))?
+    let mut settings = params.settings.clone();
+    if let (Some(window), Some((_, area))) = (&window, params.area_window) {
+        let crop = Display::from_id(params.display_id)
+            .and_then(|display| display.raw_handle().physical_bounds())
+            .and_then(|display| covered_crop(display.position(), *area, window.raw_handle().physical_bounds()?))
+            .ok_or_else(|| anyhow!("Window no longer covers the selected area"))?;
+        settings.crop = Some(crop);
+        settings.own_capture_device = false;
+        if settings.min_update_interval.is_some() {
+            settings.min_update_interval = Some(Duration::from_secs_f64(
+                0.5 / f64::from(settings.fps.unwrap_or(1).max(1)),
+            ));
+        }
+    }
+    let capture_item = match window {
+        Some(window) => window
             .raw_handle()
             .try_as_capture_item()
             .map_err(|e| anyhow!("Failed to create GraphicsCaptureItem: {e}"))?,
@@ -1157,7 +1211,7 @@ fn create_d3d_capturer(
     let first_frame = params.first_frame.clone();
     scap_direct3d::Capturer::new_with_admission(
         capture_item,
-        params.settings.clone(),
+        settings,
         move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
         move |frame| {
             let result = (|| {
@@ -1180,6 +1234,26 @@ fn create_d3d_capturer(
         Some(params.d3d_device.clone()),
     )
     .map_err(|e| anyhow!("{e}"))
+}
+
+fn report_creation_failure(
+    error: anyhow::Error,
+    ctrl_rx: &std::sync::mpsc::Receiver<VideoControl>,
+) {
+    let message = format!("Failed to create D3D capturer: {error:#}");
+    error!("{message}");
+    while let Ok(control) = ctrl_rx.recv() {
+        match control {
+            VideoControl::Start(reply) => {
+                let _ = reply.send(Err(anyhow!(message.clone())));
+            }
+            VideoControl::Stop(reply) => {
+                let _ = reply.send(Ok(()));
+                break;
+            }
+            VideoControl::Restart | VideoControl::RecreateDevice => {}
+        }
+    }
 }
 
 fn start_capturers(capturers: &mut [Capture]) -> anyhow::Result<()> {
@@ -1211,6 +1285,7 @@ impl output_pipeline::VideoSource for VideoSource {
             video_info,
             display_id,
             window_id,
+            area_window,
             span,
             settings,
             d3d_device,
@@ -1223,8 +1298,9 @@ impl output_pipeline::VideoSource for VideoSource {
         Self: Sized,
     {
         let (error_tx, mut error_rx) = mpsc::channel::<CaptureClosureEvent>(4);
-        let (ctrl_tx, ctrl_rx) = std::sync::mpsc::sync_channel::<VideoControl>(4);
-        let monitor_ctrl_tx = ctrl_tx.clone();
+        let (ctrl_tx, ctrl_rx) = std::sync::mpsc::channel::<VideoControl>();
+        let ctrl_tx = Arc::new(ctrl_tx);
+        let monitor_ctrl_tx = Arc::downgrade(&ctrl_tx);
 
         let (first_tx, first_rx) = oneshot::channel();
         let first_frame = FirstScreenFrame(Arc::new(Mutex::new(Some(first_tx))));
@@ -1273,6 +1349,7 @@ impl output_pipeline::VideoSource for VideoSource {
                         CreateCapturerParams {
                             display_id: &display_id,
                             window_id: window_id.as_ref(),
+                            area_window: area_window.as_ref(),
                             span: span.as_ref(),
                             settings: &settings,
                             d3d_device: $device,
@@ -1294,21 +1371,21 @@ impl output_pipeline::VideoSource for VideoSource {
                 }
 
                 let mut capturers = match create_d3d_capturers(&build_params!(&d3d_device), &error_tx) {
-                    Ok(c) => {
-                        trace!("D3D capturer created successfully");
-                        c
-                    }
-                    Err(e) => {
-                        error!("Failed to create D3D capturer: {}", e);
-                        return Err(e);
+                    Ok(capturers) => capturers,
+                    Err(error) => {
+                        report_creation_failure(error, &ctrl_rx);
+                        return Ok(());
                     }
                 };
 
-                let Ok(VideoControl::Start(reply)) = ctrl_rx.recv() else {
-                    error!("Failed to receive Start control message - channel disconnected");
-                    return Err(anyhow!("Control channel disconnected before Start"));
+                let reply = match ctrl_rx.recv() {
+                    Ok(VideoControl::Start(reply)) => reply,
+                    Ok(VideoControl::Stop(reply)) => {
+                        let _ = reply.send(stop_capturers(&mut capturers));
+                        return Ok(());
+                    }
+                    _ => return Err(anyhow!("Control channel disconnected before Start")),
                 };
-
                 tokio_rt.spawn(
                     {
                         let video_frame_counter = video_frame_counter.clone();
@@ -1381,8 +1458,7 @@ impl output_pipeline::VideoSource for VideoSource {
                     error!("Failed to start D3D capturer: {}", e);
                 }
                 if reply.send(start_result).is_err() {
-                    error!("Failed to send start result - receiver dropped");
-                    return Ok(());
+                    warn!("Windows capture startup cancelled, waiting for Stop");
                 }
 
                 loop {
@@ -1544,7 +1620,10 @@ impl output_pipeline::VideoSource for VideoSource {
                     } else {
                         VideoControl::Restart
                     };
-                    if monitor_ctrl_tx.try_send(control).is_err() {
+                    let Some(sender) = monitor_ctrl_tx.upgrade() else {
+                        return Ok(());
+                    };
+                    if sender.send(control).is_err() {
                         return Err(anyhow!("Failed to send restart signal to capture thread"));
                     }
                     continue;
@@ -1573,12 +1652,13 @@ impl output_pipeline::VideoSource for VideoSource {
 
     fn start(&mut self) -> futures::future::BoxFuture<'_, anyhow::Result<()>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.ctrl_tx.send(VideoControl::Start(tx));
+        let sent = self.ctrl_tx.send(VideoControl::Start(tx));
 
         let first_frame = self.first_frame.take();
         async move {
             tokio::time::timeout(Duration::from_secs(5), async move {
-                rx.await??;
+                sent.map_err(|_| anyhow!("Windows capture thread exited before Start"))?;
+                rx.await.map_err(|_| anyhow!("Windows capture thread lost Start acknowledgement"))??;
                 wait_for_first_screen_frame(
                     first_frame.ok_or_else(|| anyhow!("Windows screen source already started"))?,
                     Duration::from_secs(5),
@@ -1595,11 +1675,11 @@ impl output_pipeline::VideoSource for VideoSource {
 
     fn stop(&mut self) -> futures::future::BoxFuture<'_, anyhow::Result<()>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.ctrl_tx.send(VideoControl::Stop(tx));
+        let sent = self.ctrl_tx.send(VideoControl::Stop(tx));
 
-        async {
-            rx.await??;
-            Ok(())
+        async move {
+            sent.map_err(|_| anyhow!("Windows capture thread exited before Stop"))?;
+            rx.await.map_err(|_| anyhow!("Windows capture thread lost Stop acknowledgement"))?
         }
         .boxed()
     }
@@ -2196,6 +2276,76 @@ mod span_start_tests {
 mod first_screen_frame_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn area_startup_accepts_first_wgc_frame_after_duplication_failure() {
+        let (frame, receiver) = signal();
+        display_capture(Err(anyhow!("DXGI_ERROR_UNSUPPORTED")), || {
+            frame.complete(Ok(()));
+            Ok(())
+        })
+        .unwrap();
+        wait_for_first_screen_frame(receiver, Duration::from_secs(1))
+            .await
+            .unwrap();
+    }
+
+    fn test_source() -> (VideoSource, std::sync::mpsc::Receiver<VideoControl>) {
+        let (ctrl_tx, ctrl_rx) = std::sync::mpsc::channel();
+        let ctrl_tx = Arc::new(ctrl_tx);
+        let (_, first_rx) = signal();
+        let source = VideoSource {
+            video_info: VideoInfo::from_raw(frameever_media_info::RawVideoFormat::Bgra, 16, 16, 30),
+            ctrl_tx,
+            first_frame: Some(first_rx),
+        };
+        (source, ctrl_rx)
+    }
+
+    #[tokio::test]
+    async fn area_startup_cancelled_before_creation_failure_still_confirms_stop() {
+        use crate::output_pipeline::VideoSource as _;
+        let (mut source, controls) = test_source();
+        drop(source.start());
+        let worker = std::thread::spawn(move || {
+            report_creation_failure(anyhow!("cancelled"), &controls);
+        });
+        tokio::time::timeout(Duration::from_secs(1), source.stop())
+            .await
+            .unwrap()
+            .unwrap();
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn area_startup_distinguishes_worker_loss_from_creation_failure() {
+        use crate::output_pipeline::VideoSource as _;
+        let (mut source, controls) = test_source();
+        drop(controls);
+        let start = source.start().await.unwrap_err();
+        let stop = source.stop().await.unwrap_err();
+        assert!(start.to_string().contains("before Start"), "{start}");
+        assert!(stop.to_string().contains("before Stop"), "{stop}");
+    }
+
+    #[tokio::test]
+    async fn area_startup_reports_creation_failure_and_confirms_stop() {
+        use crate::output_pipeline::VideoSource as _;
+        let (mut source, ctrl_rx) = test_source();
+        let worker = std::thread::spawn(move || {
+            let error = display_capture::<()>(Err(anyhow!("DXGI_ERROR_UNSUPPORTED")), || {
+                Err(anyhow!("CropTexture: E_INVALIDARG"))
+            })
+            .unwrap_err();
+            report_creation_failure(error, &ctrl_rx);
+        });
+        let error = source.start().await.unwrap_err();
+        let stop = source.stop().await;
+        worker.join().unwrap();
+        assert!(error.to_string().contains("DXGI_ERROR_UNSUPPORTED"), "{error}");
+        assert!(error.to_string().contains("CropTexture: E_INVALIDARG"), "{error}");
+        stop.unwrap();
+    }
+
     fn signal() -> (FirstScreenFrame, oneshot::Receiver<Result<(), String>>) {
         let (sender, receiver) = oneshot::channel();
         (
@@ -2249,6 +2399,56 @@ mod first_screen_frame_tests {
 mod window_frame_crop_tests {
     use super::*;
     use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
+
+    #[test]
+    fn area_startup_survives_a_missing_covering_window() {
+        let missing: WindowId = "0".parse().unwrap();
+        let result = capture_area(
+            Some(&missing),
+            |_| panic!("invalid window"),
+            || Ok("selected area"),
+        );
+        assert_eq!(result.unwrap(), "selected area");
+        assert!(capture_window(&missing).is_err());
+    }
+
+    #[test]
+    fn area_startup_rechecks_coverage_and_keeps_the_original_display_crop() {
+        let origin = PhysicalPosition::new(-1920.0, -80.0);
+        let area = PhysicalBounds::new(
+            PhysicalPosition::new(200.0, 120.0),
+            PhysicalSize::new(640.0, 480.0),
+        );
+        let window = |x| PhysicalBounds::new(
+            PhysicalPosition::new(x, -60.0),
+            PhysicalSize::new(900.0, 700.0),
+        );
+        let crop = covered_crop(origin, area, window(-1800.0)).unwrap();
+        assert_eq!((crop.left, crop.top, crop.right, crop.bottom), (80, 100, 720, 580));
+        assert!(covered_crop(origin, area, window(-1700.0)).is_none());
+        let crop = window_frame_crop(area, PhysicalPosition::new(0.0, 0.0));
+        assert_eq!((crop.left, crop.top, crop.right, crop.bottom), (200, 120, 840, 600));
+    }
+
+    #[test]
+    fn area_startup_keeps_the_new_engine_and_reports_every_failed_attempt() {
+        let missing: WindowId = "0".parse().unwrap();
+        let selected = capture_area(
+            Some(&missing),
+            |_| panic!("invalid window"),
+            || display_capture(Ok("DXGI"), || panic!("working duplication must win")),
+        );
+        assert_eq!(selected.unwrap(), "DXGI");
+        let error = capture_area::<()>(
+            Some(&missing),
+            |_| panic!("invalid window"),
+            || display_capture(Err(anyhow!("DXGI unavailable")), || Err(anyhow!("WGC unavailable"))),
+        )
+        .unwrap_err();
+        for cause in ["Window not found", "DXGI unavailable", "WGC unavailable"] {
+            assert!(error.to_string().contains(cause), "{error}");
+        }
+    }
 
     #[test]
     fn a_maximized_window_with_offscreen_borders_is_cut_to_its_visible_part_on_the_gpu() {

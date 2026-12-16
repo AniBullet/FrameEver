@@ -1928,7 +1928,12 @@ async fn start_attempt(
     config: StartConfig,
     project_dir: PathBuf,
 ) -> anyhow::Result<ActiveRecording> {
-    tracing::info!(dir = %project_dir.display(), "starting recording");
+    tracing::info!(
+        dir = %project_dir.display(),
+        mode = ?config.mode,
+        capture = config.target.kind_str(),
+        "starting recording"
+    );
 
     if config.camera.is_some()
         && let Some(ready) = &config.input_readiness.camera
