@@ -380,13 +380,9 @@ impl WindowImpl {
 
     pub fn get_topmost_at_cursor() -> Option<Self> {
         let cursor = get_cursor_position()?;
-        Self::topmost_at(cursor.x(), cursor.y())
-    }
-
-    pub fn topmost_at(x: f64, y: f64) -> Option<Self> {
         let point = POINT {
-            x: x as i32,
-            y: y as i32,
+            x: cursor.x() as i32,
+            y: cursor.y() as i32,
         };
 
         unsafe {

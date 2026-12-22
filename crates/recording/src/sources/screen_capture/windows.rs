@@ -441,35 +441,6 @@ impl output_pipeline::VideoFrame for VideoFrame {
     }
 }
 
-fn window_covering(display: &DisplayId, area: CropBounds) -> Option<WindowId> {
-    let display = Display::from_id(display)?.raw_handle().physical_bounds()?;
-    let window = Window::topmost_at(
-        display.position().x() + area.position().x() + area.size().width() / 2.0,
-        display.position().y() + area.position().y() + area.size().height() / 2.0,
-    )?;
-    covered_crop(display.position(), area, window.raw_handle().physical_bounds()?)?;
-    Some(window.id())
-}
-
-fn covered_crop(
-    origin: PhysicalPosition,
-    area: CropBounds,
-    bounds: CropBounds,
-) -> Option<D3D11_BOX> {
-    let left = origin.x() + area.position().x();
-    let top = origin.y() + area.position().y();
-    let right = left + area.size().width();
-    let bottom = top + area.size().height();
-    let covers = bounds.position().x() <= left
-        && bounds.position().y() <= top
-        && bounds.position().x() + bounds.size().width() >= right
-        && bounds.position().y() + bounds.size().height() >= bottom;
-    covers.then(|| window_frame_crop(area, PhysicalPosition::new(
-        bounds.position().x() - origin.x(),
-        bounds.position().y() - origin.y(),
-    )))
-}
-
 fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
     let position = visible.position();
     let size = visible.size().map(|v| (v / 2.0).floor() * 2.0);
@@ -490,12 +461,6 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         &self,
     ) -> anyhow::Result<(VideoSourceConfig, Option<SystemAudioSourceConfig>)> {
         let window_id = self.config.window.clone();
-        let area_window = self.config.crop_bounds.and_then(|area| {
-            if window_id.is_some() || !crate::capture_engine::smooth() || self.config.span.is_some() {
-                return None;
-            }
-            Some((window_covering(&self.config.display, area)?, area))
-        });
         let crop = match &window_id {
             None => self
                 .config
@@ -553,7 +518,6 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 display_id: self.config.display.clone(),
                 span: self.config.span.clone().filter(|_| window_id.is_none()),
                 window_id,
-                area_window,
                 settings,
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
@@ -573,7 +537,6 @@ pub struct VideoSourceConfig {
     video_info: VideoInfo,
     display_id: DisplayId,
     window_id: Option<WindowId>,
-    area_window: Option<(WindowId, CropBounds)>,
     span: Option<SpanLayout<DisplayId>>,
     settings: scap_direct3d::Settings,
     pub d3d_device: ID3D11Device,
@@ -700,7 +663,6 @@ struct CaptureClosureEvent {
 struct CreateCapturerParams<'a> {
     display_id: &'a DisplayId,
     window_id: Option<&'a WindowId>,
-    area_window: Option<&'a (WindowId, CropBounds)>,
     span: Option<&'a SpanLayout<DisplayId>>,
     settings: &'a scap_direct3d::Settings,
     d3d_device: &'a ID3D11Device,
@@ -1043,20 +1005,6 @@ fn capture_window(id: &WindowId) -> anyhow::Result<Window> {
     Window::from_id(id).ok_or_else(|| anyhow!("Window not found for ID: {id:?}"))
 }
 
-fn capture_area<T>(
-    candidate: Option<&WindowId>,
-    window: impl FnOnce(Window) -> anyhow::Result<T>,
-    display: impl FnOnce() -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
-    let Some(id) = candidate else {
-        return display();
-    };
-    capture_window(id).and_then(window).or_else(|error| {
-        warn!(%error, "Covering window unavailable, capturing the original display area");
-        display().map_err(|display| anyhow!("Covering window failed: {error:#}; area capture failed: {display:#}"))
-    })
-}
-
 fn create_d3d_capturers(
     params: &CreateCapturerParams,
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
@@ -1067,13 +1015,9 @@ fn create_d3d_capturers(
             .map(Capture::Graphics)
             .collect()),
         None if params.window_id.is_none() && crate::capture_engine::smooth() => {
-            let capture = capture_area(
-                params.area_window.map(|(id, _)| id),
-                |window| create_d3d_capturer(params, error_tx, Some(window)).map(Capture::Graphics),
-                || display_capture(
-                    create_duplication_capturer(params, error_tx).map(Capture::Duplication),
-                    || create_d3d_capturer(params, error_tx, None).map(Capture::Graphics),
-                ),
+            let capture = display_capture(
+                create_duplication_capturer(params, error_tx).map(Capture::Duplication),
+                || create_d3d_capturer(params, error_tx, None).map(Capture::Graphics),
             )?;
             Ok(vec![capture])
         }
@@ -1184,20 +1128,6 @@ fn create_d3d_capturer(
     error_tx: &mpsc::Sender<CaptureClosureEvent>,
     window: Option<Window>,
 ) -> anyhow::Result<scap_direct3d::Capturer> {
-    let mut settings = params.settings.clone();
-    if let (Some(window), Some((_, area))) = (&window, params.area_window) {
-        let crop = Display::from_id(params.display_id)
-            .and_then(|display| display.raw_handle().physical_bounds())
-            .and_then(|display| covered_crop(display.position(), *area, window.raw_handle().physical_bounds()?))
-            .ok_or_else(|| anyhow!("Window no longer covers the selected area"))?;
-        settings.crop = Some(crop);
-        settings.own_capture_device = false;
-        if settings.min_update_interval.is_some() {
-            settings.min_update_interval = Some(Duration::from_secs_f64(
-                0.5 / f64::from(settings.fps.unwrap_or(1).max(1)),
-            ));
-        }
-    }
     let capture_item = match window {
         Some(window) => window
             .raw_handle()
@@ -1211,7 +1141,7 @@ fn create_d3d_capturer(
     let first_frame = params.first_frame.clone();
     scap_direct3d::Capturer::new_with_admission(
         capture_item,
-        settings,
+        params.settings.clone(),
         move |capture_time: ::windows::Foundation::TimeSpan| admission.admit(capture_time.Duration),
         move |frame| {
             let result = (|| {
@@ -1285,7 +1215,6 @@ impl output_pipeline::VideoSource for VideoSource {
             video_info,
             display_id,
             window_id,
-            area_window,
             span,
             settings,
             d3d_device,
@@ -1349,7 +1278,6 @@ impl output_pipeline::VideoSource for VideoSource {
                         CreateCapturerParams {
                             display_id: &display_id,
                             window_id: window_id.as_ref(),
-                            area_window: area_window.as_ref(),
                             span: span.as_ref(),
                             settings: &settings,
                             d3d_device: $device,
@@ -2431,51 +2359,14 @@ mod window_frame_crop_tests {
     }
 
     #[test]
-    fn area_startup_survives_a_missing_covering_window() {
-        let missing: WindowId = "0".parse().unwrap();
-        let result = capture_area(
-            Some(&missing),
-            |_| panic!("invalid window"),
-            || Ok("selected area"),
-        );
-        assert_eq!(result.unwrap(), "selected area");
-        assert!(capture_window(&missing).is_err());
-    }
-
-    #[test]
-    fn area_startup_rechecks_coverage_and_keeps_the_original_display_crop() {
-        let origin = PhysicalPosition::new(-1920.0, -80.0);
-        let area = PhysicalBounds::new(
-            PhysicalPosition::new(200.0, 120.0),
-            PhysicalSize::new(640.0, 480.0),
-        );
-        let window = |x| PhysicalBounds::new(
-            PhysicalPosition::new(x, -60.0),
-            PhysicalSize::new(900.0, 700.0),
-        );
-        let crop = covered_crop(origin, area, window(-1800.0)).unwrap();
-        assert_eq!((crop.left, crop.top, crop.right, crop.bottom), (80, 100, 720, 580));
-        assert!(covered_crop(origin, area, window(-1700.0)).is_none());
-        let crop = window_frame_crop(area, PhysicalPosition::new(0.0, 0.0));
-        assert_eq!((crop.left, crop.top, crop.right, crop.bottom), (200, 120, 840, 600));
-    }
-
-    #[test]
-    fn area_startup_keeps_the_new_engine_and_reports_every_failed_attempt() {
-        let missing: WindowId = "0".parse().unwrap();
-        let selected = capture_area(
-            Some(&missing),
-            |_| panic!("invalid window"),
-            || display_capture(Ok("DXGI"), || panic!("working duplication must win")),
-        );
+    fn display_capture_prefers_duplication_and_reports_every_failed_attempt() {
+        let selected = display_capture(Ok("DXGI"), || panic!("working duplication must win"));
         assert_eq!(selected.unwrap(), "DXGI");
-        let error = capture_area::<()>(
-            Some(&missing),
-            |_| panic!("invalid window"),
-            || display_capture(Err(anyhow!("DXGI unavailable")), || Err(anyhow!("WGC unavailable"))),
-        )
+        let error = display_capture::<()>(Err(anyhow!("DXGI unavailable")), || {
+            Err(anyhow!("WGC unavailable"))
+        })
         .unwrap_err();
-        for cause in ["Window not found", "DXGI unavailable", "WGC unavailable"] {
+        for cause in ["DXGI unavailable", "WGC unavailable"] {
             assert!(error.to_string().contains(cause), "{error}");
         }
     }
@@ -2504,5 +2395,64 @@ mod window_frame_crop_tests {
             (crop.left, crop.top, crop.right, crop.bottom),
             (0, 0, 1600, 900)
         );
+    }
+}
+
+#[cfg(test)]
+mod area_source_tests {
+    use super::*;
+    use scap_targets::bounds::{PhysicalBounds, PhysicalSize};
+    use std::time::SystemTime;
+
+    #[tokio::test]
+    async fn an_area_always_records_the_display_never_a_single_window_under_it() {
+        assert!(crate::capture_engine::smooth());
+        unsafe {
+            ::windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(
+                ::windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            );
+        }
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let display = Display::primary();
+        let size = display.physical_size().unwrap();
+        for column in 1..8 {
+            for row in 1..8 {
+                let area = PhysicalBounds::new(
+                    PhysicalPosition::new(
+                        (size.width() * f64::from(column) / 8.0).floor(),
+                        (size.height() * f64::from(row) / 8.0).floor(),
+                    ),
+                    PhysicalSize::new(16.0, 16.0),
+                );
+                let config = ScreenCaptureConfig::<Direct3DCapture>::init(
+                    display.clone(),
+                    Some(area),
+                    true,
+                    60,
+                    None,
+                    SystemTime::now(),
+                    false,
+                    None,
+                    device.clone(),
+                )
+                .await
+                .unwrap();
+                let (source, _) = config.to_sources().await.unwrap();
+                assert!(
+                    source.window_id.is_none(),
+                    "the area at {area:?} records one window, so windows above it are missing"
+                );
+                let crop = source.settings.crop.unwrap();
+                assert_eq!(
+                    (crop.left, crop.top, crop.right, crop.bottom),
+                    (
+                        area.position().x() as u32,
+                        area.position().y() as u32,
+                        area.position().x() as u32 + 16,
+                        area.position().y() as u32 + 16
+                    )
+                );
+            }
+        }
     }
 }
