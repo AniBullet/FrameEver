@@ -2,6 +2,14 @@
 
 Date: 2026-12-13. Machine: RTX 4060 Ti, hardware-accelerated GPU scheduling on, 3440×1440 at 100 Hz plus a 2560×1440 display. Load: Unreal Engine 5 editor running a game in PIE, GPU at 66–97 %. OBS source read at `master` the same day. Builds on [recording-pipeline.md](recording-pipeline.md), whose capture conclusions did not test a GPU-bound game.
 
+## Where the code is now (2026-12-23)
+
+The rest of this page is the state of 2026-12-13, before the smooth engine. The code decides; read it before using a number below.
+
+- A display and an area are captured with DXGI Desktop Duplication, cropped on the GPU, with WGC as the fallback (`create_d3d_capturers` in `crates/recording/src/sources/screen_capture/windows.rs`). This is OBS's default for a display.
+- From 1.3.0 to 1.3.2 an area lying inside one window was recorded from that window alone, described as OBS behaviour. OBS has no such switch: its window capture is a source the user picks. Windows above the chosen one were missing from the recording, for example a separate PIE window over the Unreal editor. It was removed; `area_source_tests` guards it. The 17 updates per second that motivated it were measured before the later pipeline fixes, and duplication alone reached 46 and 58 fps under the same kind of load (below). An area recording under a full GPU has not been measured since the removal.
+- The encoder ticks on a fixed clock (`FramePacer::on_fixed_clock`). OBS samples the newest picture in the render tick itself. Our capture runs on its own thread, so two frames can land in one tick and none in the next; the clock holds one spare frame instead of dropping it. The owner's log of 2026-12-23 shows 5 to 31 % of frames lost this way (`lost_in_encoder`) with 50 to 60 frames captured per second.
+
 ## What the app did
 
 Logs of the test profile, `apps/desktop-gpui/target/testdata/logs/frameever.log.2026-12-13`, 10:17–10:39 UTC. All runs were Instant, area capture (display item plus crop), H.264 through NVENC with D3D11 input.
