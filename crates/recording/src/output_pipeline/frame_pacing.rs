@@ -10,6 +10,7 @@
 //! frames shown for 11 µs (16 of 262 in real-capture run 39000141528).
 
 use std::{
+    collections::VecDeque,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError},
@@ -21,6 +22,7 @@ use std::{
 /// stamped one interval after the previous frame and sent once a frame for
 /// that slot would be two intervals late.
 const STALL_INTERVALS: u32 = 3;
+const CLOCK_HELD_FRAMES: usize = 2;
 
 pub(crate) enum Paced<F> {
     Frame(F, Duration),
@@ -28,9 +30,10 @@ pub(crate) enum Paced<F> {
     End,
 }
 
-pub(crate) struct FramePacer {
+pub(crate) struct FramePacer<F> {
     interval: Duration,
     clock: Option<Clock>,
+    held: VecDeque<F>,
     dropped: u64,
     last: Option<LastFrame>,
     paused_since: Option<Instant>,
@@ -50,11 +53,12 @@ struct LastFrame {
     repeats: u32,
 }
 
-impl FramePacer {
+impl<F> FramePacer<F> {
     pub(crate) fn new(frame_rate: u32) -> Self {
         Self {
             interval: Duration::from_secs_f64(1.0 / f64::from(frame_rate.max(1))),
             clock: None,
+            held: VecDeque::new(),
             dropped: 0,
             last: None,
             paused_since: None,
@@ -76,7 +80,7 @@ impl FramePacer {
         std::mem::take(&mut self.dropped)
     }
 
-    fn next_on_clock<F>(
+    fn next_on_clock(
         &mut self,
         rx: &Receiver<Option<(F, Duration)>>,
         paused: &AtomicBool,
@@ -85,7 +89,7 @@ impl FramePacer {
         let Some(clock) = self.clock.as_mut() else {
             return Paced::End;
         };
-        if clock.ended {
+        if clock.ended && self.held.is_empty() {
             return Paced::End;
         }
         let Some((start, first)) = clock.start else {
@@ -98,9 +102,16 @@ impl FramePacer {
                 _ => Paced::End,
             };
         };
-        let mut newest = None;
         let mut start = start;
         loop {
+            if clock.ended {
+                let timestamp = first + interval * clock.tick;
+                clock.tick += 1;
+                return match self.held.pop_front() {
+                    Some(frame) => Paced::Frame(frame, timestamp),
+                    None => Paced::End,
+                };
+            }
             if paused.load(Ordering::Acquire) {
                 let since = Instant::now();
                 while paused.load(Ordering::Acquire) {
@@ -133,18 +144,16 @@ impl FramePacer {
             let wait = due.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
                 Ok(Some((frame, _))) => {
-                    if newest.replace(frame).is_some() {
+                    self.held.push_back(frame);
+                    if self.held.len() > CLOCK_HELD_FRAMES {
+                        self.held.pop_front();
                         self.dropped += 1;
                     }
                     continue;
                 }
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => {
                     clock.ended = true;
-                    let timestamp = first + interval * clock.tick;
-                    return match newest {
-                        Some(frame) => Paced::Frame(frame, timestamp),
-                        None => Paced::End,
-                    };
+                    continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -153,7 +162,7 @@ impl FramePacer {
             }
             let timestamp = first + interval * clock.tick;
             clock.tick += 1;
-            return match newest {
+            return match self.held.pop_front() {
                 Some(frame) => Paced::Frame(frame, timestamp),
                 None if stopped => continue,
                 None => Paced::Repeat(timestamp),
@@ -174,7 +183,7 @@ impl FramePacer {
     /// on its grid two intervals behind real time: a source that sends
     /// nothing until the screen changes still gets the resumed span. Waits
     /// are cut to half an interval so a pause is timed to within that.
-    pub(crate) fn next<F>(
+    pub(crate) fn next(
         &mut self,
         rx: &Receiver<Option<(F, Duration)>>,
         paused: &AtomicBool,
@@ -256,8 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fixed_clock_sends_one_frame_per_tick_like_obs_repeating_through_stalls_and_keeping_the_newest()
-    {
+    fn the_fixed_clock_sends_one_frame_per_tick_and_repeats_through_stalls() {
         let (tx, rx) = sync_channel(64);
         let mut pacer = FramePacer::new(FPS).on_fixed_clock();
         let paused = AtomicBool::new(false);
@@ -279,13 +287,60 @@ mod tests {
             }
         }
         sender.join().unwrap();
-        assert_eq!(seen[0], (Some(2), at(101)));
+        assert_eq!(seen[0], (Some(1), at(101)));
+        assert_eq!(seen[1], (Some(2), at(102)));
         assert!(seen.len() >= 3, "{seen:?}");
-        for (index, (frame, ts)) in seen.iter().enumerate().skip(1) {
+        for (index, (frame, ts)) in seen.iter().enumerate().skip(2) {
             assert_eq!(*frame, None);
             assert_eq!(*ts, at(102 + index as u32 - 1));
         }
-        assert_eq!(pacer.take_dropped(), 1);
+        assert_eq!(pacer.take_dropped(), 0);
+    }
+
+    #[test]
+    fn the_fixed_clock_keeps_every_frame_of_a_full_rate_source_that_arrives_in_pairs() {
+        let (tx, rx) = sync_channel(64);
+        let mut pacer = FramePacer::new(FPS).on_fixed_clock();
+        let paused = AtomicBool::new(false);
+        tx.send(Some((0u32, at(0)))).unwrap();
+        assert!(matches!(pacer.next(&rx, &paused), Paced::Frame(0, _)));
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(INTERVAL / 2);
+            for pair in 0..4u32 {
+                tx.send(Some((pair * 2 + 1, at(pair * 2 + 1)))).unwrap();
+                tx.send(Some((pair * 2 + 2, at(pair * 2 + 2)))).unwrap();
+                std::thread::sleep(INTERVAL * 2);
+            }
+            tx.send(None).unwrap();
+        });
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            match pacer.next(&rx, &paused) {
+                Paced::Frame(n, _) => seen.push(Some(n)),
+                Paced::Repeat(_) => seen.push(None),
+                Paced::End => break,
+            }
+        }
+        sender.join().unwrap();
+        assert_eq!(seen, (1..=8).map(Some).collect::<Vec<_>>());
+        assert_eq!(pacer.take_dropped(), 0);
+    }
+
+    #[test]
+    fn the_fixed_clock_holds_one_spare_frame_and_drops_the_oldest_beyond_it() {
+        let (tx, rx) = sync_channel(64);
+        let mut pacer = FramePacer::new(FPS).on_fixed_clock();
+        let paused = AtomicBool::new(false);
+        tx.send(Some((0u32, at(0)))).unwrap();
+        assert!(matches!(pacer.next(&rx, &paused), Paced::Frame(0, _)));
+        for n in 1..=5u32 {
+            tx.send(Some((n, at(n)))).unwrap();
+        }
+        assert!(matches!(pacer.next(&rx, &paused), Paced::Frame(4, ts) if ts == at(1)));
+        tx.send(None).unwrap();
+        assert!(matches!(pacer.next(&rx, &paused), Paced::Frame(5, ts) if ts == at(2)));
+        assert!(matches!(pacer.next(&rx, &paused), Paced::End));
+        assert_eq!(pacer.take_dropped(), 3);
     }
 
     #[test]
