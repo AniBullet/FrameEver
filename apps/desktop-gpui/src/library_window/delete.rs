@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{LibraryWindow, app_windows, focus_ring, library, t};
 use crate::library::{
-    Deleted, MediaKind, Version,
+    Deleted, Form, MediaKind, Version,
     view::{Compression, Entry},
 };
 
@@ -28,7 +28,22 @@ pub(super) enum ButtonTone {
 struct Item {
     path: PathBuf,
     name: String,
-    export: bool,
+    form: Form,
+}
+
+impl Item {
+    async fn recycle(
+        &self,
+        part: Option<Version>,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Result<Option<Deleted>, String> {
+        library::Item {
+            path: self.path.clone(),
+            form: self.form,
+        }
+        .recycle(part, executor)
+        .await
+    }
 }
 
 fn has_two_versions(entry: &Entry) -> bool {
@@ -130,7 +145,7 @@ impl DeleteDialog {
     fn exports_note(&self) -> Option<&'static str> {
         self.items
             .iter()
-            .any(|item| !item.export && !library::instant_file::is_loose(&item.path))
+            .any(|item| !item.form.is_file())
             .then(|| t!("Exports stay where they are."))
     }
 }
@@ -156,24 +171,6 @@ impl DeleteState {
 
     pub(super) fn toast_shown(&self) -> bool {
         self.toast.is_some()
-    }
-}
-
-async fn recycle_item(
-    item: &Item,
-    part: Option<Version>,
-    executor: &gpui::BackgroundExecutor,
-) -> Result<Option<Deleted>, String> {
-    match part {
-        Some(version) if library::instant_file::is_loose(&item.path) => {
-            library::instant_file::recycle_version(&item.path, version).map(Some)
-        }
-        Some(version) => library::recycle::recycle_version(&item.path, version).map(Some),
-        None if item.export => library::exports::recycle_file(&item.path).map(Some),
-        None if library::instant_file::is_loose(&item.path) => {
-            library::instant_file::recycle_files(&item.path).map(Some)
-        }
-        None => library::recycle_project_retrying(&item.path, executor).await,
     }
 }
 
@@ -209,7 +206,7 @@ impl LibraryWindow {
             .map(|entry| Item {
                 path: entry.path.clone(),
                 name: entry.name.clone(),
-                export: entry.kind == MediaKind::Export,
+                form: library::Item::of(entry).form,
             })
             .collect()
     }
@@ -344,7 +341,7 @@ impl LibraryWindow {
                     let mut deleted = Vec::new();
                     let mut failed = Vec::new();
                     for item in items {
-                        match recycle_item(&item, part, &executor).await {
+                        match item.recycle(part, &executor).await {
                             Ok(Some(record)) => deleted.push((item, record)),
                             Ok(None) => {}
                             Err(error) => {
@@ -784,7 +781,7 @@ mod tests {
             .map(|index| Item {
                 path: PathBuf::from(format!("{index}.ever")),
                 name: format!("Demo {index}"),
-                export: false,
+                form: Form::Project,
             })
             .collect()
     }
@@ -794,13 +791,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Demo.mp4");
         std::fs::write(&path, b"original-video").unwrap();
-        assert!(!has_two_versions(&library::instant_file::entry(
-            path.clone()
-        )));
+        assert!(!has_two_versions(&library::entry_at(&path).unwrap()));
 
         std::fs::write(dir.path().join("Demo_compressed.mp4"), b"small").unwrap();
 
-        assert!(has_two_versions(&library::instant_file::entry(path)));
+        assert!(has_two_versions(&library::entry_at(&path).unwrap()));
     }
 
     #[test]
@@ -885,7 +880,7 @@ mod tests {
         let export = Item {
             path: PathBuf::from("Demo.mp4"),
             name: "Demo".to_string(),
-            export: true,
+            form: Form::Export,
         };
         assert_eq!(
             DeleteDialog::new(items(1), false).exports_note(),

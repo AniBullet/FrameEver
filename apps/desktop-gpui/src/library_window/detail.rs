@@ -244,11 +244,10 @@ impl LibraryWindow {
             input.update(cx, |input, cx| input.set_text(name, cx));
             return;
         }
-        let export = entry.kind == MediaKind::Export;
-        let loose = library::instant_file::is_loose(&project);
+        let item = library::Item::of(entry);
         let previous = std::mem::replace(&mut entry.name, typed.clone());
         self.library.detail.shown_name = typed.clone();
-        if export || loose {
+        if item.form.is_file() {
             self.library.detail.preview.stop();
             self.clear_library_scrub(cx);
         }
@@ -257,25 +256,11 @@ impl LibraryWindow {
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move {
-                    if export {
-                        library::exports::rename(&project, &typed, &library::known_project_dirs())
-                            .map(Some)
-                    } else if loose {
-                        library::instant_file::rename(
-                            &project,
-                            &typed,
-                            &library::storage().library_file(),
-                        )
-                        .map(Some)
-                    } else {
-                        library::rename_project(&project, &typed).map(|_| None)
-                    }
-                })
+                .spawn(async move { item.rename(&typed) })
                 .await;
             let failed = saved.is_err();
             let renamed = match saved {
-                Ok(renamed) => renamed,
+                Ok(renamed) => Some(renamed).filter(|renamed| *renamed != project_path),
                 Err(error) => {
                     tracing::error!("renaming the project failed: {error}");
                     crate::platform::alert_dialog(
@@ -424,18 +409,12 @@ impl LibraryWindow {
                 return;
             };
             let source = library::instant_output_path(&entry.path);
-            let project = entry.path;
+            let item = library::Item::of(&entry);
             let copied = cx
                 .background_executor()
                 .spawn(async move {
                     library::copy_file_to_path(&source, &dest)?;
-                    if !library::instant_file::is_loose(&project) {
-                        library::record_export(
-                            &project,
-                            &library::export_record(dest, "mp4", None),
-                            true,
-                        );
-                    }
+                    item.record_export(&library::export_record(dest, "mp4", None), true);
                     Ok::<(), String>(())
                 })
                 .await;
@@ -985,7 +964,7 @@ impl LibraryWindow {
             .detail
             .project
             .as_deref()
-            .is_some_and(library::instant_file::is_loose)
+            .is_some_and(library::is_video_file)
         {
             return Some(self.render_detail_loose_versions(original, compressed, cx));
         }
@@ -1757,7 +1736,7 @@ mod tests {
         if with_copy {
             std::fs::write(dir.join("Demo_compressed.mp4"), b"small").unwrap();
         }
-        library::instant_file::entry(path)
+        library::entry_at(&path).unwrap()
     }
 
     fn window_with(

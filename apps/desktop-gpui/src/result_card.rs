@@ -206,14 +206,7 @@ impl Item {
                 .map(|seconds| library::view::format_clock(seconds).into()),
             thumbnail: entry.thumbnail.clone(),
             compressible: kind == CardKind::Instant
-                && if library::instant_file::is_loose(&entry.path) {
-                    entry.compressible
-                } else {
-                    matches!(
-                        library::video_versions(&entry.path),
-                        Some(library::VideoVersions::Single { .. })
-                    )
-                }
+                && entry.compressible
                 && !crate::store::GeneralSettings::load().auto_compress_instant,
             file,
         }
@@ -724,11 +717,9 @@ impl ResultCardView {
             changed |= card.follow_compression(
                 job,
                 |bundle| {
-                    if library::instant_file::is_loose(bundle) {
-                        library::instant_file::saving_percent(bundle)
-                    } else {
-                        library::video_versions(bundle).and_then(|v| v.saving_percent())
-                    }
+                    library::Item::just_recorded(bundle)
+                        .versions()
+                        .and_then(library::VideoVersions::saving_percent)
                 },
                 now,
             );
@@ -937,9 +928,11 @@ impl ResultCardView {
             let executor = cx.background_executor().clone();
             let deleted = cx
                 .background_executor()
-                .spawn(
-                    async move { library::recycle_project_retrying(&item.bundle, &executor).await },
-                )
+                .spawn(async move {
+                    library::Item::at(&item.bundle)
+                        .recycle(None, &executor)
+                        .await
+                })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 match deleted {

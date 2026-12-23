@@ -90,7 +90,7 @@ fn handle_ui_request(request: UiRequest, cx: &mut App) -> UiOutcome {
             UiOutcome::Done(Ok(()))
         }
         UiRequest::EditVideoCopy(path) => {
-            let name = crate::library::instant_file::name(&path);
+            let name = crate::library::item::video_name(&path);
             crate::import::edit_video_copy(path, name, cx);
             UiOutcome::Done(Ok(()))
         }
@@ -676,7 +676,7 @@ impl AutomationHost for GpuiAutomationHost {
     async fn apply_preset(&self, ctx: &TriggerContext, name: &str) -> Result<(), String> {
         let project_path = existing_recording(ctx, "No project path for preset")?;
         let config = preset_config(name)?;
-        if crate::library::instant_file::is_loose(project_path) {
+        if crate::library::is_video_file(project_path) {
             tracing::info!(
                 preset = name,
                 "automation: a plain video file has no project to apply a preset to"
@@ -718,7 +718,7 @@ fn editor_request(ctx: &TriggerContext) -> Result<UiRequest, String> {
         return Ok(UiRequest::OpenScreenshotEditor(image_path.clone()));
     }
     let path = existing_recording(ctx, "No project path for editor")?;
-    if crate::library::instant_file::is_loose(path) {
+    if crate::library::is_video_file(path) {
         return Ok(UiRequest::EditVideoCopy(path.clone()));
     }
     Ok(UiRequest::OpenEditor(path.clone()))

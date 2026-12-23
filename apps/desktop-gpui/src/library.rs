@@ -40,7 +40,8 @@ pub mod compress_queue;
 pub mod exports;
 pub mod folders;
 pub mod gif;
-pub mod instant_file;
+mod instant_file;
+pub mod item;
 pub mod places;
 pub mod player;
 pub mod recycle;
@@ -51,10 +52,9 @@ pub mod view;
 pub mod visuals;
 pub mod watch;
 pub use frameever_utils::storage::remove_export;
+pub use item::{Form, Item, is_video_file, playable_file as instant_output_path};
 pub use recycle::Deleted;
-pub use versions::{
-    Version, VideoVersions, delete_original, restore_original, use_compressed, video_versions,
-};
+pub use versions::{Version, VideoVersions, restore_original, use_compressed, video_versions};
 
 /// `RECENT_MEDIA_LIMIT` in `new-main/index.tsx:129`.
 pub const RECENT_MEDIA_LIMIT: usize = 9;
@@ -163,12 +163,6 @@ pub fn record_export(project: &Path, record: &ExportRecord, remember_folder: boo
 
 pub fn known_recordings_dirs() -> Vec<PathBuf> {
     storage().known_dirs(ProjectKind::Recording)
-}
-
-pub fn known_project_dirs() -> Vec<PathBuf> {
-    let mut dirs = known_recordings_dirs();
-    dirs.extend(storage().known_dirs(ProjectKind::Screenshot));
-    dirs
 }
 
 pub fn screenshots_dir() -> PathBuf {
@@ -626,7 +620,7 @@ fn video_shape(path: &Path) -> Option<((u32, u32), Option<u32>)> {
 
 pub fn project_details(entry: &view::Entry) -> ProjectDetails {
     if entry.kind == MediaKind::Export
-        || (entry.kind == MediaKind::Instant && instant_file::is_loose(&entry.path))
+        || (entry.kind == MediaKind::Instant && is_video_file(&entry.path))
     {
         let shape = (!entry.audio_only)
             .then(|| video_shape(&entry.path))
@@ -732,7 +726,7 @@ fn screenshot_entry(item: ScreenshotItem) -> view::Entry {
 }
 
 pub fn entry_at(bundle: &Path) -> Option<view::Entry> {
-    if instant_file::is_loose(bundle) {
+    if is_video_file(bundle) {
         return bundle
             .is_file()
             .then(|| instant_file::entry(bundle.to_path_buf()));
@@ -1297,76 +1291,12 @@ pub fn recycle_project_in(dirs: &[PathBuf], path: &Path) -> Result<Option<Delete
     Ok(Some(Deleted::Project(project)))
 }
 
-pub fn recycle_project(path: &Path) -> Result<Option<Deleted>, String> {
-    recycle_project_also_from(&[], path)
-}
-
-fn recycle_project_also_from(
-    extra_dirs: &[PathBuf],
-    path: &Path,
-) -> Result<Option<Deleted>, String> {
-    if instant_file::is_loose(path) {
-        let deleted = instant_file::recycle_files(path)?;
-        crate::automation::recording_deleted(path.to_path_buf());
-        return Ok(Some(deleted));
-    }
-    let mut dirs = known_recordings_dirs();
-    dirs.extend(storage().known_dirs(ProjectKind::Screenshot));
-    dirs.extend_from_slice(extra_dirs);
-    let screenshot = is_screenshot_project(path);
-    let deleted = recycle_project_in(&dirs, path)?;
-    if let Some(Deleted::Project(project)) = &deleted
-        && !screenshot
-    {
-        crate::automation::recording_deleted(project.clone());
-    }
-    Ok(deleted)
-}
-
-const RECYCLE_RETRIES: u32 = 3;
-const RECYCLE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
-
-pub async fn recycle_project_retrying(
-    path: &Path,
-    executor: &gpui::BackgroundExecutor,
-) -> Result<Option<Deleted>, String> {
-    recycle_retrying(&[], path, executor).await
-}
-
-pub async fn recycle_anywhere_retrying(
-    path: &Path,
-    executor: &gpui::BackgroundExecutor,
-) -> Result<Option<Deleted>, String> {
-    let beside: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().collect();
-    recycle_retrying(&beside, path, executor).await
-}
-
-async fn recycle_retrying(
-    extra_dirs: &[PathBuf],
-    path: &Path,
-    executor: &gpui::BackgroundExecutor,
-) -> Result<Option<Deleted>, String> {
-    let mut attempt = 0;
-    loop {
-        match recycle_project_also_from(extra_dirs, path) {
-            Err(_) if attempt < RECYCLE_RETRIES => {
-                attempt += 1;
-                executor.timer(RECYCLE_RETRY_DELAY).await;
-            }
-            result => return result,
-        }
-    }
-}
-
 /// `delete_recording_directory` against the real library.
 ///
 /// The Tauri command also emits `RecordingDeleted`, which the page listens for
 /// to refetch; here the caller refreshes its own list instead.
 pub fn delete_recording_directory(path: &Path) -> Result<(), String> {
-    if instant_file::is_loose(path) {
-        return instant_file::delete_files(path);
-    }
-    delete_recording_directory_in(&known_recordings_dirs(), path)
+    Item::at(path).delete_for_good()
 }
 
 pub(crate) async fn delete_recording(project: PathBuf) -> Result<(), String> {
@@ -1390,13 +1320,6 @@ pub fn open_recording_folder(path: &Path, mode: RecordingMode, cx: &App) {
     } else {
         reveal_path(path, cx);
     }
-}
-
-pub fn instant_output_path(project: &Path) -> PathBuf {
-    if instant_file::is_loose(project) {
-        return project.to_path_buf();
-    }
-    project.join("content").join("output.mp4")
 }
 
 pub fn row_id(project: &Path) -> ElementId {
@@ -2518,6 +2441,10 @@ mod tests {
         );
     }
 
+    pub(super) fn storage_in(dir: &Path) -> Storage {
+        Storage::new(dir.to_path_buf(), StorageSettings::default())
+    }
+
     struct ExportLibrary {
         dir: tempfile::TempDir,
         recordings: PathBuf,
@@ -2567,6 +2494,14 @@ mod tests {
                 },
             )
             .unwrap();
+        }
+
+        fn rename_export(&self, path: &Path, name: &str) -> Result<PathBuf, String> {
+            Item {
+                path: path.to_path_buf(),
+                form: Form::Export,
+            }
+            .rename_in(&storage_in(self.dir.path()), name)
         }
 
         fn scan(&self) -> Vec<view::Entry> {
@@ -2733,8 +2668,7 @@ mod tests {
         let elsewhere = library.file("Desktop/Share.mp4", b"shared");
         library.record(&elsewhere, "mp4");
 
-        let renamed =
-            exports::rename(&elsewhere, "Launch: v2", &[library.recordings.clone()]).unwrap();
+        let renamed = library.rename_export(&elsewhere, "Launch: v2").unwrap();
 
         assert_eq!(renamed, library.dir.path().join("Desktop/Launch v2.mp4"));
         assert!(!elsewhere.exists());
@@ -2748,11 +2682,11 @@ mod tests {
         assert_eq!(listed.len(), 2);
 
         let neighbour = library.file("Desktop/Taken.mp4", b"other");
-        let taken = exports::rename(&renamed, "Taken", &[library.recordings.clone()]);
+        let taken = library.rename_export(&renamed, "Taken");
         assert!(taken.is_err());
         assert_eq!(std::fs::read(&neighbour).unwrap(), b"other");
         assert!(renamed.is_file());
-        let blank = exports::rename(&renamed, "  ", &[library.recordings.clone()]);
+        let blank = library.rename_export(&renamed, "  ");
         assert!(blank.is_err());
     }
 
@@ -3102,7 +3036,7 @@ mod tests {
     /// `filetime` is not a dependency here, so the sort key -- the directory's
     /// own creation time -- is separated by creating the fixtures in order
     /// with a gap between them.
-    fn write_studio_bundle(dir: &Path, name: &str, segments: usize) -> PathBuf {
+    pub(super) fn write_studio_bundle(dir: &Path, name: &str, segments: usize) -> PathBuf {
         let bundle = dir.join(format!("{name}.ever"));
         std::fs::create_dir_all(&bundle).unwrap();
         let segments: Vec<String> = (0..segments)

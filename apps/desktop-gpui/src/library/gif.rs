@@ -59,13 +59,8 @@ pub fn save_as_gif(
         quality,
         progress,
     )?;
-    if !super::instant_file::is_loose(project) {
-        super::record_export(
-            project,
-            &super::export_record(output.clone(), "gif", None),
-            false,
-        );
-    }
+    super::Item::at(project)
+        .record_export(&super::export_record(output.clone(), "gif", None), false);
     Ok(output)
 }
 

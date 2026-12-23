@@ -152,7 +152,11 @@ async fn run(id: u64, request: AppRequest, cx: &mut AsyncApp) -> Outcome {
             let executor = cx.background_executor().clone();
             let deleting = executor.clone();
             executor
-                .spawn(async move { library::recycle_anywhere_retrying(&project, &deleting).await })
+                .spawn(async move {
+                    library::Item::at(&project)
+                        .recycle_from_anywhere(&deleting)
+                        .await
+                })
                 .await
                 .map(|_| Finished::default())
                 .map_err(|error| refuse(JobCode::InUse, error))
@@ -179,7 +183,7 @@ async fn run(id: u64, request: AppRequest, cx: &mut AsyncApp) -> Outcome {
             tracing::info!("the command line asked for captions");
             ready_to_change(&project, cx)?;
             refuse_open_in_editor(&project, cx)?;
-            if library::instant_file::is_loose(&project) {
+            if library::is_video_file(&project) {
                 return Err(failed(
                     "This is a video file. Run `frameever recordings import` on it, then create captions for the project",
                 ));
@@ -257,17 +261,14 @@ fn is_recording(path: &Path) -> bool {
         && if path.is_dir() {
             path.join(META).is_file()
         } else {
-            library::instant_file::is_loose(&path)
+            library::is_video_file(&path)
         }
 }
 
 fn rename(project: &Path, name: &str) -> Outcome {
-    let path = if library::instant_file::is_loose(project) {
-        library::instant_file::rename(project, name, &library::storage().library_file())
-    } else {
-        library::rename_project(project, name).map(|_| project.to_path_buf())
-    }
-    .map_err(|error| refuse(JobCode::InUse, error))?;
+    let path = library::Item::at(project)
+        .rename(name)
+        .map_err(|error| refuse(JobCode::InUse, error))?;
     Ok(Finished {
         path: Some(path),
         captions: None,

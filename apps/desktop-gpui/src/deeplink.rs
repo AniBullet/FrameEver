@@ -519,7 +519,7 @@ impl DeepLinkAction {
                     return Ok(());
                 }
 
-                if library::instant_file::is_loose(&project_path) {
+                if library::is_video_file(&project_path) {
                     if project_path.is_file() {
                         library::open_with_system(&project_path, cx);
                         app_windows::hide_main_window(cx);

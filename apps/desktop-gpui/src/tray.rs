@@ -264,7 +264,7 @@ pub fn cover_crop_geometry(orig_w: u32, orig_h: u32, size: u32) -> (u32, u32, u3
 fn load_thumbnail_png(path: &Path) -> Option<Vec<u8>> {
     use image::{GenericImageView, ImageEncoder, RgbaImage, imageops::FilterType};
 
-    let cached = (library::instant_file::is_loose(path) || !source_may_have_alpha(path))
+    let cached = (library::is_video_file(path) || !source_may_have_alpha(path))
         .then(|| library::thumbnail_rgba(path))
         .flatten();
     let img = match cached {
@@ -652,7 +652,7 @@ fn open_previous_item(path: PathBuf, cx: &mut App) {
         return;
     }
 
-    if library::instant_file::is_loose(&path) {
+    if library::is_video_file(&path) {
         if path.is_file() {
             open_with_finder(&path.to_string_lossy());
         }

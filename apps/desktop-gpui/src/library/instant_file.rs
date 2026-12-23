@@ -8,14 +8,10 @@ use frameever_export::loose::Probe;
 use frameever_utils::instant_file::{self as file, compressed_sibling};
 
 use super::{
-    Deleted, MediaKind, Version, VideoVersions, folders, media_duration, media_sort_time_millis,
-    player, recycle, source_version,
+    Deleted, MediaKind, Version, VideoVersions, media_duration, media_sort_time_millis, player,
+    recycle, source_version,
     view::{Compression, Entry},
 };
-
-pub fn is_loose(path: &Path) -> bool {
-    file::has_video_extension(path)
-}
 
 pub fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -104,39 +100,40 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
         .collect()
 }
 
-pub fn rename(path: &Path, name: &str, library_file: &Path) -> Result<PathBuf, String> {
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     let name = sanitize_filename::sanitize(name.trim());
     let name = name.trim();
     if name.is_empty() {
         return Err("a recording needs a name".to_string());
     }
     let copy = compressed_sibling(path);
-    let renamed = player::retry_while_in_use(&[path, &copy], || file::rename(path, name))
-        .map_err(|error| error.to_string())?;
-    if renamed != path {
-        let (from, to) = (key(path), key(&renamed));
-        if let Err(error) = folders::update(library_file, |library| library.retarget(&from, &to)) {
-            tracing::warn!(
-                ?error,
-                "Could not move the pins and folders to the new name"
-            );
-        }
-    }
-    Ok(renamed)
+    player::retry_while_in_use(&[path, &copy], || file::rename(path, name))
+        .map_err(|error| error.to_string())
 }
 
-pub fn recycle_files(path: &Path) -> Result<Deleted, String> {
+pub fn recycle_files(path: &Path) -> Result<Option<Deleted>, String> {
     player::release(path);
     let copy = compressed_sibling(path);
     player::release(&copy);
     let mut files = Vec::new();
     for candidate in [copy, path.to_path_buf()] {
         if candidate.is_file() {
-            recycle::recycle(&candidate)?;
+            if let Err(error) = recycle::recycle(&candidate) {
+                put_back(files);
+                return Err(error);
+            }
             files.push(candidate);
         }
     }
-    Ok(Deleted::Files(files))
+    Ok((!files.is_empty()).then_some(Deleted::Files(files)))
+}
+
+fn put_back(files: Vec<PathBuf>) {
+    if !files.is_empty()
+        && let Err(error) = recycle::undo(&[Deleted::Files(files)])
+    {
+        tracing::warn!(%error, "could not bring back half of a deleted pair");
+    }
 }
 
 pub fn delete_files(path: &Path) -> Result<(), String> {
@@ -276,41 +273,15 @@ mod tests {
     }
 
     #[test]
-    fn renaming_moves_the_pins_and_folders_to_the_new_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "Old.mp4", b"video");
-        write(dir.path(), "Old_compressed.mp4", b"v");
-        let library = dir.path().join("library.json");
-        let old_key = key(&path);
-        folders::update(&library, |file| {
-            file.toggle_pins(std::slice::from_ref(&old_key));
-            file.new_folder("Launch", std::slice::from_ref(&old_key));
-        })
-        .unwrap();
-
-        let renamed = rename(&path, "New: take", &library).unwrap();
-
-        let new_key = key(&renamed);
-        let file = folders::load(&library).file;
-        assert!(file.is_pinned(&new_key));
-        assert!(!file.is_pinned(&old_key));
-        assert_eq!(file.folders[0].members, [new_key]);
-        assert!(renamed.is_file());
-        assert!(compressed_sibling(&renamed).is_file());
-    }
-
-    #[test]
     fn a_name_that_is_taken_or_blank_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "Old.mp4", b"video");
         write(dir.path(), "Taken.mp4", b"other");
-        let library = dir.path().join("library.json");
 
-        assert!(rename(&path, "Taken", &library).is_err());
-        assert!(rename(&path, "  ", &library).is_err());
+        assert!(rename(&path, "Taken").is_err());
+        assert!(rename(&path, "  ").is_err());
 
         assert!(path.is_file());
-        assert!(!library.exists());
     }
     fn write_h264(path: &Path) {
         use frameever_enc_ffmpeg::{h264::H264Encoder, mp4::MP4File};
@@ -407,7 +378,7 @@ mod tests {
         let path = write(&root, "Demo.mp4", b"video");
         let copy = write(&root, "Demo_compressed.mp4", b"small");
 
-        let deleted = recycle_files(&path).unwrap();
+        let deleted = recycle_files(&path).unwrap().unwrap();
         assert!(!path.exists() && !copy.exists());
 
         recycle::undo(&[deleted]).unwrap();
@@ -437,7 +408,6 @@ mod tests {
         let root = dunce::simplified(&dir.path().canonicalize().unwrap()).to_path_buf();
         let path = root.join("Demo.mp4");
         write_h264(&path);
-        let library_file = root.join("library.json");
         let shown = entry(path.clone());
         let (player, events) = player::Player::open(
             &path,
@@ -466,7 +436,7 @@ mod tests {
             }
         }
 
-        let renamed = rename(&path, "Renamed", &library_file).unwrap();
+        let renamed = rename(&path, "Renamed").unwrap();
 
         assert_eq!(renamed, root.join("Renamed.mp4"));
         assert!(renamed.is_file() && !path.exists());
@@ -491,7 +461,7 @@ mod tests {
             drop(reader);
         });
 
-        let renamed = rename(&path, "Renamed", &root.join("library.json")).unwrap();
+        let renamed = rename(&path, "Renamed").unwrap();
 
         letting_go.join().unwrap();
         assert_eq!(renamed, root.join("Renamed.mp4"));

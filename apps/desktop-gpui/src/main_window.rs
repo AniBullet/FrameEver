@@ -1789,7 +1789,7 @@ impl MainWindow {
                         cx.defer(app_windows::refresh_library_everywhere);
                         this.scan_incomplete_recordings(window, cx, std::time::Duration::ZERO);
                         if recover {
-                            if library::instant_file::is_loose(&project_path) {
+                            if library::is_video_file(&project_path) {
                                 library::reveal_path(&project_path, cx);
                             } else if project_path.join("content/output.mp4").is_file() {
                                 library::reveal_path(&project_path.join("content/output.mp4"), cx);

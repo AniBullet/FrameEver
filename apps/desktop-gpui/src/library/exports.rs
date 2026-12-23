@@ -88,7 +88,7 @@ fn entry(path: PathBuf) -> Entry {
     }
 }
 
-pub fn rename(path: &Path, name: &str, project_dirs: &[PathBuf]) -> Result<PathBuf, String> {
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     let name = sanitize_filename::sanitize(name.trim());
     if name.trim().is_empty() {
         return Err("an export needs a name".to_string());
@@ -106,11 +106,6 @@ pub fn rename(path: &Path, name: &str, project_dirs: &[PathBuf]) -> Result<PathB
     }
     super::player::retry_while_in_use(&[path], || std::fs::rename(path, &renamed))
         .map_err(|error| error.to_string())?;
-    for project in super::project_paths_in(project_dirs) {
-        if let Err(error) = frameever_utils::storage::retarget_export(&project, path, &renamed) {
-            tracing::warn!(%error, project = %project.display(), "Could not update an export record");
-        }
-    }
     Ok(renamed)
 }
 
