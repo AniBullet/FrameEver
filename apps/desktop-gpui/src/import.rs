@@ -391,6 +391,37 @@ pub fn import_audio_from_path(source_path: PathBuf, cx: &mut App) {
     });
 }
 
+pub(crate) fn import_and_wait(source: &Path, percent: impl Fn(u8)) -> Result<PathBuf, String> {
+    let source = source.to_path_buf();
+    let (tx, rx) = flume::unbounded::<ImportProgress>();
+    let in_flight = InFlightImport::begin();
+    let work: Box<dyn FnOnce() + Send> = if is_supported_video_import_path(&source) {
+        Box::new(move || run_video_import(&source, None, &tx))
+    } else if is_supported_audio_import_path(&source) {
+        Box::new(move || run_audio_import(&source, &crate::recording::recordings_dir(), &tx))
+    } else if is_supported_image_import_path(&source) {
+        Box::new(move || run_image_import(&source, &tx))
+    } else {
+        return Err("FrameEver cannot import this kind of file".to_string());
+    };
+    std::thread::Builder::new()
+        .name("frameever-media-import".to_string())
+        .stack_size(crate::MEDIA_THREAD_STACK_SIZE)
+        .spawn(move || {
+            let _in_flight = in_flight;
+            work();
+        })
+        .map_err(|error| error.to_string())?;
+    while let Ok(update) = rx.recv() {
+        match update.stage {
+            ImportStage::Complete => return Ok(update.project_path),
+            ImportStage::Failed => return Err(update.message),
+            _ => percent((update.progress * 100.0) as u8),
+        }
+    }
+    Err(t!("The import stopped unexpectedly. Try importing the file again.").to_string())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AfterImport {
     Stay,

@@ -21,75 +21,135 @@ pub struct ProjectInspection {
     /// camelCase convenience fields so agents never reach into the snake_case `meta` passthrough.
     pub name: String,
     pub recording_type: &'static str,
+    duration_secs: Option<f64>,
+    clips: Vec<Clip>,
     pub meta: RecordingMeta,
     pub config: serde_json::Value,
 }
 
-const KEYBOARD_SEGMENTS_FIELD: &str = "keyboardSegments";
-const TYPED_TEXT_FIELDS: [&str; 2] = ["displayText", "keys"];
+struct Withheld {
+    pointer: &'static str,
+    fields: &'static [&'static str],
+}
 
-pub fn withhold_typed_text(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(fields) => {
-            for (name, child) in fields.iter_mut() {
-                match child {
-                    serde_json::Value::Array(segments) if name == KEYBOARD_SEGMENTS_FIELD => {
-                        for segment in segments.iter_mut().filter_map(|s| s.as_object_mut()) {
-                            for field in TYPED_TEXT_FIELDS {
-                                segment.remove(field);
-                            }
-                        }
-                    }
-                    _ => withhold_typed_text(child),
-                }
+const WITHHELD: [Withheld; 3] = [
+    Withheld {
+        pointer: "/timeline/keyboardSegments",
+        fields: &["displayText", "keys"],
+    },
+    Withheld {
+        pointer: "/timeline/captionSegments",
+        fields: &["text", "words"],
+    },
+    Withheld {
+        pointer: "/captions/segments",
+        fields: &["text", "words"],
+    },
+];
+
+fn withhold_content(config: &mut serde_json::Value) {
+    for Withheld { pointer, fields } in WITHHELD {
+        let Some(segments) = config
+            .pointer_mut(pointer)
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        for segment in segments.iter_mut().filter_map(|s| s.as_object_mut()) {
+            for field in fields {
+                segment.remove(*field);
             }
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(withhold_typed_text),
-        _ => {}
     }
 }
 
-fn config_without_typed_text(
+fn config_without_content(
     config: &frameever_project::ProjectConfiguration,
 ) -> Result<serde_json::Value, String> {
     let mut value = serde_json::to_value(config)
         .map_err(|e| format!("Failed to serialize project config: {e}"))?;
-    withhold_typed_text(&mut value);
+    withhold_content(&mut value);
     Ok(value)
 }
 
-fn keep_typed_text(
-    incoming: &mut serde_json::Value,
-    existing: &frameever_project::ProjectConfiguration,
-) {
-    let Some(segments) = incoming
-        .get_mut("timeline")
-        .and_then(|timeline| timeline.get_mut(KEYBOARD_SEGMENTS_FIELD))
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return;
-    };
-    let existing = existing
-        .timeline
-        .as_ref()
-        .map(|timeline| timeline.keyboard_segments.as_slice())
-        .unwrap_or_default();
-    for segment in segments.iter_mut().filter_map(|s| s.as_object_mut()) {
-        if segment.contains_key(TYPED_TEXT_FIELDS[0]) {
-            continue;
-        }
-        let Some(kept) = segment
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|id| existing.iter().find(|existing| existing.id == id))
-            .and_then(|kept| serde_json::to_value(kept).ok())
+fn keep_withheld_content(incoming: &mut serde_json::Value, existing: &serde_json::Value) {
+    for Withheld { pointer, fields } in WITHHELD {
+        let Some(kept) = existing
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_array)
         else {
             continue;
         };
-        for field in TYPED_TEXT_FIELDS {
-            if let Some(value) = kept.get(field) {
-                segment.insert(field.to_string(), value.clone());
+        let Some(segments) = incoming
+            .pointer_mut(pointer)
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        for (index, segment) in segments.iter_mut().enumerate() {
+            let Some(segment) = segment.as_object_mut() else {
+                continue;
+            };
+            if segment.contains_key(fields[0]) {
+                continue;
             }
+            let Some(id) = segment.get("id").cloned() else {
+                continue;
+            };
+            let same = |kept: &&serde_json::Value| kept.get("id") == Some(&id);
+            let Some(kept) = kept
+                .get(index)
+                .filter(same)
+                .or_else(|| kept.iter().find(same))
+            else {
+                continue;
+            };
+            for field in fields {
+                if let Some(value) = kept.get(field) {
+                    segment.insert((*field).to_string(), value.clone());
+                }
+            }
+        }
+    }
+}
+
+fn default_config() -> Result<frameever_project::ProjectConfiguration, String> {
+    serde_json::from_str("{}").map_err(|e| format!("Failed to build default project config: {e}"))
+}
+
+fn load_config(
+    project_path: &Path,
+) -> Result<Option<frameever_project::ProjectConfiguration>, String> {
+    match frameever_project::ProjectConfiguration::load(project_path) {
+        Ok(config) => Ok(Some(config)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Failed to load project config: {e}")),
+    }
+}
+
+fn config_with_content(project_path: &Path) -> Option<frameever_project::ProjectConfiguration> {
+    RecordingMeta::load_for_project(project_path)
+        .map(|meta| meta.project_config())
+        .ok()
+        .or_else(|| frameever_project::ProjectConfiguration::load(project_path).ok())
+}
+
+fn merge_patch(target: &mut serde_json::Value, patch: serde_json::Value) {
+    let serde_json::Value::Object(patch) = patch else {
+        *target = patch;
+        return;
+    };
+    if !target.is_object() {
+        *target = serde_json::json!({});
+    }
+    let Some(target) = target.as_object_mut() else {
+        return;
+    };
+    for (name, value) in patch {
+        if value.is_null() {
+            target.remove(&name);
+        } else {
+            merge_patch(target.entry(name).or_insert(serde_json::Value::Null), value);
         }
     }
 }
@@ -147,20 +207,25 @@ fn is_video_file(path: &Path) -> bool {
 
 pub fn config_get(project_path: PathBuf) -> Result<(), String> {
     if is_video_file(&project_path) {
-        let config: frameever_project::ProjectConfiguration = serde_json::from_str("{}")
-            .map_err(|e| format!("Failed to build default project config: {e}"))?;
-        return crate::write_json(&config_without_typed_text(&config)?);
+        return crate::write_json(&config_without_content(&default_config()?)?);
     }
     refuse_interrupted_cleanup(&project_path)?;
-    let config = match frameever_project::ProjectConfiguration::load(&project_path) {
-        Ok(config) => config,
-        // Instant and un-edited studio recordings have no project-config.json; return the
-        // effective default the editor/exporter would use rather than erroring.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::from_str("{}")
-            .map_err(|e| format!("Failed to build default project config: {e}"))?,
-        Err(e) => return Err(format!("Failed to load project config: {e}")),
+    let config = match load_config(&project_path)? {
+        Some(config) => config,
+        None => default_config()?,
     };
-    crate::write_json(&config_without_typed_text(&config)?)
+    crate::write_json(&config_without_content(&config)?)
+}
+
+pub(crate) fn open_to_edit(project_path: &Path) -> Result<Option<ProjectLock>, String> {
+    if is_video_file(project_path) {
+        return Err(
+            "An Instant recording saved as a video file has no project config to change. Run `frameever recordings import` on it to get a project to edit"
+                .to_string(),
+        );
+    }
+    crate::app::refuse_open_in_editor(project_path)?;
+    open_project(project_path, ProjectAccess::Write)
 }
 
 pub fn config_set(
@@ -168,28 +233,98 @@ pub fn config_set(
     settings_json: &str,
     format: OutputFormat,
 ) -> Result<(), String> {
-    if is_video_file(&project_path) {
-        return Err(
-            "An Instant recording saved as a video file has no project config to change"
-                .to_string(),
-        );
+    let _project = open_to_edit(&project_path)?;
+    let incoming = parse_config(settings_json)?;
+    write_config(&project_path, incoming, format)
+}
+
+pub fn config_patch(
+    project_path: PathBuf,
+    patch_json: &str,
+    format: OutputFormat,
+) -> Result<(), String> {
+    let _project = open_to_edit(&project_path)?;
+    let patch = parse_config(patch_json)?;
+    if !patch.is_object() {
+        return Err("The patch must be a JSON object".to_string());
     }
-    let _project = open_project(&project_path, ProjectAccess::Write)?;
-    let mut incoming: serde_json::Value = serde_json::from_str(settings_json)
-        .map_err(|e| format!("Invalid project config JSON: {e}"))?;
-    if let Ok(existing) = frameever_project::ProjectConfiguration::load(&project_path) {
-        keep_typed_text(&mut incoming, &existing);
+    let config = match load_config(&project_path)? {
+        Some(config) => config,
+        None => default_config()?,
+    };
+    let mut merged =
+        serde_json::to_value(&config).map_err(|e| format!("Failed to read project config: {e}"))?;
+    if patch
+        .get("timeline")
+        .is_some_and(serde_json::Value::is_object)
+        && config.timeline.is_none()
+    {
+        merged["timeline"] = serde_json::json!({ "segments": [], "zoomSegments": [] });
+    }
+    merge_patch(&mut merged, patch);
+    write_config(&project_path, merged, format)
+}
+
+fn parse_config(json: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(json).map_err(|e| format!("Invalid project config JSON: {e}"))
+}
+
+fn write_config(
+    project_path: &Path,
+    mut incoming: serde_json::Value,
+    format: OutputFormat,
+) -> Result<(), String> {
+    if let Some(existing) =
+        config_with_content(project_path).and_then(|config| serde_json::to_value(config).ok())
+    {
+        keep_withheld_content(&mut incoming, &existing);
     }
     let config: frameever_project::ProjectConfiguration = serde_json::from_value(incoming)
         .map_err(|e| format!("Invalid project config JSON: {e}"))?;
-    // write() validates internally before its atomic temp-file-then-rename.
     config
-        .write(&project_path)
+        .write(project_path)
         .map_err(|e| format!("Failed to write project config: {e}"))?;
     if let OutputFormat::Json = format {
         crate::write_json(&serde_json::json!({ "ok": true }))?;
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Clip {
+    index: usize,
+    duration_secs: f64,
+}
+
+fn recorded_clips(project_path: &Path, meta: &RecordingMeta) -> Vec<Clip> {
+    let Some(studio) = meta.studio_meta() else {
+        return Vec::new();
+    };
+    let project_path = project_path.to_path_buf();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        frameever_rendering::ProjectRecordingsMeta::new(&project_path, studio)
+    }))
+    .ok()
+    .and_then(Result::ok)
+    .map(|recordings| {
+        recordings
+            .segments
+            .iter()
+            .enumerate()
+            .map(|(index, segment)| Clip {
+                index,
+                duration_secs: segment.display.duration,
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn video_seconds(path: &Path) -> Option<f64> {
+    let input = ffmpeg::format::input(path).ok()?;
+    let seconds = input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
+    (seconds > 0.0).then_some(seconds)
 }
 
 #[derive(Serialize)]
@@ -200,6 +335,7 @@ struct VideoInspection {
     name: String,
     recording_type: &'static str,
     compressed_path: Option<PathBuf>,
+    duration_secs: Option<f64>,
 }
 
 fn inspect_video_file(path: PathBuf, format: OutputFormat) -> Result<(), String> {
@@ -215,6 +351,7 @@ fn inspect_video_file(path: PathBuf, format: OutputFormat) -> Result<(), String>
         name,
         recording_type: "instant",
         compressed_path: compressed.is_file().then_some(compressed),
+        duration_secs: video_seconds(&path),
         output_path: path.clone(),
         project_path: path,
     };
@@ -264,7 +401,15 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
     let meta = RecordingMeta::load_for_project(&project_path)
         .map_err(|e| format!("Failed to load recording meta: {e}"))?;
     let output_path = meta.output_path();
-    let config = config_without_typed_text(&meta.project_config())?;
+    let config = meta.project_config();
+    let clips = recorded_clips(&project_path, &meta);
+    let duration_secs = config
+        .timeline
+        .as_ref()
+        .map(|timeline| timeline.duration())
+        .or_else(|| (!clips.is_empty()).then(|| clips.iter().map(|clip| clip.duration_secs).sum()))
+        .or_else(|| video_seconds(&output_path));
+    let config = config_without_content(&config)?;
 
     match format {
         OutputFormat::Text => {
@@ -272,6 +417,9 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
             println!("name: {}", meta.pretty_name);
             println!("type: {}", recording_type(&meta));
             println!("output: {}", output_path.display());
+            if let Some(seconds) = duration_secs {
+                println!("duration: {seconds:.1}s");
+            }
             Ok(())
         }
         OutputFormat::Json => write_json(&ProjectInspection {
@@ -279,6 +427,8 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
             output_path,
             name: meta.pretty_name.clone(),
             recording_type: recording_type(&meta),
+            duration_secs,
+            clips,
             meta,
             config,
         }),

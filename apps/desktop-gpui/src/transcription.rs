@@ -183,6 +183,10 @@ const PARAKEET_LANGUAGES: [&str; 25] = [
     "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk",
 ];
 
+pub(crate) fn parakeet_hears(language: &str) -> bool {
+    PARAKEET_LANGUAGES.contains(&language)
+}
+
 const WHISPER_MODELS_LARGEST_FIRST: [&str; 2] = ["medium", "small"];
 
 const PARAKEET_UNSUPPORTED_LANGUAGE: &str = "Parakeet cannot transcribe language";
@@ -239,7 +243,7 @@ pub fn model_path(model: &str) -> PathBuf {
 
 /// `check_model_exists` / `check_parakeet_model_exists`
 /// (`captions.rs:2223-2226,2579-2597`).
-fn model_files_present(model: &str) -> bool {
+pub(crate) fn model_files_present(model: &str) -> bool {
     let path = model_path(model);
     if !is_parakeet_model(model) {
         return path.exists();
@@ -347,6 +351,22 @@ pub fn download_active() -> bool {
         .download
         .as_ref()
         .is_some_and(|download| download.state == DownloadState::Downloading)
+}
+
+pub(crate) fn download_progress() -> Option<(u8, String)> {
+    hub()
+        .download
+        .as_ref()
+        .filter(|download| download.state == DownloadState::Downloading)
+        .map(|download| (download.progress as u8, download.message.clone()))
+}
+
+pub(crate) fn download_failure() -> Option<String> {
+    hub()
+        .download
+        .as_ref()
+        .filter(|download| download.state == DownloadState::Failed)
+        .map(|download| download.message.clone())
 }
 
 pub fn work_in_flight() -> bool {

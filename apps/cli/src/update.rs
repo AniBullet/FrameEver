@@ -1,6 +1,5 @@
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -12,12 +11,6 @@ use crate::{OutputFormat, resolve_format, write_json_line};
 
 const POLL: Duration = Duration::from_millis(400);
 const PERCENT_STEP: u8 = 10;
-const QUIET_LAUNCH: &str = "--launched-at-login";
-#[cfg(windows)]
-const APP_BINARY: &str = concat!(frameever_utils::app_name!(), ".exe");
-#[cfg(not(windows))]
-const APP_BINARY: &str = frameever_utils::app_name!();
-
 #[derive(Args)]
 pub struct Update {
     #[arg(
@@ -111,30 +104,12 @@ impl App for Desktop {
     }
 
     fn start(&mut self) -> Result<(), String> {
-        let app = std::env::current_exe()
-            .and_then(std::fs::canonicalize)
-            .ok()
-            .and_then(|exe| app_beside(&exe))
-            .ok_or("FrameEver is not running and was not found next to this command. Open FrameEver, then try again")?;
-        crate::detached::spawn(
-            Command::new(&app)
-                .arg(QUIET_LAUNCH)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .map(|_| ())
-        .map_err(|error| format!("Could not start FrameEver: {error}"))
+        crate::app::start()
     }
 
     fn command_line_work(&mut self) -> bool {
         std::env::current_exe().is_ok_and(|exe| another_process_runs(&exe))
     }
-}
-
-fn app_beside(exe: &Path) -> Option<PathBuf> {
-    let app = std::fs::canonicalize(exe.with_file_name(APP_BINARY)).ok()?;
-    (app.is_file() && app != exe).then_some(app)
 }
 
 fn another_process_runs(exe: &Path) -> bool {
@@ -467,16 +442,6 @@ mod tests {
         assert!(app.asked.contains(&UpdateRequest::Download));
         assert!(app.asked.contains(&UpdateRequest::Install));
         assert_eq!(app.starts, 0);
-    }
-
-    #[test]
-    fn the_command_never_mistakes_itself_for_the_app() {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
-        let same_name = dir.join(APP_BINARY);
-        std::fs::write(&same_name, b"").unwrap();
-        assert_eq!(app_beside(&same_name), None);
-        assert_eq!(app_beside(&dir.join("frameever-cli")), Some(same_name));
     }
 
     #[test]

@@ -26,6 +26,8 @@ enum ForwardedRequest {
     Control(crate::instance_control::Control),
     #[cfg(any(windows, target_os = "macos"))]
     Update(frameever_utils::update_request::UpdateRequest),
+    #[cfg(any(windows, target_os = "macos"))]
+    App(frameever_utils::app_request::AppRequest),
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -752,6 +754,14 @@ fn start_deep_link_forwarding(path: &Path) -> std::io::Result<()> {
                                     }
                                 }
                             }
+                            Ok(ForwardedRequest::App(request)) => {
+                                let report = crate::agent_requests::answer(request);
+                                let result = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)))
+                                    .and_then(|()| Ok(serde_json::to_writer(&mut stream, &report)?));
+                                if let Err(error) = result {
+                                    tracing::warn!(%error, "could not answer the command line");
+                                }
+                            }
                             Err(error) => {
                                 tracing::warn!(%error, "rejected a forwarded FrameEver deep link");
                             }
@@ -931,6 +941,10 @@ fn read_forwarded_request(
     #[cfg(any(windows, target_os = "macos"))]
     if let Some(request) = frameever_utils::update_request::UpdateRequest::from_code(size) {
         return Ok(ForwardedRequest::Update(request));
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if size == frameever_utils::app_request::CODE {
+        return frameever_utils::app_request::read(reader).map(ForwardedRequest::App);
     }
     let size = size as usize;
     #[cfg(any(windows, target_os = "macos"))]
@@ -1140,7 +1154,8 @@ mod tests {
             #[cfg(any(windows, target_os = "macos"))]
             ForwardedRequest::Reopen
             | ForwardedRequest::Control(_)
-            | ForwardedRequest::Update(_) => {
+            | ForwardedRequest::Update(_)
+            | ForwardedRequest::App(_) => {
                 panic!("A project action must remain a deep link")
             }
         };
@@ -1268,6 +1283,31 @@ mod tests {
             Path::new(crate::instance_control::PIDFILE_NAME)
                 .with_extension(crate::instance_control::ENDPOINT_EXTENSION),
             Path::new(ENDPOINT_FILE_NAME)
+        );
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_command_line_asks_for_library_changes_only_with_the_owner_secret() {
+        use frameever_utils::app_request::{AppRequest, CODE};
+        let secret = 0x0123_4567_89ab_cdef_u64;
+        let request = AppRequest::Delete {
+            project: "C:\\录制\\a.ever".into(),
+        };
+        let body = serde_json::to_vec(&request).unwrap();
+        let mut payload = secret.to_be_bytes().to_vec();
+        payload.extend_from_slice(&CODE.to_be_bytes());
+        payload.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        payload.extend_from_slice(&body);
+        assert_eq!(
+            read_forwarded_request(&mut payload.as_slice(), secret).unwrap(),
+            ForwardedRequest::App(request)
+        );
+        assert_eq!(
+            read_forwarded_request(&mut payload.as_slice(), secret + 1)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
         );
     }
 

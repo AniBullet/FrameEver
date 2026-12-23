@@ -319,6 +319,9 @@ const STUDIO_FINISH_WAIT: Duration = Duration::from_secs(120);
 
 const RECORD_STOP_WAIT: Duration = STUDIO_FINISH_WAIT.saturating_add(Duration::from_secs(60));
 
+const PAUSE_POLL: Duration = Duration::from_millis(150);
+const PAUSE_WAIT: Duration = Duration::from_secs(20);
+
 const RECORD_STOP_SAVING_WAIT: Duration = studio_recording::STUDIO_SAVE_CEILING;
 
 #[cfg(windows)]
@@ -652,24 +655,32 @@ async fn run_foreground(params: RecordParams, format: OutputFormat) -> Result<()
     let storage = watch_storage(path.clone(), params.recording_mode(), |low, storage| {
         let _ = emit_record_event(format, &storage_event(low, storage));
     });
-    let (completed, stop_reason) =
-        match finalize(actor, params.duration, interactive, None, storage, |_| {}).await {
-            Ok(finalized) => finalized,
-            Err(error) => {
-                let path =
-                    salvage_after_capture_failure(params.recording_mode(), path, error).await?;
-                emit_record_event(
-                    format,
-                    &RecordEvent::Stopped {
-                        path: &path.display().to_string(),
-                        recording_meta_exists: path.join("recording-meta.json").exists(),
-                        screen_frames: None,
-                        reason: Some(StopReason::CaptureFailed),
-                    },
-                )?;
-                return Err(early_stop_message(StopReason::CaptureFailed, &path));
-            }
-        };
+    let (completed, stop_reason) = match finalize(
+        actor,
+        params.duration,
+        interactive,
+        None,
+        None,
+        storage,
+        |_| {},
+    )
+    .await
+    {
+        Ok(finalized) => finalized,
+        Err(error) => {
+            let path = salvage_after_capture_failure(params.recording_mode(), path, error).await?;
+            emit_record_event(
+                format,
+                &RecordEvent::Stopped {
+                    path: &path.display().to_string(),
+                    recording_meta_exists: path.join("recording-meta.json").exists(),
+                    screen_frames: None,
+                    reason: Some(StopReason::CaptureFailed),
+                },
+            )?;
+            return Err(early_stop_message(StopReason::CaptureFailed, &path));
+        }
+    };
     crate::automation::run_recording_finished(
         completed.project_path(),
         automation_mode(params.recording_mode()),
@@ -781,12 +792,12 @@ async fn wait_for_session_ready(
                             .error
                             .unwrap_or_else(|| "recording worker failed to start".to_string()));
                     }
-                    SessionStatus::Recording | SessionStatus::Saving
+                    SessionStatus::Recording | SessionStatus::Paused | SessionStatus::Saving
                         if session.worker_running() =>
                     {
                         return Ok(session);
                     }
-                    SessionStatus::Recording | SessionStatus::Saving => {}
+                    SessionStatus::Recording | SessionStatus::Paused | SessionStatus::Saving => {}
                 }
             }
             let log = session::log_file(recording_id)
@@ -799,7 +810,10 @@ async fn wait_for_session_ready(
 
         if let Ok(session) = session::read_session(recording_id) {
             match session.status {
-                SessionStatus::Recording | SessionStatus::Saving | SessionStatus::Stopped => {
+                SessionStatus::Recording
+                | SessionStatus::Paused
+                | SessionStatus::Saving
+                | SessionStatus::Stopped => {
                     return Ok(session);
                 }
                 SessionStatus::Error => {
@@ -882,16 +896,39 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
     session::write_session(&recording_session(false))?;
 
     let stop_path = session::stop_file(recording_id)?;
-    let storage = watch_storage(path.clone(), params.recording_mode(), |low, _| {
-        if let Err(error) = session::write_session(&recording_session(low)) {
-            tracing::warn!(%error, "Could not record the storage warning in the session");
+    let pause_path = session::pause_file(recording_id)?;
+    let storage_low = AtomicBool::new(false);
+    let paused = AtomicBool::new(false);
+    let publish = || {
+        let current = Session {
+            status: if paused.load(Ordering::SeqCst) {
+                SessionStatus::Paused
+            } else {
+                SessionStatus::Recording
+            },
+            ..recording_session(storage_low.load(Ordering::SeqCst))
+        };
+        if let Err(error) = session::write_session(&current) {
+            tracing::warn!(%error, "Could not record the state of the recording in the session");
         }
+    };
+    let on_pause = |now_paused: bool| {
+        paused.store(now_paused, Ordering::SeqCst);
+        publish();
+    };
+    let storage = watch_storage(path.clone(), params.recording_mode(), |low, _| {
+        storage_low.store(low, Ordering::SeqCst);
+        publish();
     });
     let finalized = finalize(
         actor,
         params.duration,
         false,
         Some(&stop_path),
+        Some(PauseSwitch {
+            file: &pause_path,
+            changed: &on_pause,
+        }),
         storage,
         |stop_reason: Option<StopReason>| {
             let saving = Session {
@@ -943,6 +980,84 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
     })
 }
 
+#[derive(Args)]
+pub struct RecordPauseArgs {
+    #[arg(
+        long,
+        help = "recordingId returned by `frameever record start --detach`; may be left out while only one recording runs"
+    )]
+    id: Option<String>,
+    #[arg(
+        long,
+        help = "The '.ever' project path of the recording (alternative to --id)"
+    )]
+    path: Option<PathBuf>,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+impl RecordPauseArgs {
+    pub async fn run(self, pause: bool, json: bool) -> Result<(), String> {
+        let format = resolve_format(json, self.format);
+        let result = self.switch(pause, format).await;
+        if let Err(error) = &result
+            && format == OutputFormat::Json
+        {
+            let _ = write_json_line(&RecordEvent::Error { error, code: None });
+        }
+        result
+    }
+
+    async fn switch(self, pause: bool, format: OutputFormat) -> Result<(), String> {
+        let session = resolve_session(self.id.as_deref(), self.path.as_deref())?;
+        let id = session.recording_id;
+        session::request_pause(&id, pause)?;
+        let deadline = Instant::now() + PAUSE_WAIT;
+        loop {
+            let current = session::read_session(&id)?;
+            match current.status {
+                SessionStatus::Recording | SessionStatus::Paused if !current.worker_running() => {
+                    return Err("the recording process is not running".to_string());
+                }
+                SessionStatus::Paused | SessionStatus::Recording => {
+                    if (current.status == SessionStatus::Paused) == pause {
+                        let path = current.path.display().to_string();
+                        return emit_record_event(
+                            format,
+                            &if pause {
+                                RecordEvent::Paused {
+                                    recording_id: &id,
+                                    path: &path,
+                                }
+                            } else {
+                                RecordEvent::Resumed {
+                                    recording_id: &id,
+                                    path: &path,
+                                }
+                            },
+                        );
+                    }
+                }
+                SessionStatus::Saving | SessionStatus::Stopped | SessionStatus::Error => {
+                    return Err(format!("recording '{id}' has already ended"));
+                }
+            }
+            let action = if pause { "pause" } else { "resume" };
+            if session::pause_requested(&id)? != pause {
+                return Err(format!(
+                    "the recorder could not {action}; the recording is unchanged"
+                ));
+            }
+            if Instant::now() > deadline {
+                return Err(format!(
+                    "timed out waiting for recording '{id}' to {action}"
+                ));
+            }
+            tokio::time::sleep(PAUSE_POLL).await;
+        }
+    }
+}
+
 impl RecordStopArgs {
     pub async fn run(self, json: bool) -> Result<(), String> {
         let format = resolve_format(json, self.format);
@@ -987,7 +1102,7 @@ impl RecordStopArgs {
                     }
                     return Err(error);
                 }
-                SessionStatus::Recording | SessionStatus::Saving => {}
+                SessionStatus::Recording | SessionStatus::Paused | SessionStatus::Saving => {}
             }
 
             if !current.worker_running() {
@@ -1220,6 +1335,7 @@ pub fn status(format: OutputFormat) -> Result<(), String> {
             for row in &rows {
                 let status = match row.status {
                     SessionStatus::Recording => "recording",
+                    SessionStatus::Paused => "paused",
                     SessionStatus::Saving => "saving",
                     SessionStatus::Stopped => "stopped",
                     SessionStatus::Error => "error",
@@ -1281,6 +1397,16 @@ impl ActorHandle {
             Self::Studio(actor) => actor.done_fut(),
             Self::Instant { actor, .. } => actor.done_fut(),
         }
+    }
+
+    async fn set_paused(&self, paused: bool) -> Result<(), String> {
+        match (self, paused) {
+            (Self::Studio(actor), true) => actor.pause().await,
+            (Self::Studio(actor), false) => actor.resume().await,
+            (Self::Instant { actor, .. }, true) => actor.pause().await,
+            (Self::Instant { actor, .. }, false) => actor.resume().await,
+        }
+        .map_err(|error| format!("{error:#}"))
     }
 
     async fn stop(&self) -> Result<CompletedRecording, String> {
@@ -1598,9 +1724,11 @@ async fn finalize(
     duration: Option<f64>,
     interactive: bool,
     stop_file: Option<&Path>,
+    pause: Option<PauseSwitch<'_>>,
     storage: impl Future<Output = ()>,
     saving: impl FnOnce(Option<StopReason>),
 ) -> Result<(CompletedRecording, Option<StopReason>), String> {
+    let (paused, pause_state) = tokio::sync::watch::channel(false);
     let outcome = std::panic::AssertUnwindSafe(async {
         finalize_after_stop_trigger(
             actor.done_fut().map(|result| match result {
@@ -1610,11 +1738,12 @@ async fn finalize(
             async {
                 tokio::select! {
                     biased;
-                    _ = wait_for_stop(duration, interactive, stop_file) => None,
+                    _ = wait_for_stop(duration, interactive, stop_file, pause_state) => None,
                     _ = storage => {
                         note_early_stop(StopReason::LowStorage);
                         Some(StopReason::LowStorage)
                     }
+                    _ = follow_pauses(pause, &paused, async |pause| actor.set_paused(pause).await) => None,
                 }
             },
             saving,
@@ -1895,14 +2024,19 @@ fn resolve_target(params: &RecordParams) -> Result<ScreenCaptureTarget, String> 
 /// Block until the recording should stop: the duration elapses, the user presses Enter (interactive
 /// only), the process receives SIGINT/SIGTERM, or a detached worker's stop file appears. Every branch
 /// resolves so the caller can finalize the recording gracefully instead of being killed mid-write.
-async fn wait_for_stop(duration: Option<f64>, interactive: bool, stop_file: Option<&Path>) {
+async fn wait_for_stop(
+    duration: Option<f64>,
+    interactive: bool,
+    stop_file: Option<&Path>,
+    paused: tokio::sync::watch::Receiver<bool>,
+) {
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
     tokio::select! {
         _ = async {
             match duration {
-                Some(d) => tokio::time::sleep(Duration::from_secs_f64(d)).await,
+                Some(d) => recorded_for(Duration::from_secs_f64(d), paused).await,
                 None => std::future::pending::<()>().await,
             }
         } => {}
@@ -1935,6 +2069,59 @@ async fn wait_for_stop(duration: Option<f64>, interactive: bool, stop_file: Opti
                 None => std::future::pending::<()>().await,
             }
         } => {}
+    }
+}
+
+async fn recorded_for(total: Duration, mut paused: tokio::sync::watch::Receiver<bool>) {
+    let mut left = total;
+    while paused.wait_for(|paused| !paused).await.is_ok() {
+        let running = tokio::time::Instant::now();
+        tokio::select! {
+            _ = tokio::time::sleep(left) => return,
+            changed = paused.wait_for(|paused| *paused) => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+        left = left.saturating_sub(running.elapsed());
+    }
+    tokio::time::sleep(left).await;
+}
+
+struct PauseSwitch<'a> {
+    file: &'a Path,
+    changed: &'a (dyn Fn(bool) + Sync),
+}
+
+async fn follow_pauses(
+    switch: Option<PauseSwitch<'_>>,
+    paused: &tokio::sync::watch::Sender<bool>,
+    set_paused: impl AsyncFn(bool) -> Result<(), String>,
+) {
+    let Some(switch) = switch else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(PAUSE_POLL).await;
+        let wanted = switch.file.exists();
+        if wanted == *paused.borrow() {
+            continue;
+        }
+        match set_paused(wanted).await {
+            Ok(()) => {
+                paused.send_replace(wanted);
+                (switch.changed)(wanted);
+            }
+            Err(error) => {
+                tracing::warn!(%error, wanted, "Could not pause or resume the recording");
+                let _ = if wanted {
+                    std::fs::remove_file(switch.file)
+                } else {
+                    std::fs::write(switch.file, b"")
+                };
+            }
+        }
     }
 }
 
@@ -1971,6 +2158,14 @@ enum RecordEvent<'a> {
         pid: u32,
         path: &'a str,
     },
+    Paused {
+        recording_id: &'a str,
+        path: &'a str,
+    },
+    Resumed {
+        recording_id: &'a str,
+        path: &'a str,
+    },
     Stopped {
         path: &'a str,
         recording_meta_exists: bool,
@@ -2001,6 +2196,12 @@ fn emit_record_event(format: OutputFormat, event: &RecordEvent<'_>) -> Result<()
                     pid,
                     path,
                 } => println!("Recording started: {path} (id {recording_id}, pid {pid})"),
+                RecordEvent::Paused { recording_id, path } => {
+                    println!("Recording paused: {path} (id {recording_id})");
+                }
+                RecordEvent::Resumed { recording_id, path } => {
+                    println!("Recording resumed: {path} (id {recording_id})");
+                }
                 RecordEvent::Stopped {
                     path,
                     recording_meta_exists,
@@ -3419,5 +3620,62 @@ mod tests {
 
         assert_eq!(publish_workspace(&workspace), None);
         assert!(workspace.exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn time_spent_paused_does_not_count_towards_the_duration() {
+        let (paused, state) = tokio::sync::watch::channel(false);
+        let began = tokio::time::Instant::now();
+        let wait = tokio::spawn(super::recorded_for(Duration::from_secs(10), state));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        paused.send_replace(true);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(!wait.is_finished());
+        paused.send_replace(false);
+        wait.await.unwrap();
+        assert_eq!(began.elapsed().as_secs(), 70);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_file_pauses_and_a_refused_switch_is_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("take.pause");
+        let (paused, state) = tokio::sync::watch::channel(false);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let refuse = std::sync::atomic::AtomicBool::new(false);
+        let changed = |now: bool| seen.lock().unwrap().push(now);
+        let follow = super::follow_pauses(
+            Some(super::PauseSwitch {
+                file: &file,
+                changed: &changed,
+            }),
+            &paused,
+            async |_| {
+                if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err("no".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let steps = async {
+            std::fs::write(&file, b"").unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(*state.borrow());
+            refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::fs::remove_file(&file).unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(*state.borrow());
+            assert!(file.exists());
+            refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+            std::fs::remove_file(&file).unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!*state.borrow());
+        };
+        tokio::select! {
+            _ = follow => unreachable!(),
+            _ = steps => {}
+        }
+        assert_eq!(*seen.lock().unwrap(), vec![true, false]);
     }
 }

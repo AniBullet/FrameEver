@@ -1,8 +1,8 @@
-use frameever_project::filler_words::caption_display_segment;
-use frameever_project::{CaptionTrackSegment, MAX_CAPTION_WORD_DURATION, ProjectConfiguration};
+use crate::filler_words::caption_display_segment;
+use crate::{CaptionTrackSegment, MAX_CAPTION_WORD_DURATION, ProjectConfiguration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CaptionFormat {
+pub enum CaptionFormat {
     Srt,
     Vtt,
 }
@@ -26,7 +26,7 @@ impl CaptionFormat {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Cue {
+pub struct Cue {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
@@ -108,7 +108,7 @@ struct Shown {
     text: String,
 }
 
-pub(crate) fn cues(project: &ProjectConfiguration) -> Vec<Cue> {
+pub fn cues(project: &ProjectConfiguration) -> Vec<Cue> {
     let (Some(captions), Some(timeline)) = (&project.captions, &project.timeline) else {
         return Vec::new();
     };
@@ -207,7 +207,7 @@ fn escape_vtt(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub(crate) fn format(cues: &[Cue], format: CaptionFormat) -> String {
+pub fn format(cues: &[Cue], format: CaptionFormat) -> String {
     let (separator, mut out) = match format {
         CaptionFormat::Srt => (',', String::new()),
         CaptionFormat::Vtt => ('.', String::from("WEBVTT\n")),
@@ -402,7 +402,7 @@ mod tests {
             { "id": "late", "start": 7.0, "end": 8.0, "text": "after the card" }
         ]))
         .unwrap();
-        frameever_project::synchronize_captions(&mut project, &[10.0]);
+        crate::synchronize_captions(&mut project, &[10.0]);
         assert_eq!(
             cues(&project),
             [cue(500, 1650, "fast"), cue(4000, 5150, "after the card")]

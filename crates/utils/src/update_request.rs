@@ -78,24 +78,28 @@ fn endpoint(app_data: &Path) -> Option<Endpoint> {
 }
 
 pub fn ask(app_data: &Path, request: UpdateRequest) -> Result<UpdateReport, AskError> {
+    serde_json::from_slice(&send(app_data, request.code(), &[])?).map_err(|_| AskError::NoAnswer)
+}
+
+pub(crate) fn send(app_data: &Path, code: u32, body: &[u8]) -> Result<Vec<u8>, AskError> {
     let endpoint = endpoint(app_data).ok_or(AskError::NotRunning)?;
     let stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, endpoint.port).into(), TIMEOUT)
         .map_err(|_| AskError::NotRunning)?;
-    exchange(stream, endpoint.secret, request)
-        .ok()
-        .and_then(|reply| serde_json::from_slice(&reply).ok())
-        .ok_or(AskError::NoAnswer)
+    exchange(stream, endpoint.secret, code, body).map_err(|_| AskError::NoAnswer)
 }
 
 fn exchange(
     mut stream: TcpStream,
     secret: u64,
-    request: UpdateRequest,
+    code: u32,
+    body: &[u8],
 ) -> std::io::Result<Vec<u8>> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.write_all(&secret.to_be_bytes())?;
-    stream.write_all(&request.code().to_be_bytes())?;
+    let mut message = secret.to_be_bytes().to_vec();
+    message.extend_from_slice(&code.to_be_bytes());
+    message.extend_from_slice(body);
+    stream.write_all(&message)?;
     let mut reply = Vec::new();
     stream.take(64 * 1024).read_to_end(&mut reply)?;
     Ok(reply)

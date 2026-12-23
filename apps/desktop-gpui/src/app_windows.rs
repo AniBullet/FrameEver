@@ -596,6 +596,7 @@ pub fn init(main: WindowHandle<MainWindow>, session: Entity<RecordingSession>, c
     crate::installer_control::init(cx);
     #[cfg(any(windows, target_os = "macos"))]
     crate::updates::requests::init(cx);
+    crate::agent_requests::init(cx);
 }
 
 fn open_preparing_studio_editor(session: &Entity<RecordingSession>, cx: &mut App) {
@@ -6164,6 +6165,16 @@ pub fn reload_editor(project_path: &Path, cx: &mut App) {
             })
             .ok();
     }
+}
+
+pub(crate) fn has_editor(project_path: &Path, cx: &App) -> bool {
+    let key = editor_key(project_path);
+    let windows = cx.global::<AppWindows>();
+    windows.editors.iter().any(|(path, _)| path == &key)
+        || windows
+            .screenshot_editors
+            .iter()
+            .any(|(path, _)| editor_key(path) == key)
 }
 
 fn editor_window_handle(project_path: &Path, cx: &App) -> Option<WindowHandle<EditorWindow>> {

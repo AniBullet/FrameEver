@@ -8688,7 +8688,7 @@ impl EditorWindow {
                 .iter()
                 .map(|speed| ui::MenuItem::new(speed.label(), *speed == self.preview_speed))
                 .collect(),
-            ToolbarMenu::CaptionDownload => crate::caption_export::CaptionFormat::ALL
+            ToolbarMenu::CaptionDownload => frameever_project::caption_export::CaptionFormat::ALL
                 .iter()
                 .map(|format| ui::MenuItem::new(format.label(), false))
                 .collect(),
@@ -8716,15 +8716,15 @@ impl EditorWindow {
 
     pub(crate) fn download_captions(
         &mut self,
-        format: crate::caption_export::CaptionFormat,
+        format: frameever_project::caption_export::CaptionFormat,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cues = crate::caption_export::cues(&self.project);
+        let cues = frameever_project::caption_export::cues(&self.project);
         if cues.is_empty() {
             return;
         }
-        let contents = crate::caption_export::format(&cues, format);
+        let contents = frameever_project::caption_export::format(&cues, format);
         let extension = format.extension();
         let pretty_name = self
             .summary()
@@ -8848,7 +8848,9 @@ impl EditorWindow {
                 }
             }
             ToolbarMenu::CaptionDownload => {
-                if let Some(format) = crate::caption_export::CaptionFormat::ALL.get(index) {
+                if let Some(format) =
+                    frameever_project::caption_export::CaptionFormat::ALL.get(index)
+                {
                     self.download_captions(*format, window, cx);
                 }
             }

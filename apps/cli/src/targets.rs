@@ -40,7 +40,8 @@ pub struct ScreenTarget {
 pub struct WindowTarget {
     pub index: usize,
     pub id: WindowId,
-    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub owner_name: String,
     pub fps: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,17 +102,31 @@ pub fn screens() -> Vec<ScreenTarget> {
         .collect()
 }
 
-pub fn windows() -> Vec<WindowTarget> {
+pub const TITLE_HELP: &str = "Only list windows whose title contains this text, and show their titles. Without it, titles are left out";
+
+fn title_matches(name: &str, title: &str) -> bool {
+    name.to_lowercase().contains(&title.trim().to_lowercase())
+}
+
+pub fn windows(title: Option<&str>) -> Result<Vec<WindowTarget>, String> {
+    if title.is_some_and(|title| title.trim().is_empty()) {
+        return Err("--title needs some text from the window's title".to_string());
+    }
+    Ok(all_windows(title))
+}
+
+fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
     frameever_recording::screen_capture::list_windows()
         .into_iter()
         .enumerate()
+        .filter(|(_, (window, _))| title.is_none_or(|title| title_matches(&window.name, title)))
         .map(|(index, (window, _))| {
             let position = window.bounds.position();
             let size = window.bounds.size();
             WindowTarget {
                 index,
                 id: window.id,
-                name: window.name,
+                name: title.is_some().then_some(window.name),
                 owner_name: window.owner_name,
                 fps: window.refresh_rate,
                 bundle_identifier: window.bundle_identifier,
@@ -146,17 +161,17 @@ pub fn mics() -> Vec<MicTarget> {
         .collect()
 }
 
-pub fn all() -> AllTargets {
-    AllTargets {
+pub fn all(title: Option<&str>) -> Result<AllTargets, String> {
+    Ok(AllTargets {
         screens: screens(),
-        windows: windows(),
+        windows: windows(title)?,
         cameras: cameras(),
         mics: mics(),
-    }
+    })
 }
 
-pub fn print_all(format: OutputFormat) -> Result<(), String> {
-    let targets = all();
+pub fn print_all(title: Option<&str>, format: OutputFormat) -> Result<(), String> {
+    let targets = all(title)?;
     match format {
         OutputFormat::Text => {
             print_screen_table(&targets.screens);
@@ -180,8 +195,8 @@ pub fn print_screens(format: OutputFormat) -> Result<(), String> {
     }
 }
 
-pub fn print_windows(format: OutputFormat) -> Result<(), String> {
-    let windows = windows();
+pub fn print_windows(title: Option<&str>, format: OutputFormat) -> Result<(), String> {
+    let windows = windows(title)?;
     match format {
         OutputFormat::Text => {
             print_window_table(&windows);
@@ -229,9 +244,12 @@ fn print_screen_table(screens: &[ScreenTarget]) {
 fn print_window_table(windows: &[WindowTarget]) {
     for window in windows {
         println!(
-            "window {}:\n  id: {}\n  name: {}\n  owner: {}\n  fps: {}",
-            window.index, window.id, window.name, window.owner_name, window.fps
+            "window {}:\n  id: {}\n  owner: {}\n  fps: {}",
+            window.index, window.id, window.owner_name, window.fps
         );
+        if let Some(name) = &window.name {
+            println!("  name: {name}");
+        }
         if let Some(bundle) = &window.bundle_identifier {
             println!("  bundle: {bundle}");
         }

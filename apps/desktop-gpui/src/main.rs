@@ -2,6 +2,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod accessibility;
+mod agent_requests;
 mod agent_skills;
 mod app_icon;
 mod app_sounds;
@@ -20,7 +21,6 @@ mod camera_blur_portable;
 mod camera_loading;
 mod camera_picture;
 mod camera_window;
-mod caption_export;
 mod carousel;
 mod changelog;
 mod command_palette;

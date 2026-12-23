@@ -84,6 +84,8 @@ const fn cmd(
     }
 }
 
+const APP_JOB_NOTE: &str = "FrameEver does this and is started in the background when it is not running. `error` codes: `notFound`, `inUse` (still recording, saving or busy), `openInEditor` (the person has the project open; nothing was changed), `modelMissing`, `noSpeech`, `unreachable` (FrameEver did not start or answer), `failed`.";
+
 fn build() -> Guide {
     Guide {
         schema_version: GUIDE_SCHEMA_VERSION,
@@ -97,7 +99,7 @@ fn build() -> Guide {
             stderr: "Human-readable logs and the final `error: <message>` line on failure.",
             errors: "Failures exit non-zero. In JSON mode a final object/event carries an \"error\" \
                      string field. clap usage/parse errors exit 2.",
-            streaming: "record, export, compress and update emit newline-delimited JSON (NDJSON) events on stdout.",
+            streaming: "record, export, compress, update, captions create and recordings rename|delete|import emit newline-delimited JSON (NDJSON) events on stdout.",
         },
         env: vec![
             EnvVar {
@@ -144,7 +146,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "targets",
-                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot.",
+                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot. Window titles are left out; `--title <text>` lists only the windows whose title contains that text, with their titles.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -167,8 +169,14 @@ fn build() -> Guide {
                 &["stopped", "error"],
             ),
             cmd(
+                "record pause|resume",
+                "Pause a detached recording, or continue it, by recordingId (or --path; neither is needed while one recording runs). Returns once the recorder has switched. The paused time is not in the recording and does not count towards --duration. `record stop` works while paused.",
+                OutputMode::Ndjson,
+                &["paused", "resumed", "error"],
+            ),
+            cmd(
                 "record status",
-                "List detached recording sessions with their status: recording, saving (stopped and writing its files), stopped or error.",
+                "List detached recording sessions with their status: recording, paused, saving (stopped and writing its files), stopped or error.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -205,7 +213,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "open",
-                "Open a .ever recording, a screenshot project or a video file on the person's screen, in FrameEver or their video player. JSON emits {requested, path} once the request is handed over.",
+                "Open a .ever recording, a screenshot project or a video file on the person's screen, in FrameEver or their video player. JSON emits {requested, path} once the request is handed over. `--settings <page>` opens a page of the settings instead.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -246,13 +254,61 @@ fn build() -> Guide {
             ),
             cmd(
                 "recordings list",
-                "List .ever recordings in the desktop library (or --dir).",
+                "List the recordings in the desktop library (or --dir), newest first, with name, path, recordingType, outputPath and createdAt (Unix seconds).",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
+                    "recordings rename",
+                    "Rename a recording in the library. `done` carries its path, which changes for a video file.",
+                    OutputMode::Ndjson,
+                    &["done", "error"],
+                )
+            },
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
+                    "recordings delete",
+                    "Move a recording in the library to the Recycle Bin, where the person can restore it. Windows only.",
+                    OutputMode::Ndjson,
+                    &["done", "error"],
+                )
+            },
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
+                    "recordings import",
+                    "Copy a video, audio or image file into the library as a project that can be edited. `done` carries the project's path.",
+                    OutputMode::Ndjson,
+                    &["progress", "done", "error"],
+                )
+            },
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
+                    "captions create",
+                    "Transcribe a Studio project on this computer and turn its captions on, replacing the generated ones it had. `done` carries path and the number of captions, never their text. `error` code `modelMissing` means the caption model must be downloaded first: ask the person, then add --download-model.",
+                    OutputMode::Ndjson,
+                    &["progress", "done", "error"],
+                )
+            },
+            cmd(
+                "captions export",
+                "Write a project's captions to the .srt or .vtt file given with --output, timed to the edit. Returns {path, captions}, never the text.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "presets list",
+                "List the editor presets saved in FrameEver: name and default.",
                 OutputMode::SingleJson,
                 &[],
             ),
             cmd(
                 "project inspect",
-                "Print project metadata + editor config. `meta` is RecordingMeta (snake_case passthrough). The input record and typed text are never returned.",
+                "Print project metadata + editor config. `clips` lists each recorded clip with its durationSecs; `durationSecs` is the length after the edit. `meta` is RecordingMeta (snake_case passthrough). The input record, typed text and caption text are never returned.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -262,9 +318,20 @@ fn build() -> Guide {
                 OutputMode::AlwaysJson,
                 &[],
             ),
+            CommandDoc {
+                notes: Some(
+                    "Keyboard and caption segments are returned without their text; `set` and `patch` keep the text of segments whose id the project already has. `patch --patch-json` is a JSON merge patch: objects merge, arrays and values replace, null resets a field. To trim or cut, patch `timeline.segments` with one entry per kept piece: {recordingSegment: clip index, start, end, timescale: 1}, in seconds of that clip. `set` and `patch` fail while the project is open in the editor.",
+                ),
+                ..cmd(
+                    "project config get|set|patch",
+                    "Read a project's editor configuration (project-config.json), replace all of it, or change only some fields.",
+                    OutputMode::SingleJson,
+                    &[],
+                )
+            },
             cmd(
-                "project config get|set",
-                "Read/replace a project's editor configuration (project-config.json). Keyboard segments are returned without their typed text; `set` keeps the text of segments whose id the project already has.",
+                "project apply-preset",
+                "Apply a preset saved in FrameEver to a project by --name. The edit, captions and clips stay.",
                 OutputMode::SingleJson,
                 &[],
             ),

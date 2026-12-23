@@ -1,6 +1,7 @@
 mod animated_gradient;
 mod audio_only;
 pub mod auto_zoom;
+pub mod caption_export;
 mod caption_timing;
 mod configuration;
 pub mod cursor;

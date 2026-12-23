@@ -14,6 +14,14 @@ struct RecordingRow {
     recording_type: &'static str,
     output_path: PathBuf,
     output_exists: bool,
+    created_at: Option<u64>,
+}
+
+fn unix_seconds(at: SystemTime) -> Option<u64> {
+    at.duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs())
+        .filter(|seconds| *seconds > 0)
 }
 
 fn recording_type(meta: &RecordingMeta) -> &'static str {
@@ -33,9 +41,11 @@ fn video_file_rows(dirs: &[PathBuf]) -> Vec<(SystemTime, RecordingRow)> {
     dirs.iter()
         .flat_map(|dir| frameever_utils::instant_file::files_in(dir))
         .map(|path| {
+            let created = created_at(&path);
             (
-                created_at(&path),
+                created,
                 RecordingRow {
+                    created_at: unix_seconds(created),
                     name: path
                         .file_stem()
                         .map(|stem| stem.to_string_lossy().into_owned())
@@ -68,6 +78,7 @@ fn collect_rows(projects: Vec<PathBuf>, dirs: &[PathBuf]) -> Vec<RecordingRow> {
         (
             created,
             RecordingRow {
+                created_at: unix_seconds(created),
                 output_exists: output_path.exists(),
                 recording_type: recording_type(&meta),
                 name: meta.pretty_name,

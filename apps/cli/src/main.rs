@@ -1,6 +1,8 @@
 mod agents;
+mod app;
 mod area;
 mod automation;
+mod captions;
 mod compress;
 mod detached;
 mod doctor;
@@ -8,6 +10,7 @@ mod export;
 mod file_identity;
 mod guide;
 mod open;
+mod presets;
 mod project;
 mod record;
 mod recordings;
@@ -166,6 +169,10 @@ impl CliLogLevel {
 enum Commands {
     /// Export a '.ever' project to a video file
     Export(Export),
+    #[command(about = "Create captions for a Studio recording, or save them as a subtitle file")]
+    Captions(captions::CaptionsArgs),
+    #[command(about = "List the editor presets saved in FrameEver")]
+    Presets(PresetsArgs),
     /// Render an export preview frame
     ExportPreview(ExportPreview),
     /// Inspect or validate a '.ever' project
@@ -241,6 +248,10 @@ enum RecordCommands {
     Start(RecordStart),
     /// Stop a detached recording started with `frameever record start --detach`
     Stop(record::RecordStopArgs),
+    #[command(about = "Pause a detached recording")]
+    Pause(record::RecordPauseArgs),
+    #[command(about = "Continue a paused recording")]
+    Resume(record::RecordPauseArgs),
     /// List active and recent detached recording sessions
     Status(FormatArgs),
     /// Internal: background worker for detached recordings (do not call directly)
@@ -249,7 +260,7 @@ enum RecordCommands {
     /// List screens available for capturing
     Screens(FormatArgs),
     /// List windows available for capturing
-    Windows(FormatArgs),
+    Windows(WindowArgs),
     /// List cameras available for capturing
     Cameras(FormatArgs),
     /// List microphones available for capturing
@@ -261,6 +272,8 @@ enum RecordCommands {
 struct TargetsArgs {
     #[command(subcommand)]
     command: Option<TargetCommands>,
+    #[arg(long, value_name = "TEXT", help = targets::TITLE_HELP)]
+    title: Option<String>,
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
 }
@@ -270,11 +283,31 @@ enum TargetCommands {
     /// List screens available for capturing
     Screens(FormatArgs),
     /// List windows available for capturing
-    Windows(FormatArgs),
+    Windows(WindowArgs),
     /// List cameras available for capturing
     Cameras(FormatArgs),
     /// List microphones available for capturing
     Mics(FormatArgs),
+}
+
+#[derive(Args)]
+struct WindowArgs {
+    #[arg(long, value_name = "TEXT", help = targets::TITLE_HELP)]
+    title: Option<String>,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+#[derive(Args)]
+struct PresetsArgs {
+    #[command(subcommand)]
+    command: PresetsCommands,
+}
+
+#[derive(Subcommand)]
+enum PresetsCommands {
+    #[command(about = "List the saved presets by name")]
+    List(FormatArgs),
 }
 
 #[derive(Args)]
@@ -303,6 +336,8 @@ enum ProjectCommands {
     Validate(ProjectTarget),
     /// Read or write a project's editor configuration (project-config.json)
     Config(ProjectConfigArgs),
+    #[command(about = "Apply an editor preset saved in FrameEver to a project")]
+    ApplyPreset(presets::ApplyPreset),
 }
 
 #[derive(Args)]
@@ -324,6 +359,20 @@ enum ProjectConfigCommands {
     Get(ProjectTarget),
     /// Replace the project's editor configuration from a full JSON document
     Set(ProjectConfigSet),
+    #[command(about = "Change only the given fields of the project's editor configuration")]
+    Patch(ProjectConfigPatch),
+}
+
+#[derive(Args)]
+struct ProjectConfigPatch {
+    project_path: PathBuf,
+    #[arg(
+        long,
+        help = "JSON object with the fields to change, as a merge patch: objects merge, arrays and values replace, null resets a field"
+    )]
+    patch_json: String,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
 }
 
 #[derive(Args)]
@@ -346,6 +395,12 @@ struct RecordingsArgs {
 enum RecordingsCommands {
     /// List '.ever' recordings discovered on disk
     List(RecordingsListArgs),
+    #[command(about = "Rename a recording")]
+    Rename(app::Rename),
+    #[command(about = "Move a recording to the Recycle Bin")]
+    Delete(app::Delete),
+    #[command(about = "Import a video, audio or image file into the library as a project")]
+    Import(app::Import),
 }
 
 #[derive(Args)]
@@ -546,9 +601,18 @@ async fn run(cli: Cli) -> Result<(), String> {
         Commands::Selftest(args) => args.run(json).await,
         Commands::Project(args) => args.run(json),
         Commands::Compress(args) => args.run(json),
+        Commands::Captions(args) => args.run(json),
+        Commands::Presets(args) => match args.command {
+            PresetsCommands::List(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(format, presets::list(format))
+            }
+        },
         Commands::Record(RecordArgs { command, args }) => match command {
             Some(RecordCommands::Start(args)) => args.run(json).await,
             Some(RecordCommands::Stop(args)) => args.run(json).await,
+            Some(RecordCommands::Pause(args)) => args.run(true, json).await,
+            Some(RecordCommands::Resume(args)) => args.run(false, json).await,
             Some(RecordCommands::Status(args)) => {
                 let format = resolve_format(json, args.format);
                 finish_json(format, record::status(format))
@@ -560,7 +624,10 @@ async fn run(cli: Cli) -> Result<(), String> {
             }
             Some(RecordCommands::Windows(args)) => {
                 let format = resolve_format(json, args.format);
-                finish_json(format, targets::print_windows(format))
+                finish_json(
+                    format,
+                    targets::print_windows(args.title.as_deref(), format),
+                )
             }
             Some(RecordCommands::Cameras(args)) => {
                 let format = resolve_format(json, args.format);
@@ -645,7 +712,10 @@ impl TargetsArgs {
             }
             Some(TargetCommands::Windows(args)) => {
                 let format = resolve_format(json, args.format);
-                (format, targets::print_windows(format))
+                (
+                    format,
+                    targets::print_windows(args.title.as_deref(), format),
+                )
             }
             Some(TargetCommands::Cameras(args)) => {
                 let format = resolve_format(json, args.format);
@@ -657,7 +727,7 @@ impl TargetsArgs {
             }
             None => {
                 let format = resolve_format(json, self.format);
-                (format, targets::print_all(format))
+                (format, targets::print_all(self.title.as_deref(), format))
             }
         };
         finish_json(format, result)
@@ -687,7 +757,21 @@ impl ProjectArgs {
                         project::config_set(args.project_path, &args.settings_json, format),
                     )
                 }
+                ProjectConfigCommands::Patch(args) => {
+                    let format = resolve_format(json, args.format);
+                    finish_json(
+                        format,
+                        project::config_patch(args.project_path, &args.patch_json, format),
+                    )
+                }
             },
+            ProjectCommands::ApplyPreset(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(
+                    format,
+                    presets::apply(&args.project_path, &args.name, format),
+                )
+            }
         }
     }
 }
@@ -699,6 +783,9 @@ impl RecordingsArgs {
                 let format = resolve_format(json, args.format);
                 finish_json(format, recordings::list(args.dir, format))
             }
+            RecordingsCommands::Rename(args) => args.run(json),
+            RecordingsCommands::Delete(args) => args.run(json),
+            RecordingsCommands::Import(args) => args.run(json),
         }
     }
 }

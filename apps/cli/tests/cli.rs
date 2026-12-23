@@ -1713,3 +1713,170 @@ fn update_check_reports_a_failure_with_its_code() {
     assert_eq!(event["code"], "failed");
     assert_eq!(event["error"], "offline");
 }
+
+const SPOKEN: &str = "the secret launch date";
+
+fn write_project_with_captions(project: &Path) {
+    write_single_segment_meta(project);
+    let segment = serde_json::json!({
+        "id": "segment-0",
+        "start": 0.5,
+        "end": 2.0,
+        "text": SPOKEN,
+        "words": [{ "text": SPOKEN, "start": 0.5, "end": 2.0 }]
+    });
+    std::fs::write(
+        project.join("project-config.json"),
+        serde_json::json!({
+            "timeline": {
+                "segments": [{ "recordingSegment": 0, "start": 0.0, "end": 4.0, "timescale": 1.0 }],
+                "zoomSegments": [],
+                "captionSegments": [segment]
+            },
+            "captions": { "segments": [segment], "settings": { "enabled": true }, "sourceTimed": true }
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn caption_text_stays_out_of_the_output_and_survives_a_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("spoken.ever");
+    write_project_with_captions(&project);
+    let path = project.to_str().unwrap();
+
+    for args in [
+        ["project", "inspect", path, "--json"].as_slice(),
+        ["project", "config", "get", path].as_slice(),
+    ] {
+        let output = run(args);
+        assert!(output.status.success(), "stderr: {}", stderr(&output));
+        assert!(!stdout(&output).contains(SPOKEN), "{}", stdout(&output));
+        assert!(stdout(&output).contains("segment-0"));
+    }
+
+    let config = parse_json(&run(&["project", "config", "get", path]));
+    let round_trip = run(&[
+        "project",
+        "config",
+        "set",
+        path,
+        "--settings-json",
+        &config.to_string(),
+    ]);
+    assert!(round_trip.status.success(), "{}", stderr(&round_trip));
+    let patch = run(&[
+        "project",
+        "config",
+        "patch",
+        path,
+        "--patch-json",
+        r#"{"timeline":{"segments":[{"recordingSegment":0,"start":1,"end":3,"timescale":1}]},"background":{"padding":12}}"#,
+        "--json",
+    ]);
+    assert!(patch.status.success(), "stderr: {}", stderr(&patch));
+
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(project.join("project-config.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["captions"]["segments"][0]["text"], SPOKEN);
+    assert_eq!(saved["timeline"]["captionSegments"][0]["text"], SPOKEN);
+    assert_eq!(saved["timeline"]["segments"][0]["start"], 1.0);
+    assert_eq!(saved["background"]["padding"], 12.0);
+    assert_eq!(saved["captions"]["settings"]["enabled"], true);
+}
+
+#[test]
+fn a_patch_can_cut_a_project_that_was_never_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("fresh.ever");
+    write_single_segment_meta(&project);
+    write_test_media(&project.join("content/display.mp4"));
+    let path = project.to_str().unwrap();
+
+    let before = parse_json(&run(&["project", "inspect", path, "--json"]));
+    assert!((before["clips"][0]["durationSecs"].as_f64().unwrap() - 1.0).abs() < 0.1);
+    let patch = run(&[
+        "project",
+        "config",
+        "patch",
+        path,
+        "--patch-json",
+        r#"{"timeline":{"segments":[{"recordingSegment":0,"start":0.25,"end":0.75,"timescale":1}]}}"#,
+        "--json",
+    ]);
+    assert!(patch.status.success(), "stderr: {}", stderr(&patch));
+    let after = parse_json(&run(&["project", "inspect", path, "--json"]));
+    assert_eq!(after["durationSecs"], 0.5);
+    let refused = run(&["project", "config", "patch", path, "--patch-json", "[]"]);
+    assert!(!refused.status.success());
+}
+
+#[test]
+fn captions_are_written_to_a_file_and_only_counted_in_the_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("spoken.ever");
+    write_project_with_captions(&project);
+    let output = dir.path().join("out.srt");
+    let export = run(&[
+        "captions",
+        "export",
+        project.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(export.status.success(), "stderr: {}", stderr(&export));
+    assert_eq!(parse_json(&export)["captions"], 1);
+    assert!(!stdout(&export).contains(SPOKEN));
+    assert!(std::fs::read_to_string(&output).unwrap().contains(SPOKEN));
+    let refused = run(&[
+        "captions",
+        "export",
+        project.to_str().unwrap(),
+        "--output",
+        dir.path().join("out.txt").to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+}
+
+#[test]
+fn window_titles_are_only_listed_when_a_title_is_asked_for() {
+    let windows = parse_json(&run(&["targets", "windows", "--json"]));
+    for window in windows.as_array().unwrap() {
+        assert!(window.get("name").is_none());
+        assert!(window["ownerName"].is_string());
+    }
+    assert!(
+        !run(&["targets", "windows", "--title", " ", "--json"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn library_commands_report_a_missing_path_with_a_code() {
+    for args in [
+        ["recordings", "delete", "no-such.ever", "--json"].as_slice(),
+        ["recordings", "rename", "no-such.ever", "Name", "--json"].as_slice(),
+        ["recordings", "import", "no-such.mp4", "--json"].as_slice(),
+        ["captions", "create", "no-such.ever", "--json"].as_slice(),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1));
+        let event = parse_json(&output);
+        assert_eq!(event["type"], "error");
+        assert_eq!(event["code"], "notFound");
+    }
+}
+
+#[test]
+fn pausing_without_a_recording_fails_with_a_json_error() {
+    for action in ["pause", "resume"] {
+        let output = run(&["record", action, "--id", "no-such-recording", "--json"]);
+        assert!(!output.status.success());
+        assert_eq!(parse_json(&output)["type"], "error");
+    }
+}

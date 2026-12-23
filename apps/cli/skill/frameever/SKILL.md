@@ -2,7 +2,8 @@
 name: frameever
 description: >-
   Record the screen, a window, an area, a camera or audio only on this computer, take screenshots, and
-  work with FrameEver recordings: list, validate, inspect, export to MP4, GIF, MP3 or WAV, and compress them.
+  work with FrameEver recordings: list, rename, delete, import, trim, caption, validate, inspect, export to
+  MP4, GIF, MP3, WAV or subtitles, and compress them.
   Also updates FrameEver itself. Use when the user asks for any of this without opening the FrameEver app,
   or asks an agent to record, capture, export or compress something. Everything stays on this computer.
 ---
@@ -32,8 +33,27 @@ frameever project validate <path.ever> --json
 
 - Record a screen or window only when the user asked for it. It captures their display.
 - Choose the source with `--screen`, `--window` or `--camera`, add `--mic` or `--system-audio`, or use `--audio` for sound only.
+- `targets` leaves out window titles. When an app has several windows, add `--title <words the user gave>`.
+- For a break in a detached recording, run `frameever record pause --id <recordingId> --json`, then the same with `resume`.
 - For part of a screen, add `--area <x,y,width,height>` to `--screen`, in the units of that screen's `logicalSize`.
 - A recording is complete only when `recordingMetaExists` is `true`. Exit codes 3 and 4 mean it stopped early and what was captured is saved.
+
+## Edit
+
+```sh
+frameever project inspect <path.ever> --json
+frameever project config patch <path.ever> --patch-json '{"timeline":{"segments":[{"recordingSegment":0,"start":2,"end":9.5,"timescale":1}]}}' --json
+frameever presets list --json
+frameever project apply-preset <path.ever> --name <preset> --json
+frameever captions create <path.ever> --language zh --json
+frameever captions export <path.ever> --output out.srt --json
+```
+
+- `inspect` gives the length of each clip and the current configuration. Patch only what should change; an array replaces the whole array.
+- Cut first, then create captions, so they match the edit.
+- `error` code `modelMissing`: ask the user before adding `--download-model`, it downloads 466 MB or more.
+- `error` code `openInEditor`: ask the user to close the project in FrameEver. Never close it for them.
+- To edit a video, audio or image file, run `frameever recordings import <file> --json` and edit the project it returns.
 
 ## Use a recording
 
@@ -46,8 +66,8 @@ frameever screenshot --screen <id> --path shot.png --json
 
 - `export --format mp3` or `wav` writes the sound of a project alone.
 - `compress` makes a smaller copy of an Instant recording beside the original.
-- `frameever project inspect <path.ever> --json` reads a project's metadata and editor configuration.
-- `frameever open <path.ever>` shows a recording on the user's screen. Use it only when they ask to see or edit one.
+- `frameever recordings rename <path> <name>` renames one. `frameever recordings delete <path>` moves it to the Recycle Bin: only for recordings the user named.
+- `frameever open <path.ever>` shows a recording on the user's screen. Use it only when they ask to see or edit one. `frameever open --settings <page>` opens a settings page.
 
 ## Update FrameEver
 

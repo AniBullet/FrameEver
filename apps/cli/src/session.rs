@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum SessionStatus {
     Recording,
+    Paused,
     Saving,
     Stopped,
     Error,
@@ -127,6 +128,10 @@ pub fn stop_file(id: &str) -> Result<PathBuf, String> {
     Ok(sessions_dir()?.join(format!("{id}.stop")))
 }
 
+pub fn pause_file(id: &str) -> Result<PathBuf, String> {
+    Ok(sessions_dir()?.join(format!("{id}.pause")))
+}
+
 pub fn log_file(id: &str) -> Result<PathBuf, String> {
     Ok(sessions_dir()?.join(format!("{id}.log")))
 }
@@ -176,14 +181,36 @@ pub fn request_stop(id: &str) -> Result<(), String> {
     std::fs::write(stop_file(id)?, b"").map_err(|e| format!("Could not request stop: {e}"))
 }
 
+pub fn request_pause(id: &str, pause: bool) -> Result<(), String> {
+    let file = pause_file(id)?;
+    let result = if pause {
+        std::fs::write(&file, b"")
+    } else {
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    };
+    result.map_err(|e| format!("Could not ask the recording to pause or resume: {e}"))
+}
+
+pub fn pause_requested(id: &str) -> Result<bool, String> {
+    Ok(pause_file(id)?.exists())
+}
+
 pub fn stop_requested(path: &Path) -> bool {
     path.exists()
 }
 
 pub fn cleanup(id: &str) {
-    for path in [session_file(id), stop_file(id), log_file(id)]
-        .into_iter()
-        .flatten()
+    for path in [
+        session_file(id),
+        stop_file(id),
+        pause_file(id),
+        log_file(id),
+    ]
+    .into_iter()
+    .flatten()
     {
         let _ = std::fs::remove_file(path);
     }

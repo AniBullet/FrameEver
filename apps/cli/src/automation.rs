@@ -11,7 +11,7 @@ use serde_json::Value;
 
 const DESKTOP_BUNDLE_IDS: [&str; 1] = [frameever_utils::brand::APP_ID];
 
-fn load_desktop_store_value() -> Option<Value> {
+pub(crate) fn load_desktop_store_value() -> Option<Value> {
     let data_dir = dirs::data_dir()?;
     DESKTOP_BUNDLE_IDS.into_iter().find_map(|id| {
         let bytes = std::fs::read(data_dir.join(id).join("store")).ok()?;
@@ -231,22 +231,7 @@ impl AutomationHost for CliAutomationHost {
             .as_ref()
             .ok_or("No project path for preset")?;
 
-        let store = load_desktop_store_value().ok_or("FrameEver store not found")?;
-        let presets = store
-            .get("presets")
-            .and_then(|p| p.get("presets"))
-            .and_then(Value::as_array)
-            .ok_or("No presets found in FrameEver store")?;
-
-        let preset = presets
-            .iter()
-            .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
-            .ok_or_else(|| format!("Preset '{name}' not found"))?;
-
-        let config_value = preset.get("config").ok_or("Preset has no config")?;
-        let config: frameever_project::ProjectConfiguration =
-            serde_json::from_value(config_value.clone())
-                .map_err(|e| format!("Failed to parse preset config: {e}"))?;
+        let config = crate::presets::config(name)?;
         if is_video_file(project_path) {
             return Ok(());
         }
@@ -499,7 +484,7 @@ pub fn list(format: crate::OutputFormat) -> Result<(), String> {
     }
 }
 
-fn apply_project_preset(
+pub(crate) fn apply_project_preset(
     project_path: &Path,
     preset: frameever_project::ProjectConfiguration,
 ) -> Result<(), String> {
