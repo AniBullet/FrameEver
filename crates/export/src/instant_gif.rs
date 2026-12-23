@@ -88,9 +88,10 @@ pub fn save_gif(
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(not_writable("create the folder"))?;
     }
-    let staged = crate::prepare_new_output(output).map_err(not_writable("stage the GIF"))?;
+    let staged =
+        crate::mp4::TemporaryExportOutput::stage(output).map_err(not_writable("stage the GIF"))?;
     let encoder = frameever_enc_gif::GifEncoderWrapper::new_with_quality(
-        staged.as_ref().map_or(output, AsRef::as_ref),
+        AsRef::<Path>::as_ref(&staged),
         width,
         height,
         FPS,
@@ -148,13 +149,12 @@ pub fn save_gif(
         .encoder
         .finish()
         .map_err(not_writable("finish the GIF"))?;
-    if let Some(staged) = staged {
-        staged
-            .persist_noclobber(output)
-            .map_err(not_writable("move the GIF into place"))?;
+    if !progress(total, total) {
+        return Err(GifFailure::Cancelled);
     }
-    progress(total, total);
-    Ok(())
+    staged
+        .publish(output)
+        .map_err(not_writable("move the GIF into place"))
 }
 
 struct StretchFrames {

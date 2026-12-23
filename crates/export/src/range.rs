@@ -42,6 +42,10 @@ mod tests {
     use std::{
         path::{Path, PathBuf},
         process::Command,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     const FPS: u32 = 10;
@@ -478,6 +482,99 @@ mod tests {
         assert!(loudness(&whole_path, 0.6, 0.9) > 0.1);
         assert!(loudness(&clip_path, 0.1, 0.4) > 0.1);
         assert!(loudness(&clip_path, 0.6, 0.9) > 0.1);
+    }
+
+    #[test]
+    #[ignore = "requires ffmpeg and a wgpu adapter"]
+    fn a_cancelled_export_keeps_the_file_it_was_going_to_replace() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_stack_size(16 * 1024 * 1024)
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(cancel_and_finish_exports_over_earlier_files())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Cancel {
+        MidRender,
+        OnTheLastFrame,
+        Never,
+    }
+
+    async fn cancel_and_finish_exports_over_earlier_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("project.ever");
+        two_second_recording(&project);
+        let earlier = |name: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, b"earlier export").unwrap();
+            path
+        };
+        let [gif, mov, mp4] = ["clip.gif", "clip.mov", "clip.mp4"].map(earlier);
+        for cancel in [Cancel::MidRender, Cancel::OnTheLastFrame, Cancel::Never] {
+            for output in [&gif, &mov, &mp4] {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let base = Box::pin(
+                    ExporterBase::builder(project.clone())
+                        .with_config(ProjectConfiguration::default())
+                        .with_output_path(output.clone())
+                        .with_cancellation(cancelled.clone())
+                        .build_video_only(),
+                )
+                .await
+                .unwrap();
+                let last = base.total_frames(FPS) - 1;
+                let progress = move |frame| match cancel {
+                    Cancel::MidRender => frame < 2,
+                    Cancel::OnTheLastFrame => {
+                        cancelled.fetch_or(frame >= last, Ordering::Relaxed);
+                        true
+                    }
+                    Cancel::Never => true,
+                };
+                let result = match output.extension().unwrap().to_str().unwrap() {
+                    "gif" => {
+                        Box::pin(
+                            crate::gif::GifExportSettings {
+                                fps: FPS,
+                                resolution_base: XY::new(64, 64),
+                                quality: None,
+                            }
+                            .export(base, progress),
+                        )
+                        .await
+                    }
+                    "mov" => {
+                        Box::pin(
+                            crate::mov::MovExportSettings {
+                                fps: FPS,
+                                resolution_base: XY::new(64, 64),
+                                cursor_only: false,
+                            }
+                            .export(base, progress),
+                        )
+                        .await
+                    }
+                    _ => Box::pin(mp4_settings().export(base, progress)).await,
+                };
+                let finishes = cancel == Cancel::Never;
+                let name = output.display();
+                assert_eq!(result.is_ok(), finishes, "{name} {cancel:?} {result:?}");
+                let kept = std::fs::read(output).unwrap() == b"earlier export";
+                assert_eq!(kept, !finishes, "{name} {cancel:?}");
+                let files = std::fs::read_dir(directory.path()).unwrap().count();
+                assert_eq!(files, 4, "{name} {cancel:?}");
+            }
+        }
     }
 
     #[tokio::test]

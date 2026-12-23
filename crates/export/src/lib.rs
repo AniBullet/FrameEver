@@ -17,6 +17,15 @@ mod video_tracks_tests;
 
 pub use range::ExportRange;
 
+pub fn copy_to_output(
+    source: &std::path::Path,
+    output: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let staged = mp4::TemporaryExportOutput::stage(output)?;
+    std::fs::copy(source, &staged).map_err(|error| error.to_string())?;
+    staged.publish_or_rename(output)
+}
+
 pub fn validate_output_path(path: &std::path::Path) -> Result<(), String> {
     let bytes = path.as_os_str().as_encoded_bytes();
     let local = if let Some(drive) = bytes
@@ -111,9 +120,15 @@ pub struct ExporterBuilder {
     output_path: Option<PathBuf>,
     force_ffmpeg_decoder: bool,
     range: Option<ExportRange>,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl ExporterBuilder {
+    pub fn with_cancellation(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
     pub fn with_range(mut self, range: Option<ExportRange>) -> Self {
         self.range = range;
         self
@@ -146,7 +161,8 @@ impl ExporterBuilder {
         self,
         cancellation: Arc<AtomicBool>,
     ) -> Result<Mp4ExporterBase, ExporterBuildError> {
-        self.build_inner(Some(cancellation), true)
+        self.with_cancellation(cancellation.clone())
+            .build_inner(Some(cancellation), true)
             .await
             .map(Mp4ExporterBase)
     }
@@ -329,6 +345,7 @@ impl ExporterBuilder {
             streaming_output,
             audio_cancellation,
             range: self.range,
+            cancel: self.cancel,
             sample_windows: None,
             sample_timing: None,
             _media_activity: media_activity,
@@ -485,19 +502,7 @@ fn prepare_streaming_output(
     if !eligible || output.extension().and_then(|extension| extension.to_str()) != Some("mp4") {
         return None;
     }
-    prepare_new_output(output).ok().flatten()
-}
-
-/// Stages a new export beside its destination so a failed or cancelled export
-/// never leaves a partial file there. Existing destinations are written in place.
-fn prepare_new_output(
-    output: &std::path::Path,
-) -> Result<Option<mp4::TemporaryExportOutput>, String> {
-    if !matches!(std::fs::symlink_metadata(output), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Ok(None);
-    }
-    mp4::temporary_export_output(output).map(Some)
+    mp4::TemporaryExportOutput::stage(output).ok()
 }
 
 struct ExportAudioCancellation {
@@ -545,6 +550,7 @@ pub struct ExporterBase {
     streaming_output: Option<mp4::TemporaryExportOutput>,
     audio_cancellation: Option<ExportAudioCancellation>,
     range: Option<ExportRange>,
+    cancel: Option<Arc<AtomicBool>>,
     sample_windows: Option<frameever_rendering::FrameWindows>,
     sample_timing: Option<Arc<estimates::SampleTiming>>,
     _media_activity: frameever_editor::MediaActivity,
@@ -563,6 +569,30 @@ impl ExporterBase {
             return Err(ExporterBuildError::NothingToExport.to_string());
         }
         Ok(())
+    }
+
+    fn publish(
+        &self,
+        staged: Arc<mp4::TemporaryExportOutput>,
+        output: &std::path::Path,
+        encoded_frames: u32,
+    ) -> Result<PathBuf, String> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+        {
+            return Err("Export cancelled".to_string());
+        }
+        if encoded_frames == 0 {
+            return Err(
+                "Export rendered no frames; the recording may be unplayable. No output written."
+                    .to_string(),
+            );
+        }
+        Arc::try_unwrap(staged)
+            .map_err(|_| "Export output is still in use".to_string())?
+            .publish_or_rename(output)
     }
 
     fn timeline_frames(&self, fps: u32) -> u32 {
@@ -593,6 +623,7 @@ impl ExporterBase {
             output_path: None,
             force_ffmpeg_decoder: false,
             range: None,
+            cancel: None,
         }
     }
 }
@@ -822,7 +853,9 @@ mod cancellation_tests {
         assert!(!missing_parent.exists());
         let existing = directory.path().join("existing.mp4");
         std::fs::write(&existing, b"existing").unwrap();
-        assert!(prepare_streaming_output(&existing, true).is_none());
+        let staged = prepare_streaming_output(&existing, true).unwrap();
+        assert_ne!(staged.to_path_buf(), existing);
+        drop(staged);
         assert_eq!(std::fs::read(existing).unwrap(), b"existing");
     }
 
@@ -830,17 +863,19 @@ mod cancellation_tests {
     fn new_gif_destinations_are_staged_beside_the_output() {
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("export.gif");
-        let staged = prepare_new_output(&output).unwrap().unwrap();
+        let staged = mp4::TemporaryExportOutput::stage(&output).unwrap();
         let staged_path = staged.to_path_buf();
         assert_eq!(staged_path.parent(), Some(directory.path()));
         assert_eq!(staged_path.extension(), output.extension());
         assert!(!output.exists());
-        staged.persist_noclobber(&output).unwrap();
+        staged.publish(&output).unwrap();
         assert!(output.exists());
         assert!(!staged_path.exists());
 
-        assert!(prepare_new_output(&output).unwrap().is_none());
-        assert!(prepare_new_output(&directory.path().join("missing/export.gif")).is_err());
+        assert!(
+            mp4::TemporaryExportOutput::stage(&directory.path().join("missing/export.gif"))
+                .is_err()
+        );
     }
 
     #[test]

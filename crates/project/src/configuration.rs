@@ -1297,7 +1297,7 @@ pub enum ClipSpeedAudioMode {
 // Real clips end at or within rounding of their recording's end. One that
 // runs on far past it (a damaged project) would make export render billions
 // of frames and the editor precompute zoom for all of them.
-const MAX_CLIP_OVERRUN_SECS: f64 = 60.0;
+pub const MAX_CLIP_OVERRUN_SECS: f64 = 60.0;
 
 /// Pulls back the end of any timeline clip that runs more than a minute past
 /// its recording segment (`recording_durations[i]`, in seconds).
@@ -3644,7 +3644,30 @@ impl ProjectConfiguration {
             keep_unreadable_config(&config_path, error.as_bytes());
             std::io::Error::new(std::io::ErrorKind::InvalidData, error.utf8_error())
         })?;
-        let migration_keys = serde_json::from_str::<MigrationKeys>(&config_str).ok();
+        let (config, migrated) = Self::parse_migrated(&config_str)
+            .inspect_err(|_| keep_unreadable_config(&config_path, config_str.as_bytes()))?;
+
+        if migrated {
+            match config.write(project_path) {
+                Ok(_) => {
+                    eprintln!("Updated project-config.json migrated settings");
+                }
+                Err(error) => {
+                    eprintln!("Failed to migrate project-config.json: {error}");
+                }
+            }
+        }
+
+        Ok(config)
+    }
+
+    pub fn load_read_only(project_path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+        let config = std::fs::read_to_string(project_path.as_ref().join("project-config.json"))?;
+        Self::parse_migrated(&config).map(|(config, _)| config)
+    }
+
+    fn parse_migrated(config_str: &str) -> Result<(Self, bool), std::io::Error> {
+        let migration_keys = serde_json::from_str::<MigrationKeys>(config_str).ok();
         let missing_screen_motion_blur = migration_keys
             .as_ref()
             .is_some_and(|keys| !keys.screen_motion_blur);
@@ -3654,10 +3677,8 @@ impl ProjectConfiguration {
             .is_some_and(|camera| {
                 camera.zoom_size || camera.advanced_shadow || camera.rounding_type
             });
-        let mut config: Self = serde_json::from_str(&config_str).map_err(|error| {
-            keep_unreadable_config(&config_path, config_str.as_bytes());
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-        })?;
+        let mut config: Self = serde_json::from_str(config_str)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let cursor_motion_blur = config.cursor.motion_blur.clamp(0.0, 1.0);
         let screen_motion_blur = config.screen_motion_blur.clamp(0.0, 1.0);
         let needs_motion_blur_clamp = (config.cursor.motion_blur - cursor_motion_blur).abs()
@@ -3716,28 +3737,18 @@ impl ProjectConfiguration {
             }
         }
 
-        config.validate().map_err(|error| {
-            keep_unreadable_config(&config_path, config_str.as_bytes());
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-        })?;
+        config
+            .validate()
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
 
-        if needs_camera_migration
-            || needs_motion_blur_clamp
-            || needs_screen_motion_blur_migration
-            || needs_text_size_migration
-            || needs_clip_offset_repair
-        {
-            match config.write(project_path) {
-                Ok(_) => {
-                    eprintln!("Updated project-config.json migrated settings");
-                }
-                Err(error) => {
-                    eprintln!("Failed to migrate project-config.json: {error}");
-                }
-            }
-        }
-
-        Ok(config)
+        Ok((
+            config,
+            needs_camera_migration
+                || needs_motion_blur_clamp
+                || needs_screen_motion_blur_migration
+                || needs_text_size_migration
+                || needs_clip_offset_repair,
+        ))
     }
 
     pub fn write(&self, project_path: impl AsRef<Path>) -> Result<(), std::io::Error> {

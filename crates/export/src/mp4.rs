@@ -373,7 +373,10 @@ impl Mp4ExportSettings {
         let audio_control = base.audio_cancellation.take();
         let audio_cancellation = audio_control.as_ref().map(|control| control.stop.clone());
         let user_cancellation = audio_control.as_ref().map(|control| control.user.clone());
-        let temporary_output = base.streaming_output.take().map(Arc::new);
+        let temporary_output = Arc::new(match base.streaming_output.take() {
+            Some(staged) => staged,
+            None => TemporaryExportOutput::stage(&output_path)?,
+        });
         let unused_audio = streaming_audio
             .as_mut()
             .and_then(|audio| audio.take_unused_sources(&base.project_config));
@@ -395,10 +398,7 @@ impl Mp4ExportSettings {
             });
             (task, abort, failure)
         });
-        let encoder_output_path = temporary_output
-            .as_ref()
-            .map(|path| path.to_path_buf())
-            .unwrap_or_else(|| output_path.clone());
+        let encoder_output_path = temporary_output.to_path_buf();
         let meta = &base.studio_meta;
 
         let (frame_tx, frame_rx) = std::sync::mpsc::sync_channel::<ExportFrame>(4);
@@ -424,6 +424,8 @@ impl Mp4ExportSettings {
         let encoder_temporary_output = temporary_output.clone();
         let encoder_cancellation = audio_cancellation.clone();
         let encoder_user_cancellation = user_cancellation.clone();
+        let published_frames = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted_frames = published_frames.clone();
         let encoder_result_cancellation = audio_cancellation.clone();
         let encoder_thread = tokio::task::spawn_blocking(move || {
             let _temporary_output_guard = encoder_temporary_output;
@@ -643,6 +645,7 @@ impl Mp4ExportSettings {
                     worker.write_ready(&mut encoder)?;
                 }
                 encoded_frames += 1;
+                counted_frames.store(encoded_frames, Ordering::Relaxed);
                 if let Some(timing) = &sample_timing {
                     timing.record_frame(input.timeline_frame);
                 }
@@ -786,17 +789,15 @@ impl Mp4ExportSettings {
                 return Err("Export cancelled".to_string());
             }
         } else {
-            tokio::try_join!(encoder_thread, render_video_task)
-                .map_err(Mp4PipelineError::message)?;
+            let (encoder_result, render_result) = tokio::join!(encoder_thread, render_video_task);
+            encoder_result.map_err(Mp4PipelineError::message)?;
+            render_result.map_err(Mp4PipelineError::message)?;
         }
-        if let Some(temporary_output) = temporary_output {
-            Arc::try_unwrap(temporary_output)
-                .map_err(|_| "Export output is still in use".to_string())?
-                .persist_noclobber(&output_path)
-                .map_err(|error| error.to_string())?;
-        }
-
-        Ok(output_path)
+        base.publish(
+            temporary_output,
+            &output_path,
+            published_frames.load(Ordering::Relaxed),
+        )
     }
 }
 
@@ -1205,6 +1206,7 @@ fn join_audio_thread(
 
 #[derive(Debug)]
 pub(crate) struct TemporaryExportOutput {
+    replaces: bool,
     path: tempfile::TempPath,
     #[cfg(unix)]
     file: std::fs::File,
@@ -1219,6 +1221,102 @@ impl AsRef<std::path::Path> for TemporaryExportOutput {
 }
 
 impl TemporaryExportOutput {
+    pub(crate) fn stage(output: &std::path::Path) -> Result<Self, String> {
+        let replaces = match std::fs::symlink_metadata(output) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.to_string()),
+            Ok(metadata) if !metadata.is_file() => {
+                return Err(format!(
+                    "Could not replace {}: it is not a regular file",
+                    output.display()
+                ));
+            }
+            Ok(_) => {
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    const GENERIC_WRITE: u32 = 0x4000_0000;
+                    const DELETE: u32 = 0x0001_0000;
+                    options.access_mode(GENERIC_WRITE | DELETE);
+                }
+                options
+                    .open(output)
+                    .map_err(|error| format!("Could not replace {}: {error}", output.display()))?;
+                true
+            }
+        };
+        let mut staged = temporary_export_output(output)?;
+        staged.replaces = replaces;
+        #[cfg(unix)]
+        if replaces && let Ok(metadata) = std::fs::metadata(output) {
+            staged.final_permissions = metadata.permissions();
+        }
+        Ok(staged)
+    }
+
+    pub(crate) fn publish(
+        self,
+        output: &std::path::Path,
+    ) -> Result<(), tempfile::PathPersistError> {
+        if !self.replaces {
+            return self.persist_noclobber(output);
+        }
+        #[cfg(unix)]
+        if let Err(error) = self.prepare_permissions() {
+            return Err(tempfile::PathPersistError {
+                error,
+                path: self.path,
+            });
+        }
+        self.path.persist(output)
+    }
+
+    pub(crate) fn publish_or_rename(self, output: &std::path::Path) -> Result<PathBuf, String> {
+        let replaces = self.replaces;
+        let failed = match self.publish(output) {
+            Ok(()) => return Ok(output.to_path_buf()),
+            Err(failed) => failed,
+        };
+        let free = output
+            .file_name()
+            .and_then(|name| name.to_str())
+            .zip(output.parent())
+            .filter(|_| replaces)
+            .and_then(|(name, folder)| {
+                frameever_utils::ensure_unique_filename(name, folder)
+                    .ok()
+                    .map(|name| folder.join(name))
+            });
+        let Some(free) = free else {
+            return Err(failed.to_string());
+        };
+        tracing::warn!(
+            error = %failed.error,
+            "The previous export could not be replaced; saving the new one under a free name"
+        );
+        failed
+            .path
+            .persist_noclobber(&free)
+            .map_err(|error| error.to_string())?;
+        Ok(free)
+    }
+
+    #[cfg(unix)]
+    fn prepare_permissions(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let path_metadata = std::fs::symlink_metadata(&self.path)?;
+        let file_metadata = self.file.metadata()?;
+        if !path_metadata.is_file()
+            || path_metadata.dev() != file_metadata.dev()
+            || path_metadata.ino() != file_metadata.ino()
+        {
+            return Err(std::io::Error::other("Export temporary file was replaced"));
+        }
+        self.file.set_permissions(self.final_permissions.clone())
+    }
+
     pub(crate) fn to_path_buf(&self) -> PathBuf {
         self.path.to_path_buf()
     }
@@ -1228,20 +1326,7 @@ impl TemporaryExportOutput {
         output: &std::path::Path,
     ) -> Result<(), tempfile::PathPersistError> {
         #[cfg(unix)]
-        let prepare_permissions = || {
-            use std::os::unix::fs::MetadataExt;
-            let path_metadata = std::fs::symlink_metadata(&self.path)?;
-            let file_metadata = self.file.metadata()?;
-            if !path_metadata.is_file()
-                || path_metadata.dev() != file_metadata.dev()
-                || path_metadata.ino() != file_metadata.ino()
-            {
-                return Err(std::io::Error::other("Export temporary file was replaced"));
-            }
-            self.file.set_permissions(self.final_permissions.clone())
-        };
-        #[cfg(unix)]
-        if let Err(error) = prepare_permissions() {
+        if let Err(error) = self.prepare_permissions() {
             return Err(tempfile::PathPersistError {
                 error,
                 path: self.path,
@@ -1284,6 +1369,7 @@ pub(crate) fn temporary_export_output(
     #[cfg(not(unix))]
     drop(file);
     Ok(TemporaryExportOutput {
+        replaces: false,
         path,
         #[cfg(unix)]
         file,
@@ -1880,6 +1966,59 @@ mod tests {
         drop(temporary.persist_noclobber(&output).unwrap_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_staged_export_replaces_the_previous_file_only_once_it_is_complete() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("export.mov");
+        std::fs::write(&output, b"previous").unwrap();
+
+        let abandoned = TemporaryExportOutput::stage(&output).unwrap();
+        std::fs::write(&abandoned, b"partial").unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+        drop(abandoned);
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        let finished = TemporaryExportOutput::stage(&output).unwrap();
+        std::fs::write(&finished, b"new").unwrap();
+        finished.publish(&output).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        assert!(TemporaryExportOutput::stage(directory.path()).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_by_a_player_does_not_cost_the_finished_export() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ_AND_WRITE: u32 = 0x3;
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("export.mov");
+        std::fs::write(&output, b"previous").unwrap();
+        let play = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_AND_WRITE)
+                .open(&output)
+                .unwrap()
+        };
+
+        let player = play();
+        assert!(TemporaryExportOutput::stage(&output).is_err());
+        drop(player);
+
+        let staged = TemporaryExportOutput::stage(&output).unwrap();
+        std::fs::write(&staged, b"new").unwrap();
+        let player = play();
+        let saved = staged.publish_or_rename(&output).unwrap();
+        drop(player);
+        assert_ne!(saved, output);
+        assert_eq!(std::fs::read(&saved).unwrap(), b"new");
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[cfg(unix)]

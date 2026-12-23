@@ -3611,6 +3611,7 @@ pub(crate) async fn render_video(
         (PreparedBase::Mp4(base), total)
     } else {
         let base = builder
+            .with_cancellation(cancel.clone())
             .build_video_only()
             .await
             .map_err(|error| error.to_string())?;

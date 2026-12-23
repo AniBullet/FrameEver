@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -511,12 +511,9 @@ impl Export {
             )?;
         }
 
-        let rendered = Arc::new(AtomicU32::new(0));
         let progress_stdout = Arc::clone(stdout);
-        let progress_rendered = Arc::clone(&rendered);
         let on_progress = move |frame_index: u32| {
             let count = (frame_index + 1).min(total_frames);
-            progress_rendered.store(count, Ordering::Relaxed);
             if progress_json {
                 let _ = emit_export_message(
                     &progress_stdout,
@@ -530,13 +527,6 @@ impl Export {
         };
 
         let output_path = exporter.export(on_progress).await?;
-
-        if total_frames > 0 && rendered.load(Ordering::Relaxed) == 0 {
-            let _ = std::fs::remove_file(&output_path);
-            return Err(format!(
-                "Export rendered 0 of {total_frames} frames; the recording may be unplayable. No output written."
-            ));
-        }
 
         if progress_json || completion_json {
             emit_export_message(
@@ -1015,15 +1005,13 @@ fn copy_instant_output(source_path: &Path, output_path: PathBuf) -> Result<PathB
         })?;
     }
 
-    std::fs::copy(source_path, &output_path).map_err(|e| {
+    frameever_export::copy_to_output(source_path, &output_path).map_err(|e| {
         format!(
             "Failed to copy instant recording from {} to {}: {e}",
             source_path.display(),
             output_path.display()
         )
-    })?;
-
-    Ok(output_path)
+    })
 }
 
 async fn export_instant_project(
@@ -1140,24 +1128,7 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
         )
         .await?;
 
-    let total_frames = exporter.total_frames(fps);
-    let rendered = Arc::new(AtomicU32::new(0));
-    let progress_rendered = Arc::clone(&rendered);
-    let on_progress = move |frame_index: u32| {
-        progress_rendered.store((frame_index + 1).min(total_frames), Ordering::Relaxed);
-        true
-    };
-
-    let output_path = exporter.export(on_progress).await?;
-
-    if total_frames > 0 && rendered.load(Ordering::Relaxed) == 0 {
-        let _ = std::fs::remove_file(&output_path);
-        return Err(format!(
-            "Export rendered 0 of {total_frames} frames; the recording may be unplayable. No output written."
-        ));
-    }
-
-    Ok(output_path)
+    exporter.export(|_| true).await
 }
 
 #[derive(Args)]

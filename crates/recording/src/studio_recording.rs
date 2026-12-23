@@ -1256,6 +1256,23 @@ struct FinishedPipeline {
     pub track_failures: Vec<TrackFailureRecord>,
 }
 
+impl FinishedPipeline {
+    fn start_times(&self) -> SegmentStartTimes {
+        let primed = [self.microphone.as_ref(), self.system_audio.as_ref()]
+            .map(|track| track.is_some_and(|track| keeps_aac_priming(&track.path)));
+        SegmentStartTimes::compute(
+            self.start_time,
+            self.screen.first_timestamp,
+            self.microphone.as_ref().map(|mic| mic.first_timestamp),
+            self.camera.as_ref().map(|camera| camera.first_timestamp),
+            self.system_audio
+                .as_ref()
+                .map(|audio| audio.first_timestamp),
+        )
+        .without_aac_priming(primed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegmentKept {
     Yes,
@@ -1460,6 +1477,8 @@ impl Pipeline {
         };
         let start_time = self.start_time;
         let start_gate = self.start_gate.clone();
+        let primed = [self.microphone.as_ref(), self.system_audio.as_ref()]
+            .map(|track| track.is_some_and(|track| keeps_aac_priming(track.path())));
         let mut display = Some(self.screen.first_timestamp_watch());
         let mut tracks = [
             self.microphone.as_ref().map(|p| p.first_timestamp_watch()),
@@ -1489,7 +1508,8 @@ impl Pipeline {
                         firsts[1],
                         firsts[2],
                         firsts[3],
-                    );
+                    )
+                    .without_aac_priming(primed);
                     if written != Some(times) {
                         // A blocking write and two fsyncs: keep them off the
                         // runtime workers the capture pipelines run on.
@@ -2697,6 +2717,35 @@ impl SegmentStartTimes {
             system_audio,
         }
     }
+
+    fn without_aac_priming(mut self, [mic, system_audio]: [bool; 2]) -> Self {
+        let priming = f64::from(frameever_enc_ffmpeg::aac::AACEncoder::FFMPEG_AAC_PRIMING)
+            / f64::from(sources::audio_mixer::AudioMixer::INFO.sample_rate);
+        let video = self.display.max(self.camera.unwrap_or(self.display));
+        let is_late = |start: f64| start - video > frameever_project::LATE_AUDIO_START_SECS;
+        let media_origin = |start: f64| {
+            let earlier = start - priming;
+            if is_late(start) && !is_late(earlier) {
+                start
+            } else {
+                earlier
+            }
+        };
+        if mic {
+            self.mic = self.mic.map(media_origin);
+        }
+        if system_audio {
+            self.system_audio = self.system_audio.map(media_origin);
+        }
+        self
+    }
+}
+
+fn keeps_aac_priming(track: &Path) -> bool {
+    cfg!(windows)
+        && track
+            .extension()
+            .is_some_and(|extension| extension == "m4a")
 }
 
 fn snap_nearby_start_time(
@@ -2766,22 +2815,7 @@ async fn stop_recording(
         .into_iter()
         .enumerate()
         .map(|(segment_index, s)| {
-            let start_times = SegmentStartTimes::compute(
-                s.pipeline.start_time,
-                s.pipeline.screen.first_timestamp,
-                s.pipeline
-                    .microphone
-                    .as_ref()
-                    .map(|mic| mic.first_timestamp),
-                s.pipeline
-                    .camera
-                    .as_ref()
-                    .map(|camera| camera.first_timestamp),
-                s.pipeline
-                    .system_audio
-                    .as_ref()
-                    .map(|audio| audio.first_timestamp),
-            );
+            let start_times = s.pipeline.start_times();
             let mic_start_time = start_times.mic;
             let camera_start_time = start_times.camera;
             let display_start_time = start_times.display;
@@ -6328,6 +6362,48 @@ mod tests {
 
     #[tokio::test]
     async fn in_progress_segments_persist_the_start_times_a_normal_stop_records() {
+        check_persisted_mic_start("audio-input.ogg", 0.0).await;
+    }
+
+    #[tokio::test]
+    async fn aac_priming_is_left_out_of_the_start_times_during_and_after_recording() {
+        let priming = if cfg!(windows) {
+            1_024.0 / 48_000.0
+        } else {
+            0.0
+        };
+        check_persisted_mic_start("audio-input.m4a", priming).await;
+    }
+
+    #[test]
+    fn aac_priming_moves_only_the_audio_that_keeps_it() {
+        let raw = SegmentStartTimes {
+            display: 0.0,
+            camera: Some(0.0),
+            mic: Some(0.0),
+            system_audio: Some(0.0),
+        };
+        let priming = 1_024.0 / 48_000.0;
+        for (mic, system) in [(true, false), (false, true), (true, true), (false, false)] {
+            let times = raw.without_aac_priming([mic, system]);
+            assert_eq!((times.display, times.camera), (0.0, Some(0.0)));
+            assert_eq!(times.mic, Some(if mic { -priming } else { 0.0 }));
+            assert_eq!(
+                times.system_audio,
+                Some(if system { -priming } else { 0.0 })
+            );
+        }
+        let late = SegmentStartTimes {
+            display: -0.05,
+            camera: Some(0.0),
+            mic: Some(frameever_project::LATE_AUDIO_START_SECS + 0.01),
+            system_audio: None,
+        };
+        assert_eq!(late.without_aac_priming([true, true]), late);
+        assert!(!keeps_aac_priming(Path::new("system_audio.ogg")));
+    }
+
+    async fn check_persisted_mic_start(name: &str, priming: f64) {
         let temp = tempfile::tempdir().unwrap();
         let segment_dir = temp.path().join("content/segments/segment-0");
         std::fs::create_dir_all(&segment_dir).unwrap();
@@ -6343,7 +6419,7 @@ mod tests {
             .await
             .unwrap();
         let (mut mic_tx, mic_rx) = futures::channel::mpsc::channel(16);
-        let microphone = OutputPipeline::builder(segment_dir.join("audio-input"))
+        let microphone = OutputPipeline::builder(segment_dir.join(name))
             .with_audio_source::<ChannelAudioSource>(ChannelAudioSourceConfig::new(
                 test_audio_info(),
                 mic_rx,
@@ -6404,13 +6480,14 @@ mod tests {
         drop(screen_tx);
         drop(mic_tx);
         let finished = pipeline.stop().await.unwrap().pipeline;
-        let at_stop = SegmentStartTimes::compute(
-            finished.start_time,
-            finished.screen.first_timestamp,
-            finished.microphone.as_ref().map(|mic| mic.first_timestamp),
-            None,
-            None,
-        );
+        let at_stop = finished.start_times();
+        let captured = finished
+            .microphone
+            .as_ref()
+            .unwrap()
+            .first_timestamp
+            .signed_duration_since_secs(finished.start_time);
+        assert!((during.mic.unwrap() - (captured - priming)).abs() < 1e-9);
         assert_eq!(during, at_stop);
         assert!(during.mic.unwrap() > during.display);
     }

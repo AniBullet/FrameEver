@@ -3,10 +3,10 @@ use frameever_rendering::{ProjectUniforms, RenderSegment, RenderedFrame};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use tracing::trace;
 
-use crate::{ExportError, ExporterBase, prepare_new_output};
+use crate::{ExportError, ExporterBase, mp4::TemporaryExportOutput};
 
 pub const DEFAULT_GIF_QUALITY: u8 = 90;
 
@@ -157,11 +157,9 @@ impl GifExportSettings {
             })
             .unwrap_or_default();
 
-        let temporary_output = prepare_new_output(&gif_output_path)?;
-        let mut gif_encoder = frameever_enc_gif::GifEncoderWrapper::new_with_quality(
-            temporary_output
-                .as_ref()
-                .map_or(gif_output_path.as_path(), AsRef::as_ref),
+        let temporary_output = Arc::new(TemporaryExportOutput::stage(&gif_output_path)?);
+        let gif_encoder = frameever_enc_gif::GifEncoderWrapper::new_with_quality(
+            AsRef::<std::path::Path>::as_ref(&*temporary_output),
             output_size.0,
             output_size.1,
             fps,
@@ -170,7 +168,10 @@ impl GifExportSettings {
         .map_err(|e| format!("Failed to create GIF encoder: {e}"))?;
 
         let sample_timing = base.sample_timing.clone();
+        let encoder_output = temporary_output.clone();
         let encoder_thread = tokio::task::spawn_blocking(move || {
+            let _encoder_output = encoder_output;
+            let mut gif_encoder = gif_encoder;
             let mut frame_count = 0;
 
             while let Some((frame, _frame_number)) = video_rx.blocking_recv() {
@@ -202,7 +203,7 @@ impl GifExportSettings {
                 return Err(ExportError::Other(format!("Failed to finish GIF: {e}")));
             }
 
-            Ok(())
+            Ok(frame_count)
         })
         .then(|f| async {
             f.map_err(|e| e.to_string())
@@ -232,13 +233,9 @@ impl GifExportSettings {
         )
         .then(|f| async { f.map_err(|v| v.to_string()) });
 
-        tokio::try_join!(encoder_thread, render_video_task)?;
-        if let Some(temporary_output) = temporary_output {
-            temporary_output
-                .persist_noclobber(&gif_output_path)
-                .map_err(|e| e.to_string())?;
-        }
-
-        Ok(gif_output_path)
+        let (encoded_frames, rendered) = tokio::join!(encoder_thread, render_video_task);
+        let encoded_frames = encoded_frames?;
+        rendered?;
+        base.publish(temporary_output, &gif_output_path, encoded_frames)
     }
 }

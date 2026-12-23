@@ -314,6 +314,7 @@ pub async fn estimate_export(
         streaming_output: None,
         audio_cancellation: None,
         range: None,
+        cancel: None,
         sample_windows: Some(windows.clone()),
         sample_timing: Some(timing.clone()),
         _media_activity: frameever_editor::MediaActivity::begin(),

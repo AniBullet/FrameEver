@@ -5,9 +5,9 @@ use frameever_rendering::{ProjectUniforms, RenderSegment, RenderedFrame};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use crate::{ExportError, ExporterBase};
+use crate::{ExportError, ExporterBase, mp4::TemporaryExportOutput};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Type)]
 pub struct MovExportSettings {
@@ -81,6 +81,9 @@ impl MovExportSettings {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
 
+        let temporary_output = Arc::new(TemporaryExportOutput::stage(&mov_output_path)?);
+        let encoder_output = temporary_output.clone();
+
         let video_info =
             VideoInfo::from_raw(RawVideoFormat::Rgba, output_size.0, output_size.1, fps);
 
@@ -88,7 +91,7 @@ impl MovExportSettings {
         let frame_windows = base.frame_windows(fps);
         let renumbered = frame_windows.is_some();
         let encoder_thread = tokio::task::spawn_blocking(move || {
-            let mut mov_encoder = MOVFile::init(mov_output_path.clone(), |output| {
+            let mut mov_encoder = MOVFile::init(encoder_output.to_path_buf(), |output| {
                 ProResEncoder::builder(video_info).build(output)
             })
             .map_err(|e| ExportError::Other(format!("Failed to create MOV encoder: {e}")))?;
@@ -134,7 +137,7 @@ impl MovExportSettings {
                 .finish()
                 .map_err(|e| ExportError::Other(format!("Failed to finish MOV: {e}")))?;
 
-            Ok(mov_output_path)
+            Ok(frame_count)
         })
         .then(|f| async {
             f.map_err(|e| e.to_string())
@@ -164,10 +167,10 @@ impl MovExportSettings {
         )
         .then(|f| async { f.map_err(|v| v.to_string()) });
 
-        let (output_path, _) =
-            tokio::try_join!(encoder_thread, render_video_task).map_err(|e| e.to_string())?;
-
-        Ok(output_path)
+        let (encoded_frames, rendered) = tokio::join!(encoder_thread, render_video_task);
+        let encoded_frames = encoded_frames?;
+        rendered?;
+        base.publish(temporary_output, &mov_output_path, encoded_frames)
     }
 }
 
