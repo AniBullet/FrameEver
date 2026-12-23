@@ -73,6 +73,7 @@ impl Default for LatencyCorrectionConfig {
 #[derive(Debug)]
 pub struct LatencyCorrector {
     estimator: OutputLatencyEstimator,
+    device_hint: Option<OutputLatencyHint>,
     config: LatencyCorrectionConfig,
     last_latency_used: Option<f64>,
     last_logged_latency_ms: Option<i32>,
@@ -82,6 +83,7 @@ pub struct LatencyCorrector {
 
 impl LatencyCorrector {
     pub fn new(hint: Option<OutputLatencyHint>, config: LatencyCorrectionConfig) -> Self {
+        let hint = hint.filter(|hint| hint.latency_secs.is_finite() && hint.latency_secs > 0.0);
         let estimator = match hint {
             Some(h) => OutputLatencyEstimator::from_hint(h),
             None => OutputLatencyEstimator::new(),
@@ -90,6 +92,7 @@ impl LatencyCorrector {
         let now = Instant::now();
         Self {
             estimator,
+            device_hint: hint,
             config,
             last_latency_used: None,
             last_logged_latency_ms: None,
@@ -110,10 +113,36 @@ impl LatencyCorrector {
 
     /// Update latency estimate from audio callback and return corrected latency
     pub fn update_from_callback(&mut self, info: &OutputCallbackInfo) -> f64 {
+        let timestamp = info.timestamp();
+        self.update_output_delay(
+            timestamp.playback.duration_since(&timestamp.callback),
+            cfg!(target_os = "macos"),
+        )
+    }
+
+    fn update_output_delay(&mut self, delay: Option<Duration>, core_audio: bool) -> f64 {
+        if let Some(hint) = self.device_hint
+            && (core_audio || hint.transport.is_wireless())
+        {
+            let latency = hint.latency_secs.min(MAX_LATENCY_SECS);
+            self.last_latency_used = Some(latency);
+            return latency;
+        }
+
+        let delay = delay.filter(|delay| delay.as_secs_f64() <= MAX_LATENCY_SECS);
+        if self.estimator.update_count() == 0
+            && self
+                .device_hint
+                .is_none_or(|hint| hint.transport == OutputTransportKind::Unknown)
+            && delay.is_some_and(|duration| duration.as_secs_f64() >= MIN_VALID_LATENCY_SECS)
+        {
+            self.estimator.reset();
+            self.last_latency_used = None;
+        }
         let previous_update_count = self.estimator.update_count();
         let estimated_latency_secs = self
             .estimator
-            .observe_callback(info)
+            .observe_latency(delay)
             .or(self.last_latency_used)
             .unwrap_or_default();
 
@@ -196,7 +225,6 @@ const WARMUP_GUARD_SAMPLES: u32 = 3;
 const WARMUP_SPIKE_RATIO: f64 = 50.0;
 #[cfg(not(target_os = "macos"))]
 const FALLBACK_WIRED_LATENCY_SECS: f64 = 0.03;
-#[cfg(target_os = "macos")]
 const WIRELESS_FALLBACK_LATENCY_SECS: f64 = 0.20;
 const WIRELESS_MIN_LATENCY_SECS: f64 = 0.12;
 
@@ -405,13 +433,28 @@ pub fn default_output_latency_hint(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let fallback = (buffer_size_frames as f64 / sample_rate as f64)
-            .clamp(FALLBACK_WIRED_LATENCY_SECS, MAX_LATENCY_SECS);
-        Some(OutputLatencyHint::new(
-            fallback,
-            OutputTransportKind::Unknown,
+        #[cfg(windows)]
+        let bluetooth = windows::default_output_is_bluetooth();
+        #[cfg(not(windows))]
+        let bluetooth = false;
+        Some(output_hint(
+            bluetooth,
+            f64::from(buffer_size_frames) / f64::from(sample_rate),
         ))
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn output_hint(bluetooth: bool, buffer_secs: f64) -> OutputLatencyHint {
+    let (floor, transport) = if bluetooth {
+        (
+            WIRELESS_FALLBACK_LATENCY_SECS,
+            OutputTransportKind::Wireless,
+        )
+    } else {
+        (FALLBACK_WIRED_LATENCY_SECS, OutputTransportKind::Unknown)
+    };
+    OutputLatencyHint::new(buffer_secs.clamp(floor, MAX_LATENCY_SECS), transport)
 }
 
 /// Whether the default output device is the built-in output, whose stream can
@@ -691,7 +734,9 @@ mod macos {
             OutputTransportKind::Airplay => {
                 latency_secs = latency_secs.max(AIRPLAY_MIN_LATENCY_SECS);
             }
-            OutputTransportKind::Wireless | OutputTransportKind::ContinuityWireless => {
+            OutputTransportKind::Wireless | OutputTransportKind::ContinuityWireless
+                if device_latency_frames == 0 && stream_latency_frames == 0 =>
+            {
                 latency_secs = latency_secs.max(WIRELESS_MIN_LATENCY_SECS);
             }
             _ => {}
@@ -747,7 +792,8 @@ mod windows {
     use windows::{
         Win32::Devices::FunctionDiscovery::PKEY_Device_EnumeratorName,
         Win32::Media::Audio::{
-            DEVICE_STATE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+            DEVICE_STATE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eConsole,
+            eRender,
         },
         Win32::System::Com::{
             CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ,
@@ -787,6 +833,31 @@ mod windows {
         BLUETOOTH_DEVICE_PATTERNS
             .iter()
             .any(|pattern| lower.contains(pattern))
+    }
+
+    fn is_bluetooth_output_bus(bus: &str) -> bool {
+        let bus = bus.to_lowercase();
+        bus.starts_with("bth") || bus.contains("bluetooth")
+    }
+
+    pub fn default_output_is_bluetooth() -> bool {
+        default_output_bus().is_some_and(|bus| is_bluetooth_output_bus(&bus))
+    }
+
+    fn default_output_bus() -> Option<String> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let props = device.OpenPropertyStore(STGM_READ).ok()?;
+            let bus = props.GetValue(&PKEY_Device_EnumeratorName).ok()?;
+            let name = bus.Anonymous.Anonymous.Anonymous.pwszVal;
+            if name.0.is_null() {
+                return None;
+            }
+            PCWSTR(name.0).to_string().ok()
+        }
     }
 
     fn detect_transport_via_mmdevice(device_name: &str) -> Option<OutputTransportKind> {
@@ -913,6 +984,21 @@ mod windows {
         use super::*;
 
         #[test]
+        fn only_bluetooth_buses_count_as_wireless() {
+            for bus in ["BTHENUM", "BTHHFENUM", "BTHLEDevice"] {
+                assert!(is_bluetooth_output_bus(bus), "{bus}");
+            }
+            for bus in ["USB", "HDAUDIO", "SWD", "ROOT", ""] {
+                assert!(!is_bluetooth_output_bus(bus), "{bus}");
+            }
+        }
+
+        #[test]
+        fn the_default_output_can_be_read_without_failing() {
+            println!("bus {:?}", default_output_bus());
+        }
+
+        #[test]
         fn detects_airpods() {
             assert!(is_likely_bluetooth_device("AirPods Pro"));
             assert!(is_likely_bluetooth_device("airpods"));
@@ -948,6 +1034,63 @@ mod windows {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn core_audio_does_not_replace_hardware_latency_with_one_callback_period() {
+        for millis in [7, 45, 85, 120, 180, 235, 340] {
+            let expected = f64::from(millis) / 1000.0;
+            let hint = OutputLatencyHint::new(expected, OutputTransportKind::Wireless);
+            let mut corrector = LatencyCorrector::new(Some(hint), Default::default());
+            for buffer_ms in [5, 10, 22, 80].into_iter().cycle().take(500) {
+                let delay = Some(Duration::from_millis(buffer_ms));
+                assert_eq!(corrector.update_output_delay(delay, true), expected);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_bluetooth_output_keeps_its_delay_whatever_the_callback_reports() {
+        let mut bluetooth =
+            LatencyCorrector::new(Some(output_hint(true, 0.01)), Default::default());
+        let mut wired = LatencyCorrector::new(Some(output_hint(false, 0.01)), Default::default());
+        for millis in [10, 3, 22, 10].into_iter().cycle().take(500) {
+            let delay = Some(Duration::from_millis(millis));
+            assert_eq!(bluetooth.update_output_delay(delay, false), 0.2);
+            assert!(wired.update_output_delay(delay, false) < 0.04);
+        }
+    }
+
+    #[test]
+    fn invalid_core_audio_hints_allow_the_first_valid_callback_delay() {
+        for seconds in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let hint = OutputLatencyHint::new(seconds, OutputTransportKind::Wireless);
+            let mut corrector = LatencyCorrector::new(Some(hint), Default::default());
+            assert_eq!(corrector.update_output_delay(None, true), 0.0);
+            let period = Duration::from_millis(12);
+            assert_eq!(corrector.update_output_delay(Some(period), true), 0.012);
+        }
+    }
+
+    #[test]
+    fn first_valid_backend_delay_supersedes_the_fallback_even_during_warmup() {
+        for millis in [5, 22, 80, 150, 260, 400] {
+            let hint = OutputLatencyHint::new(0.03, OutputTransportKind::Unknown);
+            let mut corrector = LatencyCorrector::new(Some(hint), Default::default());
+            for delay in [None, Some(Duration::ZERO), Some(Duration::from_secs(30))] {
+                assert_eq!(corrector.update_output_delay(delay, false), 0.03);
+            }
+            let delay = Duration::from_millis(millis);
+            assert_eq!(
+                corrector.update_output_delay(Some(delay), false),
+                delay.as_secs_f64()
+            );
+            assert_eq!(
+                corrector.update_output_delay(None, false),
+                delay.as_secs_f64()
+            );
+        }
+    }
 
     #[test]
     fn latency_estimator_increases_quickly() {

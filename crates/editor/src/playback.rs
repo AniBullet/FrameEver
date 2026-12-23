@@ -1461,9 +1461,6 @@ impl Playback {
             #[cfg(target_os = "windows")]
             let _timer_guard = WindowsTimerResolution::set_high_precision();
 
-            // Attach this playback's audio to the session's persistent output
-            // stream. Blocks until the live callback is consuming the source,
-            // so the clock below never runs ahead of audible audio.
             diagnostic.field(Field::number(
                 "warmup_ms",
                 warmup_start.elapsed().as_millis() as u64,
@@ -1471,31 +1468,34 @@ impl Playback {
             diagnostic.stage("initializing_audio_output");
             let audio_spawn_start = Instant::now();
             let _ = audio_playhead_tx.send(playback_start_frame as f64 / fps_f64);
-            let mut audio_generation = if adopted.is_some() {
+            let audio_start = if adopted.is_some() {
                 None
             } else if !has_playback_audio(&audio_segments, has_extra_audio) {
                 info!("No audio segments found, skipping audio playback.");
                 None
             } else {
-                self.audio_output.play(PlaySpec {
+                self.audio_output.play_timed(PlaySpec {
                     segments: audio_segments.clone(),
                     music: self.music.clone(),
                     input_sounds: input_sounds.clone(),
                     project: self.project.borrow().clone(),
                     duration_secs: duration,
                     start_playhead_secs: playback_start_frame as f64 / fps_f64,
-                    playhead_rx: audio_playhead_rx.clone(),
+                    playhead_rx: audio_playhead_tx.subscribe(),
                     preview_speed: self.preview_speed.clone(),
                 })
             };
+            let mut audio_generation = audio_start.map(|(generation, _)| generation);
             let mut has_audio = audio_generation.is_some();
+            let mut start = audio_start.map_or_else(Instant::now, |(_, at)| at);
+            let clock_delay = start.saturating_duration_since(start_call);
             if let Some(telemetry) = &self.telemetry {
                 telemetry.emit(PlaybackTelemetryEvent::AudioPipelineReady {
                     elapsed: audio_spawn_start.elapsed(),
                     has_audio,
                 });
                 telemetry.emit(PlaybackTelemetryEvent::ClockStarted {
-                    elapsed: start_call.elapsed(),
+                    elapsed: clock_delay,
                 });
             }
             diagnostic.field(Field::number(
@@ -1504,12 +1504,12 @@ impl Playback {
             ));
             diagnostic.field(Field::number(
                 "clock_start_ms",
-                start_call.elapsed().as_millis() as u64,
+                clock_delay.as_millis() as u64,
             ));
             diagnostic.field(Field::flag("audio_output_started", has_audio));
             diagnostic.stage("playing");
-            let mut start = Instant::now();
             let mut clock_anchor_frame = playback_start_frame;
+            let mut show_before_sound = total_frames_rendered == 0;
 
             let mut transitioned_audio = None;
             let mut last_adopted_frame = None;
@@ -1552,7 +1552,7 @@ impl Playback {
                         project,
                         duration_secs: duration,
                         start_playhead_secs: frame_number as f64 / fps_f64,
-                        playhead_rx: audio_playhead_rx.clone(),
+                        playhead_rx: audio_playhead_tx.subscribe(),
                         preview_speed: self.preview_speed.clone(),
                     });
                     let started = runtime.block_on(async {
@@ -1566,10 +1566,11 @@ impl Playback {
                         break;
                     }
                     audio_generation = Some(ticket.generation());
+                    start = ticket.audible_at();
+                    show_before_sound = true;
                     transitioned_audio = Some(ticket);
                     has_audio = true;
                     clock_anchor_frame = frame_number;
-                    start = Instant::now();
                 }
                 if let Some(adoption) = adopted {
                     let Some(snapshot) = adoption.snapshot() else {
@@ -1602,13 +1603,29 @@ impl Playback {
                     frame_number = target;
                     clock_anchor_frame = target;
                     start = Instant::now();
+                    show_before_sound = true;
                     prefetch_buffer.clear();
                     frame_cache.evict_far_from(target, limit_now as u32);
                     let _ = frame_request_tx.send((seek_generation, target));
                     let _ = playback_position_tx.send(target);
                     event_tx.send(PlaybackEvent::Frame(target)).ok();
-                    if has_audio && audio_playhead_tx.send(target as f64 / fps_f64).is_err() {
-                        break 'playback;
+                    if let Some(generation) = audio_generation {
+                        let target_secs = target as f64 / fps_f64;
+                        let Some(audible_at) = runtime.block_on(wait_for_audio(
+                            &mut stop_rx,
+                            &seek_rx,
+                            self.audio_output.seek(generation, target_secs),
+                        )) else {
+                            continue 'playback;
+                        };
+                        if let Some(at) = audible_at {
+                            start = at;
+                        } else {
+                            start = Instant::now();
+                            if audio_playhead_tx.send(target_secs).is_err() {
+                                break 'playback;
+                            }
+                        }
                     }
                     continue;
                 }
@@ -1651,7 +1668,7 @@ impl Playback {
                             &audio_segments,
                             !self.music.is_empty() || spec.input_sounds.is_some(),
                         ) {
-                            let ticket = self.audio_output.prepare_playback(spec);
+                            let ticket = self.audio_output.join_playback(spec);
                             audio_generation = Some(ticket.generation());
                             transitioned_audio = Some(ticket);
                             has_audio = true;
@@ -1704,7 +1721,15 @@ impl Playback {
                 let frame_offset = frame_number.saturating_sub(clock_anchor_frame) as f64;
                 let next_deadline = start + frame_duration.mul_f64(frame_offset / speed.as_f64());
 
-                if adopted.is_none() {
+                let ahead_of_sound =
+                    adopted.is_none() && show_before_sound && Instant::now() < start;
+                if adopted.is_none() && !ahead_of_sound {
+                    show_before_sound = false;
+                    if start.saturating_duration_since(Instant::now()) > frame_duration
+                        && !runtime.block_on(wait_until_audible(&mut stop_rx, &seek_rx, start))
+                    {
+                        continue 'playback;
+                    }
                     precision_sleep_sync(next_deadline);
                 }
 
@@ -1778,6 +1803,28 @@ impl Playback {
                 let playback_time = frame_number as f64 / fps_f64;
                 if playback_time >= duration {
                     break;
+                }
+
+                if ahead_of_sound
+                    && frame_cache.get(frame_number).is_none()
+                    && !prefetch_buffer
+                        .iter()
+                        .any(|frame| frame.frame_number == frame_number)
+                {
+                    const RETRY: Duration = Duration::from_millis(8);
+                    if prefetch_buffer.len() >= prefetch_frame_limit.load(Ordering::Relaxed) {
+                        std::thread::sleep(RETRY);
+                        continue;
+                    }
+                    match receive_prefetched_frame(&prefetch_rx, seek_generation, RETRY) {
+                        Ok(frame) if frame.frame_number >= frame_number => {
+                            observe_prefetched_frame(&frame, &mut largest_prefetched_frame_bytes);
+                            prefetch_buffer.push_back(frame);
+                        }
+                        Ok(_) | Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std_mpsc::RecvTimeoutError::Disconnected) => break 'playback,
+                    }
+                    continue;
                 }
 
                 let mut was_cached = false;
@@ -2182,6 +2229,12 @@ impl Playback {
                     last_adopted_frame = Some(frame_number);
                     continue;
                 }
+                if ahead_of_sound {
+                    show_before_sound = false;
+                    if !runtime.block_on(wait_until_audible(&mut stop_rx, &seek_rx, start)) {
+                        continue 'playback;
+                    }
+                }
 
                 frame_number = speed.next_frame(frame_number);
                 let _ = playback_position_tx.send(frame_number);
@@ -2260,6 +2313,30 @@ impl Playback {
     }
 }
 
+async fn wait_for_audio<T>(
+    stop: &mut watch::Receiver<bool>,
+    seek: &watch::Receiver<(u64, u32)>,
+    ready: impl Future<Output = T>,
+) -> Option<T> {
+    let mut newer_seek = seek.clone();
+    tokio::select! {
+        biased;
+        _ = stop.changed() => None,
+        Ok(()) = newer_seek.changed() => None,
+        value = ready => Some(value),
+    }
+}
+
+async fn wait_until_audible(
+    stop: &mut watch::Receiver<bool>,
+    seek: &watch::Receiver<(u64, u32)>,
+    start: Instant,
+) -> bool {
+    wait_for_audio(stop, seek, tokio::time::sleep_until(start.into()))
+        .await
+        .is_some()
+}
+
 struct AdoptedPlaybackGuard(Option<crate::PreparingPlaybackAdoption>);
 
 impl Drop for AdoptedPlaybackGuard {
@@ -2302,6 +2379,19 @@ impl PlaybackHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn audio_wait_yields_to_stop_or_a_newer_seek_without_consuming_the_seek() {
+        let (stop_tx, mut stop) = watch::channel(false);
+        let (seek_tx, mut seek) = watch::channel((0, 0));
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 7 }).await, Some(7));
+        seek_tx.send((1, 700)).unwrap();
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 8 }).await, None);
+        assert!(seek.has_changed().unwrap());
+        assert_eq!(*seek.borrow_and_update(), (1, 700));
+        stop_tx.send(true).unwrap();
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 9 }).await, None);
+    }
 
     #[test]
     fn source_audio_offset_edits_refresh_playback_for_the_recording_clip() {

@@ -2067,6 +2067,20 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> PrerenderedAudioBuffer<T> {
     }
 
     #[cfg(test)]
+    pub(crate) fn hold_streaming_samples(&mut self, ready_frames: usize) -> impl FnOnce() + use<T> {
+        let PrerenderedAudioBufferMode::Streaming(buffer) = &mut self.mode else {
+            panic!("expected streaming audio");
+        };
+        let timeline = buffer.timeline.clone();
+        timeline.stop.store(true, Ordering::Release);
+        buffer.worker.take().unwrap().join().unwrap();
+        let end = timeline
+            .published_end
+            .swap(ready_frames * buffer.channels, Ordering::AcqRel);
+        move || timeline.published_end.store(end, Ordering::Release)
+    }
+
+    #[cfg(test)]
     fn wait_until_fully_rendered(&self) {
         match &self.mode {
             PrerenderedAudioBufferMode::Progressive(buffer) => buffer.wait_until_fully_rendered(),
@@ -2076,7 +2090,6 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> PrerenderedAudioBuffer<T> {
 
     /// Blocks until the next `samples` reads are rendered (or the render
     /// finished or failed). Returns false on timeout or failure.
-    #[cfg(feature = "test-hooks")]
     pub(crate) fn wait_until_rendered(&self, samples: usize, timeout: std::time::Duration) -> bool {
         let deadline = std::time::Instant::now() + timeout;
         loop {
@@ -2085,7 +2098,7 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> PrerenderedAudioBuffer<T> {
                 PrerenderedAudioBufferMode::Streaming(buffer) => buffer.rendered(samples),
             };
             match ready {
-                Some(ready) if !ready && std::time::Instant::now() < deadline => {
+                Some(false) if !timeout.is_zero() && std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_micros(200));
                 }
                 Some(ready) => return ready,
@@ -2099,6 +2112,27 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> PrerenderedAudioBuffer<T> {
             PrerenderedAudioBufferMode::Progressive(buffer) => buffer.set_playhead(playhead_secs),
             PrerenderedAudioBufferMode::Streaming(buffer) => buffer.set_playhead(playhead_secs),
         }
+    }
+
+    pub(crate) fn align_for_join(&mut self, playhead_secs: f64, samples: usize) -> bool {
+        if let PrerenderedAudioBufferMode::Streaming(buffer) = &mut self.mode {
+            if buffer.timeline.published_generation.load(Ordering::Acquire) != buffer.generation {
+                return false;
+            }
+            let position = output_sample_index(
+                playhead_secs,
+                buffer.sample_rate,
+                buffer.channels,
+                usize::MAX,
+            );
+            let end = buffer.timeline.published_end.load(Ordering::Acquire);
+            if position > end && position - end <= buffer.timeline.samples.len() {
+                buffer.advance_to(end);
+                return false;
+            }
+        }
+        self.set_playhead(playhead_secs);
+        self.wait_until_rendered(samples, std::time::Duration::ZERO)
     }
 
     pub(crate) fn try_align_prepared_playhead(&mut self, playhead_secs: f64) -> bool {
@@ -2293,7 +2327,6 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
 
     /// Whether the next `samples` reads are rendered; `None` once the
     /// render can no longer produce them.
-    #[cfg(feature = "test-hooks")]
     fn rendered(&self, samples: usize) -> Option<bool> {
         let timeline = &self.timeline;
         let start = self.read_position.min(timeline.samples.len());
@@ -2535,7 +2568,6 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> StreamingAudioBuffer<T> {
         }
     }
 
-    #[cfg(feature = "test-hooks")]
     fn rendered(&self, samples: usize) -> Option<bool> {
         if self.timeline.failed.load(Ordering::Acquire) {
             return None;
@@ -2579,6 +2611,11 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> StreamingAudioBuffer<T> {
         {
             return false;
         }
+        self.advance_to(position);
+        true
+    }
+
+    fn advance_to(&mut self, position: usize) {
         self.read_position = position;
         self.timeline
             .consumed_position
@@ -2586,7 +2623,6 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> StreamingAudioBuffer<T> {
         if let Some(worker) = &self.worker {
             worker.thread().unpark();
         }
-        true
     }
 
     fn current_audible_playhead(&self, device_latency_secs: f64) -> f64 {
@@ -2618,13 +2654,7 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> StreamingAudioBuffer<T> {
                 silence
             };
         }
-        self.read_position = self.read_position.saturating_add(buffer.len());
-        self.timeline
-            .consumed_position
-            .store(self.read_position, Ordering::Release);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.advance_to(self.read_position.saturating_add(buffer.len()));
     }
 }
 
