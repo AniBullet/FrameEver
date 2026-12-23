@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::Path;
 
+use crate::{HoldEdge, TimeMap};
+
 pub const KEYBOARD_EVENTS_FILE_NAME: &str = "keyboard.bin";
 pub const LEGACY_KEYBOARD_EVENTS_FILE_NAME: &str = "keyboard.json";
 const KEYBOARD_EVENTS_MAGIC: &[u8; 6] = b"CPKB01";
@@ -660,19 +662,7 @@ fn project_legacy_keyboard_track(
     timeline: &crate::TimelineConfiguration,
     settings: &crate::KeyboardSettings,
 ) -> Vec<KeyboardTrackSegment> {
-    let offsets = crate::caption_timing::clip_timeline_offsets(timeline);
-    let holds = timeline.hold_windows();
-    let to_output = |effective: f64, end: bool| {
-        let mut output = effective;
-        for (start, finish) in &holds {
-            if output > *start || (!end && output == *start) {
-                output += finish - start;
-            } else {
-                break;
-            }
-        }
-        output
-    };
+    let time_map = TimeMap::new(timeline);
     let mut result: Vec<_> = timeline
         .keyboard_segments
         .iter()
@@ -695,13 +685,14 @@ fn project_legacy_keyboard_track(
             if !start.is_finite() || !end.is_finite() || end <= start {
                 continue;
             }
-            let map = |time: f64, end: bool| {
-                to_output(offsets[index] + (time - source_start) / clip.timescale, end)
+            let map = |time: f64, edge: HoldEdge| {
+                let played = (time - source_start) / clip.timescale;
+                time_map.output_at(time_map.clips[index].effective_start + played, edge)
             };
             let mut segment = previous.clone();
             segment.id = format!("kb-edit-legacy-{index}-{}", previous.id);
-            segment.start = map(start, false);
-            segment.end = map(end, true);
+            segment.start = map(start, HoldEdge::AfterHold);
+            segment.end = map(end, HoldEdge::BeforeHold);
             let retained: Vec<bool> = previous
                 .keys
                 .iter()
@@ -728,8 +719,10 @@ fn project_legacy_keyboard_track(
                 .filter(|(_, keep)| *keep)
                 .map(|(key, _)| KeyPressDisplay {
                     key: key.key.clone(),
-                    time_offset: ((map(previous.start + key.time_offset / 1000.0, false)
-                        - segment.start)
+                    time_offset: ((map(
+                        previous.start + key.time_offset / 1000.0,
+                        HoldEdge::AfterHold,
+                    ) - segment.start)
                         * 1000.0)
                         .max(0.0),
                 })
@@ -874,8 +867,7 @@ pub fn synchronize_legacy_keyboard(
     }
     let mut generated =
         project_keyboard_events(takes.as_deref().unwrap_or_default(), timeline, &settings);
-    let clip_offsets = crate::caption_timing::clip_timeline_offsets(timeline);
-    let holds = timeline.hold_windows();
+    let time_map = TimeMap::new(timeline);
     for segment in &mut generated {
         let Some(index) = segment
             .id
@@ -885,15 +877,10 @@ pub fn synchronize_legacy_keyboard(
         else {
             continue;
         };
-        let Some(clip) = timeline.segments.get(index) else {
+        let Some(clip) = time_map.clips.get(index) else {
             continue;
         };
-        let held_time: f64 = holds
-            .iter()
-            .map(|(start, end)| (segment.start - start).clamp(0.0, end - start))
-            .sum();
-        let source_time =
-            clip.start + (segment.start - held_time - clip_offsets[index]) * clip.timescale;
+        let source_time = clip.source_at(time_map.effective_at(segment.start));
         let captured = source_time + legacy_keyboard_capture_offset(meta, clip.recording_clip);
         let Some(source) = legacy
             .iter()
@@ -995,43 +982,28 @@ pub(crate) struct ClipWindow<'a> {
     pub edited_end: f64,
 }
 
-pub(crate) fn clip_windows(timeline: &crate::TimelineConfiguration) -> Vec<ClipWindow<'_>> {
-    let mut edited_start = 0.0;
-    let mut windows = Vec::with_capacity(timeline.segments.len());
-    for (index, clip) in timeline.segments.iter().enumerate() {
-        if !clip.start.is_finite()
-            || !clip.end.is_finite()
-            || !clip.timescale.is_finite()
-            || clip.timescale <= 0.0
-            || clip.end <= clip.start
-        {
-            continue;
-        }
-        edited_start -= timeline
-            .effective_transition(index)
-            .map_or(0.0, |transition| transition.duration);
-        let edited_end = edited_start + clip.duration();
-        windows.push(ClipWindow {
+pub(crate) fn clip_windows<'a>(
+    timeline: &'a crate::TimelineConfiguration,
+    time_map: &TimeMap,
+) -> Vec<ClipWindow<'a>> {
+    timeline
+        .segments
+        .iter()
+        .zip(&time_map.clips)
+        .filter(|(clip, _)| {
+            clip.start.is_finite()
+                && clip.end.is_finite()
+                && clip.timescale.is_finite()
+                && clip.timescale > 0.0
+                && clip.end > clip.start
+        })
+        .map(|(clip, span)| ClipWindow {
             clip,
-            index,
-            edited_start,
-            edited_end,
-        });
-        edited_start = edited_end;
-    }
-    windows
-}
-
-pub(crate) fn held_output_time(holds: &[(f64, f64)], time: f64, end: bool) -> f64 {
-    let mut output = time;
-    for (start, finish) in holds {
-        if output > *start || (!end && output == *start) {
-            output += finish - start;
-        } else {
-            break;
-        }
-    }
-    output
+            index: span.segment,
+            edited_start: span.effective_start,
+            edited_end: span.effective_end(),
+        })
+        .collect()
 }
 
 pub(crate) fn project_keyboard_events(
@@ -1039,8 +1011,7 @@ pub(crate) fn project_keyboard_events(
     timeline: &crate::TimelineConfiguration,
     settings: &crate::KeyboardSettings,
 ) -> Vec<KeyboardTrackSegment> {
-    let holds = timeline.hold_windows();
-    let output_time = |time: f64, end: bool| held_output_time(&holds, time, end);
+    let time_map = TimeMap::new(timeline);
     let mut result = Vec::new();
     let mut prepared: Vec<Option<PreparedKeyboardEvents>> =
         (0..takes.len()).map(|_| None).collect();
@@ -1049,7 +1020,7 @@ pub(crate) fn project_keyboard_events(
         index,
         edited_start,
         edited_end,
-    } in clip_windows(timeline)
+    } in clip_windows(timeline, &time_map)
     {
         if let Some((events, capture_offset)) = takes.get(clip.recording_clip as usize)
             && capture_offset.is_finite()
@@ -1066,7 +1037,7 @@ pub(crate) fn project_keyboard_events(
                 } else {
                     edited_start + (event.time_ms / 1000.0 - source_start) / clip.timescale
                 };
-                projected.time_ms = output_time(time, false) * 1000.0;
+                projected.time_ms = time_map.output_at(time, HoldEdge::AfterHold) * 1000.0;
                 presses.push(projected);
             }
             let events = KeyboardEvents { presses };
@@ -1084,7 +1055,9 @@ pub(crate) fn project_keyboard_events(
             };
             for segment in &mut grouped {
                 segment.id = format!("kb-edit-{index}-{}", segment.id);
-                segment.end = segment.end.min(output_time(edited_end, true));
+                segment.end = segment
+                    .end
+                    .min(time_map.output_at(edited_end, HoldEdge::BeforeHold));
             }
             result.extend(
                 grouped
@@ -2643,6 +2616,43 @@ mod timing_tests {
         let mut reopened = serde_json::from_str(&saved).unwrap();
         synchronize_legacy_keyboard(&meta, &mut reopened);
         assert_eq!(serde_json::to_string(&reopened).unwrap(), saved);
+    }
+
+    #[test]
+    fn authored_legacy_keys_cut_by_a_clip_start_appear_after_its_opening_title() {
+        for (clip_start, capture_offset) in [(0.87, 0.203), (1.1, 0.2), (0.7, 0.1), (2.3, 0.417)] {
+            let meta: crate::RecordingMeta = serde_json::from_value(serde_json::json!({
+                "pretty_name":"titled", "segments":[
+                    {"display":{"path":"display.mp4","fps":30,"start_time":capture_offset}}
+                ],"cursors":{}
+            }))
+            .unwrap();
+            let mut project = crate::ProjectConfiguration {
+                timeline: Some(timeline(serde_json::json!([
+                    {"start":clip_start,"end":6.0,"timescale":1.0}
+                ]))),
+                ..Default::default()
+            };
+            let mut track = group_key_events(
+                &events(&[("a", 0.1), ("b", 3.0)]),
+                5000.0,
+                1000.0,
+                true,
+                true,
+            )
+            .remove(0);
+            track.id = "authored".into();
+            track.color_override = Some("#123456".into());
+            let timeline = project.timeline.as_mut().unwrap();
+            timeline.keyboard_segments.push(track);
+            timeline.text_segments = serde_json::from_value(serde_json::json!([
+                {"start":0.0,"end":3.0,"layout":"fullscreen","enabled":true}
+            ]))
+            .unwrap();
+            synchronize_legacy_keyboard(&meta, &mut project);
+            let segments = &project.timeline.as_ref().unwrap().keyboard_segments;
+            assert_eq!(segments[0].start, 3.0, "clip starting at {clip_start}");
+        }
     }
 
     #[test]

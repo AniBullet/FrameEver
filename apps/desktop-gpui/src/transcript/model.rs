@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use frameever_project::filler_words::{FillerWord, detect_filler_words, normalize_word};
-use frameever_project::{CaptionWord, CaptionsData, TimelineConfiguration};
+use frameever_project::{
+    CaptionWord, CaptionsData, ClipSpan, HoldEdge, TimeMap, TimelineConfiguration,
+};
 use gpui::SharedString;
 
 use super::energy::EnergyEnvelope;
-use crate::editor_edits;
-use crate::editor_timeline;
 
 const PARAGRAPH_PAUSE: f64 = 1.6;
 const SENTENCE_PARAGRAPH_PAUSE: f64 = 0.7;
@@ -299,65 +299,9 @@ impl TranscriptDoc {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mapping {
-    pub segment: usize,
-    pub recording_clip: u32,
-    pub source_start: f64,
-    pub source_end: f64,
-    pub effective_start: f64,
-    pub timescale: f64,
-}
-
-impl Mapping {
-    pub fn effective_end(&self) -> f64 {
-        self.effective_start + (self.source_end - self.source_start) / self.timescale
-    }
-
-    pub fn effective_at(&self, source: f64) -> f64 {
-        self.effective_start + (source - self.source_start) / self.timescale
-    }
-}
-
-pub fn recording_offsets(recording_durations: &[f64]) -> Vec<f64> {
-    let mut offsets = Vec::with_capacity(recording_durations.len());
-    let mut total = 0.0;
-    for duration in recording_durations {
-        offsets.push(total);
-        total += duration;
-    }
-    offsets
-}
-
-pub fn build_mappings(
-    timeline: &TimelineConfiguration,
-    recording_durations: &[f64],
-) -> Vec<Mapping> {
-    let offsets = recording_offsets(recording_durations);
-    editor_timeline::clip_timeline_offsets(timeline)
-        .into_iter()
-        .zip(&timeline.segments)
-        .enumerate()
-        .map(|(segment_index, (effective_start, segment))| {
-            let offset = offsets
-                .get(segment.recording_clip as usize)
-                .copied()
-                .unwrap_or(0.0);
-            Mapping {
-                segment: segment_index,
-                recording_clip: segment.recording_clip,
-                source_start: offset + segment.start,
-                source_end: offset + segment.end,
-                effective_start,
-                timescale: segment.timescale,
-            }
-        })
-        .collect()
-}
 pub struct TranscriptEdl {
     pub kept: Vec<bool>,
-    pub mappings: Vec<Mapping>,
-    pub holds: Vec<(f64, f64)>,
+    pub map: TimeMap,
     pub kept_ranges: Vec<Range<f64>>,
     pub cut_runs: Vec<Range<usize>>,
     pub kept_count: usize,
@@ -416,8 +360,8 @@ impl TranscriptEdl {
         timeline: &TimelineConfiguration,
         recording_durations: &[f64],
     ) -> Self {
-        let mappings = build_mappings(timeline, recording_durations);
-        let kept_ranges = kept_ranges(&mappings);
+        let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+        let kept_ranges = kept_ranges(&map.clips);
         let mut kept = Vec::with_capacity(doc.voiced.len());
         let mut cursor = 0;
         for word in &doc.voiced {
@@ -462,8 +406,7 @@ impl TranscriptEdl {
         Self {
             kept_count: kept.iter().filter(|kept| **kept).count(),
             kept,
-            mappings,
-            holds: timeline.hold_windows(),
+            map,
             kept_ranges,
             cut_runs,
         }
@@ -483,18 +426,20 @@ impl TranscriptEdl {
 
     pub fn source_to_output(&self, source: f64) -> Option<f64> {
         let mapping = self
-            .mappings
+            .map
+            .clips
             .iter()
             .find(|mapping| mapping.source_start <= source && source < mapping.source_end)
             .or_else(|| {
-                self.mappings
+                self.map
+                    .clips
                     .iter()
                     .find(|mapping| (mapping.source_end - source).abs() < 1e-9)
             })?;
-        Some(editor_edits::effective_to_output(
-            &self.holds,
-            mapping.effective_at(source),
-        ))
+        Some(
+            self.map
+                .output_at(mapping.effective_at(source), HoldEdge::AfterHold),
+        )
     }
 
     pub fn audible_part(&self, span: &Range<f64>) -> Option<Range<f64>> {
@@ -544,20 +489,22 @@ impl TranscriptEdl {
 
     pub fn source_pieces(&self, output: Range<f64>) -> Option<Vec<Range<f64>>> {
         if self
+            .map
             .holds
             .iter()
             .any(|(start, end)| *start < output.end && output.start < *end)
         {
             return None;
         }
-        let from = output.start - editor_edits::held_time_before(&self.holds, output.start);
+        let from = self.map.effective_at(output.start);
         let until = from + (output.end - output.start);
         let first = self
-            .mappings
+            .map
+            .clips
             .partition_point(|mapping| mapping.effective_end() <= from + 1e-9);
         let mut pieces = Vec::new();
         let mut previous_end: Option<f64> = None;
-        for mapping in &self.mappings[first..] {
+        for mapping in &self.map.clips[first..] {
             if mapping.effective_start >= until - 1e-9 {
                 break;
             }
@@ -567,11 +514,7 @@ impl TranscriptEdl {
             let start = from.max(mapping.effective_start);
             let end = until.min(mapping.effective_end());
             if end > start {
-                pieces.push(
-                    mapping.source_start + (start - mapping.effective_start) * mapping.timescale
-                        ..mapping.source_start
-                            + (end - mapping.effective_start) * mapping.timescale,
-                );
+                pieces.push(mapping.source_at(start)..mapping.source_at(end));
             }
             previous_end = Some(mapping.effective_end());
         }
@@ -579,15 +522,10 @@ impl TranscriptEdl {
     }
 
     pub fn output_to_source(&self, output: f64) -> Option<f64> {
-        let effective = output - editor_edits::held_time_before(&self.holds, output);
-        let index = self
-            .mappings
-            .partition_point(|mapping| mapping.effective_start <= effective)
-            .checked_sub(1)?;
-        let mapping = &self.mappings[index];
-        (effective <= mapping.effective_end() + 1e-9).then_some(
-            mapping.source_start + (effective - mapping.effective_start) * mapping.timescale,
-        )
+        let effective = self.map.effective_at(output);
+        self.map
+            .clip_at(effective)
+            .map(|clip| clip.source_at(effective))
     }
 
     pub fn hole_around(&self, source: f64) -> Option<Range<f64>> {
@@ -595,7 +533,7 @@ impl TranscriptEdl {
     }
 }
 
-pub fn kept_ranges(mappings: &[Mapping]) -> Vec<Range<f64>> {
+pub fn kept_ranges(mappings: &[ClipSpan]) -> Vec<Range<f64>> {
     merge_ranges(
         mappings
             .iter()

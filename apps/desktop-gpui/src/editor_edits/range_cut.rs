@@ -1,10 +1,6 @@
-use frameever_project::{TimelineConfiguration, TimelineSegment};
+use frameever_project::{HoldEdge, TimeMap, TimelineConfiguration, TimelineSegment};
 
-use super::{
-    ProjectHistory, clip_timeline_duration, effective_to_output, effective_to_output_end,
-    ripple_delete_output_tracks,
-};
-use crate::editor_timeline;
+use super::{ProjectHistory, clip_timeline_duration, ripple_delete_output_tracks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeCut {
@@ -80,14 +76,14 @@ pub fn cut_clip_range(
         return RangeCut::LastClip;
     }
 
-    let clip_start = editor_timeline::clip_timeline_offsets(timeline)
-        .get(index)
-        .copied()
-        .unwrap_or(0.0);
-    let holds = timeline.hold_windows();
-    let output_start = effective_to_output_end(&holds, clip_start + local_start);
-    let output_end = effective_to_output(&holds, clip_start + local_end).max(output_start);
-    if holds
+    let map = TimeMap::new(timeline);
+    let clip_start = map.clips[index].effective_start;
+    let output_start = map.output_at(clip_start + local_start, HoldEdge::BeforeHold);
+    let output_end = map
+        .output_at(clip_start + local_end, HoldEdge::AfterHold)
+        .max(output_start);
+    if map
+        .holds
         .iter()
         .any(|(start, end)| *start < output_end - 1e-9 && *end > output_start + 1e-9)
     {

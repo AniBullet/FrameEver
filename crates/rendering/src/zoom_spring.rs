@@ -1,5 +1,5 @@
 use frameever_project::{
-    Crop, CursorEvents, ProjectConfiguration, ScreenMovementSpring, TextLayout,
+    ClipSpan, Crop, CursorEvents, ProjectConfiguration, ScreenMovementSpring, TextLayout, TimeMap,
     TimelineConfiguration, XY, ZoomMode, ZoomSegment,
 };
 
@@ -703,135 +703,44 @@ pub(crate) fn build_clusters(
     clusters
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct TimeMapSegment {
-    timeline_start: f64,
-    timeline_end: f64,
-    recording_start: f64,
-    timescale: f64,
-    recording_clip: u32,
+fn build_time_map(timeline: Option<&TimelineConfiguration>) -> TimeMap {
+    let mut map = timeline.map_or_else(TimeMap::default, TimeMap::new);
+    map.clips.retain(|clip| {
+        let duration = clip.effective_duration();
+        duration.is_finite() && duration > 0.0
+    });
+    map
 }
 
-fn build_time_map(timeline: Option<&TimelineConfiguration>) -> Vec<TimeMapSegment> {
-    let Some(timeline) = timeline else {
-        return Vec::new();
-    };
-
-    let mut map = Vec::with_capacity(timeline.segments.len());
-    let mut accum = 0.0;
-    for (segment_index, segment) in timeline.segments.iter().enumerate() {
-        if !timeline.transitions.is_empty() {
-            accum -= timeline
-                .effective_transition(segment_index)
-                .map_or(0.0, |transition| transition.duration);
-        }
-        let duration = segment.duration();
-        if !duration.is_finite() || duration <= 0.0 {
-            continue;
-        }
-        map.push(TimeMapSegment {
-            timeline_start: accum,
-            timeline_end: accum + duration,
-            recording_start: segment.start,
-            timescale: segment.timescale,
-            recording_clip: segment.recording_clip,
-        });
-        accum += duration;
-    }
-
-    let holds = timeline.hold_windows();
-    if holds.is_empty() {
-        return map;
-    }
-
-    let mut out = Vec::with_capacity(map.len() + holds.len());
-    let mut hold_idx = 0usize;
-    let mut shift = 0.0;
-    for segment in map {
-        let mut piece_start_out = segment.timeline_start + shift;
-        let mut piece_start_rec = segment.recording_start;
-        let mut remaining = segment.timeline_end - segment.timeline_start;
-        while hold_idx < holds.len() {
-            let (hold_start, hold_end) = holds[hold_idx];
-            if hold_start >= piece_start_out + remaining {
-                break;
-            }
-            if hold_start > piece_start_out {
-                let len = hold_start - piece_start_out;
-                out.push(TimeMapSegment {
-                    timeline_start: piece_start_out,
-                    timeline_end: hold_start,
-                    recording_start: piece_start_rec,
-                    timescale: segment.timescale,
-                    recording_clip: segment.recording_clip,
-                });
-                piece_start_rec += len * segment.timescale;
-                remaining -= len;
-                piece_start_out = hold_start;
-            }
-            let hold_len = hold_end - hold_start;
-            out.push(TimeMapSegment {
-                timeline_start: piece_start_out,
-                timeline_end: piece_start_out + hold_len,
-                recording_start: piece_start_rec,
-                timescale: 0.0,
-                recording_clip: segment.recording_clip,
-            });
-            piece_start_out += hold_len;
-            shift += hold_len;
-            hold_idx += 1;
-        }
-        if remaining > 0.0 {
-            out.push(TimeMapSegment {
-                timeline_start: piece_start_out,
-                timeline_end: piece_start_out + remaining,
-                recording_start: piece_start_rec,
-                timescale: segment.timescale,
-                recording_clip: segment.recording_clip,
-            });
-        }
-    }
-    out
-}
+const CUT_TOLERANCE: f64 = 1e-9;
 
 fn map_timeline_to_recording_secs(
-    map: &[TimeMapSegment],
+    map: &TimeMap,
     timeline_secs: f64,
     recording_clip: Option<u32>,
     prefer_outgoing: bool,
 ) -> f64 {
-    let Some(first) = map.first() else {
+    let (Some(first), Some(last)) = (map.clips.first(), map.clips.last()) else {
         return timeline_secs;
     };
-
-    if timeline_secs <= first.timeline_start {
-        return first.recording_start;
+    let effective = map.effective_at(timeline_secs);
+    if effective <= first.effective_start {
+        return first.source_start;
     }
 
-    let contains = |segment: &&TimeMapSegment| {
-        timeline_secs >= segment.timeline_start && timeline_secs < segment.timeline_end
+    let mut playing = map.clips.iter().filter(|clip| {
+        effective >= clip.effective_start - CUT_TOLERANCE
+            && effective < clip.effective_end() - CUT_TOLERANCE
+    });
+    let of_recording = |clip: &&ClipSpan| Some(clip.recording_clip) == recording_clip;
+    let preferred = if prefer_outgoing {
+        playing.clone().find(of_recording)
+    } else {
+        playing.clone().rfind(of_recording)
     };
-    let segment = recording_clip
-        .and_then(|recording_clip| {
-            if prefer_outgoing {
-                map.iter()
-                    .filter(contains)
-                    .find(|segment| segment.recording_clip == recording_clip)
-            } else {
-                map.iter()
-                    .rev()
-                    .filter(contains)
-                    .find(|segment| segment.recording_clip == recording_clip)
-            }
-        })
-        .or_else(|| map.iter().rev().find(contains));
-    if let Some(segment) = segment {
-        return segment.recording_start
-            + (timeline_secs - segment.timeline_start) * segment.timescale;
-    }
-
-    let last = map.last().expect("map is non-empty");
-    last.recording_start + (last.timeline_end - last.timeline_start) * last.timescale
+    preferred
+        .or_else(|| playing.next_back())
+        .map_or(last.source_end, |clip| clip.source_at(effective))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -923,7 +832,7 @@ pub struct ZoomTransformTimeline {
     zoom_segments: Vec<ZoomSegment>,
     segment_index: ZoomSegmentIndex,
     clusters: Vec<Option<ZoomClusters>>,
-    time_map: Vec<TimeMapSegment>,
+    time_map: TimeMap,
     recording_clip: Option<u32>,
     prefer_outgoing: bool,
     lead_in_secs: f64,
@@ -992,7 +901,7 @@ impl ZoomTransformTimeline {
                 .is_sorted_by(|a, b| a.time_ms <= b.time_ms);
 
         let time_map = if zoom_segments.is_empty() {
-            Vec::new()
+            TimeMap::default()
         } else {
             build_time_map(timeline)
         };
@@ -3425,6 +3334,29 @@ mod tests {
             map_timeline_to_recording_secs(&map, 3.75, Some(0), true),
             3.75
         );
+    }
+
+    #[test]
+    fn a_title_on_a_cut_holds_the_incoming_clip_until_its_last_moment() {
+        for (cut, title_end) in [(2.1, 6.83), (0.84, 4.16), (0.3, 1.1), (1.7, 9.2)] {
+            let timeline: TimelineConfiguration = serde_json::from_value(serde_json::json!({
+                "segments": [
+                    { "recordingSegment": 0, "start": 0.0, "end": cut, "timescale": 1.0 },
+                    { "recordingSegment": 0, "start": 50.0, "end": 60.0, "timescale": 1.0 }
+                ],
+                "zoomSegments": [],
+                "textSegments": [
+                    { "start": cut, "end": title_end, "layout": "fullscreen", "enabled": true }
+                ]
+            }))
+            .unwrap();
+            let map = build_time_map(Some(&timeline));
+            for step in 0..=1_000 {
+                let at = cut + (title_end - cut) * f64::from(step) / 1_000.0;
+                let source = map_timeline_to_recording_secs(&map, at, None, false);
+                assert!((source - 50.0).abs() < 1e-6, "{at} s shows {source} s");
+            }
+        }
     }
 
     #[test]

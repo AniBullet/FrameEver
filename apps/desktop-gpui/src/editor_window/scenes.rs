@@ -49,12 +49,10 @@ impl EditorWindow {
             .timeline
             .as_ref()
             .map(|timeline| {
-                let offsets = crate::editor_timeline::clip_timeline_offsets(timeline);
-                timeline
-                    .segments
+                frameever_project::TimeMap::new(timeline)
+                    .clips
                     .iter()
-                    .zip(offsets)
-                    .flat_map(|(segment, offset)| [offset, offset + segment.duration()])
+                    .flat_map(|clip| [clip.effective_start, clip.effective_end()])
                     .collect()
             })
             .unwrap_or_default()

@@ -12,6 +12,7 @@ pub mod keyboard;
 mod late_audio;
 mod meta;
 mod shapes;
+pub mod time_map;
 mod video_tracks;
 
 pub use animated_gradient::*;
@@ -29,6 +30,7 @@ pub use late_audio::{
 };
 pub use meta::*;
 pub use shapes::*;
+pub use time_map::{ClipSpan, HoldEdge, TimeMap};
 pub use video_tracks::*;
 
 use serde::{Deserialize, Serialize};

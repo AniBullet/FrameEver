@@ -11,7 +11,10 @@ use frameever_cursor_info::CursorFamily;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::DisplayNotch;
+use crate::{
+    DisplayNotch, HoldEdge,
+    time_map::{effective_time, output_time},
+};
 
 #[cfg(test)]
 mod clip_transition_tests;
@@ -2501,7 +2504,7 @@ impl TimelineConfiguration {
         }
 
         if let Some((hold_start, hold_end)) = active_hold_window(&holds, frame_time) {
-            let effective = hold_start - held_time_before(&holds, hold_start);
+            let effective = effective_time(&holds, hold_start);
             let source = match self.get_frame_mapping_unheld(effective) {
                 Some(
                     TimelineFrameMapping::Single { source, .. }
@@ -2520,7 +2523,7 @@ impl TimelineConfiguration {
             });
         }
 
-        let effective = frame_time - held_time_before(&holds, frame_time);
+        let effective = effective_time(&holds, frame_time);
         let next_hold_start = holds
             .iter()
             .map(|(start, _)| *start)
@@ -2530,7 +2533,7 @@ impl TimelineConfiguration {
         // (audio chunking) never render contiguous recording samples across a
         // pause.
         let clamp_end = |output_end: f64| {
-            let output_end = effective_to_output(&holds, output_end);
+            let output_end = output_time(&holds, output_end, HoldEdge::AfterHold);
             next_hold_start.map_or(output_end, |hold| output_end.min(hold))
         };
         Some(match self.get_frame_mapping_unheld(effective)? {
@@ -2732,7 +2735,7 @@ impl TimelineConfiguration {
             return 1.0;
         }
         let holds = self.hold_windows();
-        let time = output_time - held_time_before(&holds, output_time);
+        let time = effective_time(&holds, output_time);
         let (windows, total) = self.hidden_cursor_windows();
         for (start, end) in windows {
             if time < start || time >= end {
@@ -2764,27 +2767,6 @@ pub(crate) fn active_hold_window(windows: &[(f64, f64)], time: f64) -> Option<(f
         .iter()
         .find(|(start, end)| time >= *start && time < *end)
         .copied()
-}
-
-pub(crate) fn held_time_before(windows: &[(f64, f64)], time: f64) -> f64 {
-    windows
-        .iter()
-        .map(|(start, end)| (time.min(*end) - start).max(0.0))
-        .sum()
-}
-
-/// Inverse of the held-output -> gapless transform: places a gapless
-/// timestamp back into output time, landing after every hold it passed.
-fn effective_to_output(windows: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, end) in windows {
-        if output >= *start {
-            output += end - start;
-        } else {
-            break;
-        }
-    }
-    output
 }
 
 pub const WALLPAPERS_PATH: &str = "assets/backgrounds/macOS";

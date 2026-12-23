@@ -75,7 +75,7 @@ pub fn clip_envelope(tracks: &[EnvelopeTrack<'_>], duration: f64) -> Vec<f32> {
 
 impl EnergyEnvelope {
     pub fn new(clips: Vec<Vec<f32>>, recording_durations: &[f64]) -> Self {
-        let clip_offsets = super::model::recording_offsets(recording_durations);
+        let clip_offsets = frameever_project::time_map::recording_starts(recording_durations);
         let mut thresholds = Vec::with_capacity(clips.len());
         let mut silences = Vec::new();
         for (clip, offset) in clips.iter().zip(&clip_offsets) {

@@ -44,6 +44,7 @@ use frameever_project::{
     filler_words::{self, filler_language},
     is_cjk, is_cjk_punctuation,
 };
+use frameever_project::{HoldEdge, TimeMap};
 use frameever_rendering::Video;
 
 use crate::i18n::t;
@@ -58,7 +59,7 @@ use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
 };
 
-use crate::{editor_timeline::clip_timeline_offsets, store};
+use crate::store;
 
 pub(crate) mod fetch;
 mod verbatim;
@@ -2399,63 +2400,12 @@ pub fn source_caption_id(track_id: &str) -> &str {
     frameever_project::source_caption_id(track_id)
 }
 
-struct SourceToEditedMapping {
-    source_start: f64,
-    source_end: f64,
-    edited_start: f64,
-    timescale: f64,
-}
-
-/// `buildSourceToEditedMappings` (`captions.ts:98-128`), with the recording
-/// offsets built from `editorInstance.recordings.segments[].display.duration`
-/// -- here the pre-flight's `clip_display_durations`.
-fn build_source_to_edited_mappings(
-    timeline: &TimelineConfiguration,
-    recording_durations: &[f64],
-) -> Vec<SourceToEditedMapping> {
-    let mut recording_offsets = Vec::with_capacity(recording_durations.len());
-    let mut cumulative = 0.0;
-    for duration in recording_durations {
-        recording_offsets.push(cumulative);
-        cumulative += duration;
-    }
-
-    let edited_offsets = clip_timeline_offsets(timeline);
-
-    timeline
-        .segments
-        .iter()
-        .zip(edited_offsets)
-        .map(|(segment, edited_start)| {
-            let recording_offset = recording_offsets
-                .get(segment.recording_clip as usize)
-                .copied()
-                .unwrap_or(0.0);
-            SourceToEditedMapping {
-                source_start: recording_offset + segment.start,
-                source_end: recording_offset + segment.end,
-                edited_start,
-                timescale: segment.timescale,
-            }
-        })
-        .collect()
-}
-
 pub fn derive_caption_track_segments(
     source_segments: &[CaptionSegment],
     timeline: &TimelineConfiguration,
     recording_durations: &[f64],
 ) -> Vec<CaptionTrackSegment> {
     frameever_project::derive_caption_track_segments(source_segments, timeline, recording_durations)
-}
-
-/// `heldTimeBefore` (`timeline-holds.ts:45-50`): how much hold-extended
-/// output time has passed before `time`.
-fn held_time_before(holds: &[(f64, f64)], time: f64) -> f64 {
-    holds
-        .iter()
-        .map(|(start, end)| (time.min(*end) - start).max(0.))
-        .sum()
 }
 
 /// `mapEditedTimeToSource` (`captions.ts:428-467`) in its `"outgoing"`
@@ -2491,24 +2441,15 @@ fn map_edited_time_to_piece(
     source_range: Option<(f64, f64)>,
     recording_clip: Option<u32>,
 ) -> Option<(f64, usize)> {
-    let edited_time = edited_time - held_time_before(&timeline.hold_windows(), edited_time);
+    let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+    let edited_time = map.effective_at(edited_time);
     let media_end = |clip: u32| media_end_before_next_clip(clip, recording_durations);
     let mut best: Option<(u8, (f64, usize))> = None;
-    for (piece, (mapping, segment)) in
-        build_source_to_edited_mappings(timeline, recording_durations)
-            .into_iter()
-            .zip(&timeline.segments)
-            .enumerate()
-    {
-        let edited_end =
-            mapping.edited_start + (mapping.source_end - mapping.source_start) / mapping.timescale;
-        if edited_time >= mapping.edited_start && edited_time <= edited_end {
-            let hit = (
-                mapping.source_start + (edited_time - mapping.edited_start) * mapping.timescale,
-                piece,
-            );
-            let tied = recording_clip == Some(segment.recording_clip);
-            let reach_end = match media_end(segment.recording_clip) {
+    for mapping in &map.clips {
+        if edited_time >= mapping.effective_start && edited_time <= mapping.effective_end() {
+            let hit = (mapping.source_at(edited_time), mapping.segment);
+            let tied = recording_clip == Some(mapping.recording_clip);
+            let reach_end = match media_end(mapping.recording_clip) {
                 Some(end) if !tied => mapping.source_end.min(end),
                 _ => mapping.source_end,
             };
@@ -2574,18 +2515,6 @@ pub fn sync_caption_words_with_text(
         .collect()
 }
 
-fn effective_to_output(holds: &[(f64, f64)], effective: f64, at_end: bool) -> f64 {
-    let mut output = effective;
-    for (start, end) in holds {
-        if output > *start || (!at_end && output == *start) {
-            output += end - start;
-        } else {
-            break;
-        }
-    }
-    output
-}
-
 pub const MIN_TIED_CAPTION_SECS: f64 = 1e-3;
 
 fn f32_at_or_after(time: f64) -> f32 {
@@ -2617,15 +2546,15 @@ fn tied_caption_piece(
         .rsplit_once("::edl")
         .and_then(|(_, index)| index.parse::<usize>().ok())
         .unwrap_or(0);
-    let mappings = build_source_to_edited_mappings(timeline, recording_durations);
-    let (piece, mapping) = mappings
+    let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+    let mapping = map
+        .clips
         .iter()
-        .enumerate()
-        .filter(|(piece, mapping)| {
+        .filter(|mapping| {
             let overlaps = |start: f64, end: f64| {
                 start.max(mapping.source_start) < end.min(mapping.source_end)
             };
-            timeline.segments[*piece].recording_clip == clip
+            mapping.recording_clip == clip
                 && if caption.words.is_empty() {
                     overlaps(f64::from(caption.start), f64::from(caption.end))
                 } else {
@@ -2636,15 +2565,12 @@ fn tied_caption_piece(
                 }
         })
         .nth(nth)?;
-    let holds = timeline.hold_windows();
-    let edited_end =
-        mapping.edited_start + (mapping.source_end - mapping.source_start) / mapping.timescale;
     Some((
         (
-            effective_to_output(&holds, mapping.edited_start, false),
-            effective_to_output(&holds, edited_end, true),
+            map.output_at(mapping.effective_start, HoldEdge::AfterHold),
+            map.output_at(mapping.effective_end(), HoldEdge::BeforeHold),
         ),
-        piece,
+        mapping.segment,
     ))
 }
 
@@ -2712,12 +2638,9 @@ pub fn write_caption_edit_to_source(
                 track_start.clamp(window_start, window_end),
                 track_end.clamp(window_start, window_end),
             );
-            let holds = timeline.hold_windows();
-            let mapping = &build_source_to_edited_mappings(timeline, recording_durations)[piece];
-            let to_source = |time: f64| {
-                let effective = time - held_time_before(&holds, time);
-                mapping.source_start + (effective - mapping.edited_start) * mapping.timescale
-            };
+            let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+            let mapping = &map.clips[piece];
+            let to_source = |time: f64| mapping.source_at(map.effective_at(time));
             let (start, end) = (
                 f32_at_or_after(to_source(start)),
                 f32_at_or_before(to_source(end)),
@@ -2737,7 +2660,8 @@ pub fn write_caption_edit_to_source(
             (Some((start, start_piece)), Some((end, end_piece)))
                 if clip_of(start_piece) != clip_of(end_piece) && end <= start =>
             {
-                build_source_to_edited_mappings(timeline, recording_durations)
+                TimeMap::of_joined_recordings(timeline, recording_durations)
+                    .clips
                     .get(start_piece)
                     .map(|mapping| (mapping.source_end, start_piece))
             }

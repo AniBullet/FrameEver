@@ -1,6 +1,6 @@
 use crate::{
-    CursorClickEvent, KeyPressEvent, KeyboardEvents, ProjectConfiguration,
-    keyboard::{ClipWindow, clip_windows, held_output_time, is_modifier_key},
+    CursorClickEvent, HoldEdge, KeyPressEvent, KeyboardEvents, ProjectConfiguration, TimeMap,
+    keyboard::{ClipWindow, clip_windows, is_modifier_key},
 };
 
 #[derive(Clone, Copy)]
@@ -316,7 +316,7 @@ impl<'a> ShownShortcuts<'a> {
         windows: &[ClipWindow<'_>],
         takes: &[InputSoundTake<'_>],
         ordered: &[Vec<&KeyPressEvent>],
-        holds: &[(f64, f64)],
+        time_map: &TimeMap,
     ) -> Vec<Vec<bool>> {
         let mut heard: Vec<Vec<bool>> = vec![Vec::new(); windows.len()];
         let mut held: Vec<(usize, usize, &str)> = Vec::new();
@@ -349,12 +349,10 @@ impl<'a> ShownShortcuts<'a> {
             let presses = &presses[first..last.max(first)];
             heard[window_index] = vec![false; presses.len()];
             let output_time = |press: &KeyPressEvent| {
-                held_output_time(
-                    holds,
-                    window.edited_start
-                        + (press.time_ms / 1000.0 - take.keyboard_offset_secs - clip.start)
-                            / clip.timescale,
-                    false,
+                let pressed = press.time_ms / 1000.0 - take.keyboard_offset_secs;
+                time_map.output_at(
+                    time_map.clips[window.index].effective_at(pressed),
+                    HoldEdge::AfterHold,
                 )
             };
 
@@ -454,13 +452,13 @@ pub fn input_sound_events(
         .as_ref()
         .filter(|keyboard| keys && !keyboard.settings.show_typing)
         .map(|_| ShownShortcuts::new(project));
-    let holds = timeline.hold_windows();
+    let time_map = TimeMap::new(timeline);
     let mut events = Vec::new();
     let mut ordered_keys: Vec<Option<Vec<&KeyPressEvent>>> = vec![None; takes.len()];
-    let windows = clip_windows(timeline);
+    let windows = clip_windows(timeline, &time_map);
     let heard = shortcuts.as_ref().map(|shortcuts| {
         let ordered = takes.iter().map(ordered_presses).collect::<Vec<_>>();
-        let heard = shortcuts.heard(&windows, takes, &ordered, &holds);
+        let heard = shortcuts.heard(&windows, takes, &ordered, &time_map);
         for (slot, presses) in ordered_keys.iter_mut().zip(ordered) {
             *slot = Some(presses);
         }
@@ -482,10 +480,9 @@ pub fn input_sound_events(
         };
         let gain = clip.volume() as f32;
         let to_output = |source_secs: f64| {
-            held_output_time(
-                &holds,
-                window.edited_start + (source_secs - clip.start) / clip.timescale,
-                false,
+            time_map.output_at(
+                time_map.clips[window.index].effective_at(source_secs),
+                HoldEdge::AfterHold,
             )
         };
 
@@ -578,7 +575,6 @@ pub fn input_sound_events(
     }
 
     if keys {
-        let windows = clip_windows(timeline);
         for (index, segment) in timeline
             .keyboard_segments
             .iter()
@@ -613,14 +609,15 @@ pub fn input_sound_events(
                 if !down.is_finite() || shown_at(&spans, down) != Some(index) {
                     continue;
                 }
-                let edited = down - crate::configuration::held_time_before(&holds, down);
+                let edited = time_map.effective_at(down);
 
                 let Some(window) = windows
                     .iter()
                     .find(|window| window.edited_start <= edited && edited < window.edited_end)
                     .or_else(|| {
                         windows.last().filter(|last| {
-                            crate::configuration::active_hold_window(&holds, down).is_some()
+                            crate::configuration::active_hold_window(&time_map.holds, down)
+                                .is_some()
                                 && (edited - last.edited_end).abs()
                                     <= crate::configuration::CLOSING_HOLD_TOLERANCE
                         })

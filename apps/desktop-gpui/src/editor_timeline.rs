@@ -46,6 +46,10 @@ use frameever_project::{
     CaptionTrackSegment, MaskKind, OverlayTrack, OverlayTrackKind, ProjectConfiguration, SceneMode,
     ShapeKind, TextLayout, TimelineConfiguration, VideoLayoutKind, ZoomMode,
 };
+use frameever_project::{
+    HoldEdge, TimeMap,
+    time_map::{effective_time, output_time},
+};
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, StyledImage as _, div, prelude::FluentBuilder, px, svg,
@@ -1414,11 +1418,10 @@ impl TimelineModel {
             return Self::default();
         };
 
-        let holds = timeline.hold_windows();
-        let offsets = clip_timeline_offsets(timeline);
+        let map = TimeMap::new(timeline);
         let total_duration = timeline.duration();
 
-        let clips = clip_rows(timeline, &offsets, &holds, multiple_clips);
+        let clips = clip_rows(timeline, &map, multiple_clips);
 
         let zoom = timeline
             .zoom_segments
@@ -1661,7 +1664,7 @@ impl TimelineModel {
             audio,
             caption,
             keyboard,
-            clip_boundaries: offsets,
+            clip_boundaries: map.clips.iter().map(|clip| clip.effective_start).collect(),
             total_duration,
             mic_volume_db: config.audio.mic_volume_db as f64,
             system_volume_db: config.audio.system_volume_db as f64,
@@ -1812,24 +1815,6 @@ fn lane_count(segments: &[Segment]) -> u32 {
         .unwrap_or(0)
 }
 
-/// `clipTimelineOffsets` (`ED/clip-transitions.ts:91-106`): each transition
-/// subtracts its duration from the running offset, so a crossfade overlaps the
-/// two clips it joins. Uses the Rust side's own `effective_transition`
-/// (`crates/project/src/configuration.rs:1601`) rather than re-deriving the
-/// clamp.
-pub fn clip_timeline_offsets(timeline: &TimelineConfiguration) -> Vec<f64> {
-    let mut offsets = Vec::with_capacity(timeline.segments.len());
-    let mut offset = 0.0;
-    for (index, segment) in timeline.segments.iter().enumerate() {
-        offset -= timeline
-            .effective_transition(index)
-            .map_or(0.0, |transition| transition.duration);
-        offsets.push(offset);
-        offset += segment.duration();
-    }
-    offsets
-}
-
 pub fn chapter_marker_times(
     recorded: &[f64],
     clip_durations: &[f64],
@@ -1867,9 +1852,10 @@ pub fn chapter_mark_time(recorded: f64, clip_durations: &[f64], clips: &[Segment
                 } if *clip_recording as usize == recording_clip
                     && (*source_start..=source_start + source_duration).contains(&offset) =>
                 {
-                    Some(effective_to_output(
+                    Some(output_time(
                         holds,
                         clip.start + (offset - source_start) / timescale,
+                        HoldEdge::AfterHold,
                     ))
                 }
                 _ => None,
@@ -1889,7 +1875,7 @@ pub fn recorded_time_at(time: f64, clip_durations: &[f64], clips: &[Segment]) ->
         } if (clip.start..=clip.end).contains(&time) => {
             let recording_clip = *recording_clip as usize;
             let duration = *clip_durations.get(recording_clip)?;
-            let played = time - clip.start - held_time_before(holds, time);
+            let played = effective_time(holds, time) - clip.start;
             let offset = (source_start + played * timescale)
                 .clamp(*source_start, source_start + source_duration)
                 .min(duration);
@@ -1898,29 +1884,6 @@ pub fn recorded_time_at(time: f64, clip_durations: &[f64], clips: &[Segment]) ->
         }
         _ => None,
     })
-}
-
-/// `effectiveToOutput` (`ED/timeline-holds.ts:54-64`) -- a gapless
-/// recording-flow timestamp placed back into output time, landing after every
-/// hold it passed. Rust's own copy is private
-/// (`configuration.rs:1866-1878`), so this is the four-line transcription.
-fn held_time_before(holds: &[(f64, f64)], time: f64) -> f64 {
-    holds
-        .iter()
-        .map(|(start, end)| (time.min(*end) - start).max(0.0))
-        .sum()
-}
-
-fn effective_to_output(holds: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, end) in holds {
-        if output >= *start {
-            output += end - start;
-        } else {
-            break;
-        }
-    }
-    output
 }
 
 pub fn label_blank_canvas(model: &mut TimelineModel) {
@@ -1945,19 +1908,20 @@ pub fn label_blank_canvas(model: &mut TimelineModel) {
 /// stretches across every pause a fullscreen text segment inserts inside it.
 fn clip_rows(
     timeline: &TimelineConfiguration,
-    offsets: &[f64],
-    holds: &[(f64, f64)],
+    map: &TimeMap,
     multiple_clips: bool,
 ) -> Vec<Segment> {
     timeline
         .segments
         .iter()
-        .enumerate()
-        .map(|(index, segment)| {
-            let previous = offsets.get(index).copied().unwrap_or(0.);
-            let start = effective_to_output(holds, previous).max(0.);
-            let end = effective_to_output(holds, previous + segment.duration());
-            let inner_holds: Arc<[(f64, f64)]> = holds
+        .zip(&map.clips)
+        .map(|(segment, span)| {
+            let start = map
+                .output_at(span.effective_start, HoldEdge::AfterHold)
+                .max(0.);
+            let end = map.output_at(span.effective_end(), HoldEdge::AfterHold);
+            let inner_holds: Arc<[(f64, f64)]> = map
+                .holds
                 .iter()
                 .map(|(hold_start, hold_end)| (hold_start.max(start), hold_end.min(end)))
                 .filter(|(hold_start, hold_end)| hold_end > hold_start)
@@ -1988,7 +1952,7 @@ fn clip_rows(
                     recording_clip: segment.recording_clip,
                     holds: inner_holds,
                     transition_in: timeline
-                        .effective_transition(index)
+                        .effective_transition(span.segment)
                         .map(|transition| transition.duration),
                 },
             }
@@ -4838,18 +4802,6 @@ mod tests {
         // A gap still produces the rows below it -- lane 1 exists because
         // lane 2 is used.
         assert_eq!(lane_count(&[segment(0), segment(2)]), 3);
-    }
-
-    #[test]
-    fn holds_push_a_gapless_timestamp_into_output_time() {
-        let holds = [(2.0, 5.0), (8.0, 9.0)];
-        assert_eq!(effective_to_output(&holds, 1.0), 1.0);
-        // Landing exactly on a hold's start still passes it.
-        assert_eq!(effective_to_output(&holds, 2.0), 5.0);
-        assert_eq!(effective_to_output(&holds, 3.0), 6.0);
-        // Past both.
-        assert_eq!(effective_to_output(&holds, 8.5), 12.5);
-        assert_eq!(effective_to_output(&[], 4.0), 4.0);
     }
 
     /// The whole model, built from JSON the way a real `project-config.json`

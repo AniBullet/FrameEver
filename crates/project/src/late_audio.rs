@@ -131,11 +131,8 @@ fn is_untouched_clip(
     {
         return false;
     }
-    let Some(&clip_start) = crate::caption_timing::clip_timeline_offsets(timeline).get(position)
-    else {
-        return false;
-    };
-    let clip_end = clip_start + segment.duration();
+    let clip = crate::TimeMap::new(timeline).clips[position];
+    let (clip_start, clip_end) = (clip.effective_start, clip.effective_end());
     let over = |start: f64, end: f64| {
         start < clip_end + EDIT_REACH_SECS && end > clip_start - EDIT_REACH_SECS
     };

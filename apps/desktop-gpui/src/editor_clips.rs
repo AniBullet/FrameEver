@@ -31,6 +31,7 @@ use frameever_project::{
     StudioRecordingMeta, StudioRecordingStatus, TimelineConfiguration, TimelineSegment, VideoMeta,
     XY,
 };
+use frameever_project::{HoldEdge, TimeMap};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FontWeight, Hsla,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -41,7 +42,6 @@ use gpui::{
 
 use crate::{
     app_windows, editor_edits as edits,
-    editor_timeline::clip_timeline_offsets,
     editor_window::EditorWindow,
     i18n::t,
     session::{Phase, RecordingSession},
@@ -210,10 +210,10 @@ pub(crate) fn set_clip_transition(
         return false;
     }
     let old_duration = old.map_or(0., |value| value.duration);
-    let incoming = clip_timeline_offsets(timeline)[segment_index];
-    let holds = timeline.hold_windows();
-    let boundary = edits::effective_to_output(&holds, incoming + old_duration);
-    let incoming = edits::effective_to_output(&holds, incoming);
+    let map = TimeMap::new(timeline);
+    let incoming = map.clips[segment_index].effective_start;
+    let boundary = map.output_at(incoming + old_duration, HoldEdge::AfterHold);
+    let incoming = map.output_at(incoming, HoldEdge::AfterHold);
     let shift = old_duration - next.map_or(0., |value| value.duration);
     timeline
         .transitions

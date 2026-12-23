@@ -36,8 +36,9 @@ use frameever_project::{
 use frameever_project::auto_zoom::auto_zoom_segments;
 pub use frameever_project::auto_zoom::generate_zoom_segments_from_clicks;
 
-use crate::editor_timeline::{self, Segment, TrackKind};
+use crate::editor_timeline::{Segment, TrackKind};
 use crate::i18n::t;
+use frameever_project::{ClipSpan, HoldEdge, TimeMap};
 
 // ---------------------------------------------------------------------------
 // Selection
@@ -1328,22 +1329,20 @@ pub fn delete_clip_segments(timeline: &mut TimelineConfiguration, indices: &[usi
         if timeline.segments.len() < 2 {
             break;
         }
-        let offsets = editor_timeline::clip_timeline_offsets(timeline);
-        let Some(segment) = timeline.segments.get(index) else {
+        let map = TimeMap::new(timeline);
+        let Some(clip) = map.clips.get(index) else {
             continue;
         };
-        let clip_start = offsets.get(index).copied().unwrap_or(0.0);
         let incoming_transition = timeline
             .effective_transition(index)
             .map_or(0.0, |transition| transition.duration);
         let outgoing_transition = timeline
             .effective_transition(index + 1)
             .map_or(0.0, |transition| transition.duration);
-        let cut_start = clip_start + incoming_transition;
-        let cut_end = clip_start + segment.duration() - outgoing_transition;
-        let holds = timeline.hold_windows();
-        let output_cut_start = effective_to_output_end(&holds, cut_start);
-        let output_cut_end = effective_to_output_end(&holds, cut_end);
+        let cut_start = clip.effective_start + incoming_transition;
+        let cut_end = clip.effective_end() - outgoing_transition;
+        let output_cut_start = map.output_at(cut_start, HoldEdge::BeforeHold);
+        let output_cut_end = map.output_at(cut_end, HoldEdge::BeforeHold);
         let duration_before = clip_timeline_duration(timeline);
 
         timeline.segments.remove(index);
@@ -1370,30 +1369,6 @@ pub fn delete_clip_segments(timeline: &mut TimelineConfiguration, indices: &[usi
         deleted = true;
     }
     deleted
-}
-
-pub(crate) fn effective_to_output_end(holds: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, finish) in holds {
-        if output > *start {
-            output += finish - start;
-        } else {
-            break;
-        }
-    }
-    output
-}
-
-pub(crate) fn effective_to_output(holds: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, finish) in holds {
-        if output >= *start {
-            output += finish - start;
-        } else {
-            break;
-        }
-    }
-    output
 }
 
 /// The seven plain splits. 3D is **not** among them: `splitCamera3DSegment`
@@ -1735,30 +1710,28 @@ pub fn add_caption_segment(
     recording_durations: &[f64],
 ) -> Option<usize> {
     let timeline = project.timeline.as_ref()?;
-    let holds = timeline.hold_windows();
-    if holds
+    let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+    if map
+        .holds
         .iter()
         .any(|(start, end)| output.start >= *start && output.start < *end)
     {
         return None;
     }
-    let effective = |time: f64| time - held_time_before(&holds, time);
-    let (start, end) = (effective(output.start), effective(output.end));
-    let mappings = crate::transcript::model::build_mappings(timeline, recording_durations);
-    let mapping = mappings
-        [..mappings.partition_point(|mapping| mapping.effective_start <= start + 1e-9)]
+    let (start, end) = (map.effective_at(output.start), map.effective_at(output.end));
+    let clip = map.clips[..map
+        .clips
+        .partition_point(|clip| clip.effective_start <= start + 1e-9)]
         .last()?;
-    let start = start.max(mapping.effective_start);
-    let end = end.min(mapping.effective_end());
+    let start = start.max(clip.effective_start);
+    let end = end.min(clip.effective_end());
     if !start.is_finite() || !end.is_finite() || end - start < MIN_ADDED_CAPTION {
         return None;
     }
-    let source = |time: f64| {
-        (mapping.source_start + (time - mapping.effective_start) * mapping.timescale) as f32
-    };
+    let source = |time: f64| clip.source_at(time) as f32;
     let (source_start, source_end) = (source(start), source(end));
     let recording_clip = frameever_project::held_tail_clip(
-        mapping.recording_clip,
+        clip.recording_clip,
         f64::from(source_end),
         recording_durations,
     );
@@ -1902,23 +1875,26 @@ pub fn clip_min_recorded_duration(
         .max(neighbouring * 2. * segment.timescale)
 }
 
-/// `availableTimelineDuration` (`TL/ClipTrack.tsx:1163-1167`): how much of the
-/// recording is not already on the timeline, plus this clip's own share of it.
-fn clip_available_timeline_duration(
+fn clip_available_source_duration(
     timeline: &TimelineConfiguration,
     index: usize,
+    clip_display_durations: &[f64],
     recording_duration: f64,
 ) -> f64 {
-    let total: f64 = timeline
+    let used: f64 = timeline
         .segments
         .iter()
-        .map(|segment| segment.duration())
+        .enumerate()
+        .filter(|(other, _)| *other != index)
+        .map(|(_, segment)| {
+            let media_end = clip_display_durations
+                .get(segment.recording_clip as usize)
+                .copied()
+                .unwrap_or(f64::INFINITY);
+            (segment.end.min(media_end) - segment.start).max(0.)
+        })
         .sum();
-    let own = timeline
-        .segments
-        .get(index)
-        .map_or(0., |segment| segment.duration());
-    recording_duration - (total - own)
+    (recording_duration - used).max(0.)
 }
 
 /// The clip start handle's clamp (`TL/ClipTrack.tsx:1186-1196`).
@@ -1939,7 +1915,8 @@ pub fn clip_trim_start(
         .get(segment.recording_clip as usize)
         .copied()
         .unwrap_or(f64::INFINITY);
-    let available = clip_available_timeline_duration(timeline, index, recording_duration);
+    let available =
+        clip_available_source_duration(timeline, index, clip_display_durations, recording_duration);
     let max_duration = max_segment.min(available);
     let recorded_end = segment.end.min(max_segment);
 
@@ -1965,7 +1942,7 @@ pub fn clip_trim_start(
     Some(
         new_start
             .max(previous_floor)
-            .max(recorded_end - max_duration)
+            .max((recorded_end - max_duration).min(segment.start))
             .min(ceiling),
     )
 }
@@ -1985,7 +1962,8 @@ pub fn clip_trim_end(
         .get(segment.recording_clip as usize)
         .copied()
         .unwrap_or(f64::INFINITY);
-    let available = clip_available_timeline_duration(timeline, index, recording_duration);
+    let available =
+        clip_available_source_duration(timeline, index, clip_display_durations, recording_duration);
 
     // Mirror of the start handle's floor: the next clip's start is only a
     // ceiling when that clip really is the right-hand half of a split,
@@ -2001,7 +1979,7 @@ pub fn clip_trim_end(
     let floor = (segment.start + min_recorded).min(segment.end);
     Some(
         new_end
-            .min(segment.end + available * segment.timescale)
+            .min((segment.start + available).max(segment.end))
             .min(next_ceiling)
             .max(floor),
     )
@@ -2055,10 +2033,9 @@ pub fn generate_zoom_segments_for_timeline(
             ordered
         })
         .collect();
-    let holds = timeline.hold_windows();
-    let offsets = crate::editor_timeline::clip_timeline_offsets(timeline);
+    let map = TimeMap::new(timeline);
     let mut mapped = Vec::new();
-    for (segment, offset) in timeline.segments.iter().zip(offsets) {
+    for (segment, span) in timeline.segments.iter().zip(&map.clips) {
         if !segment.start.is_finite()
             || !segment.end.is_finite()
             || !segment.timescale.is_finite()
@@ -2073,10 +2050,9 @@ pub fn generate_zoom_segments_for_timeline(
         let start = clicks.partition_point(|click| click.time_ms / 1000.0 < segment.start);
         let end = clicks.partition_point(|click| click.time_ms / 1000.0 < segment.end);
         for click in &clicks[start..end] {
-            let source_time = click.time_ms / 1000.0;
-            let effective = offset + (source_time - segment.start) / segment.timescale;
+            let effective = span.effective_at(click.time_ms / 1000.0);
             let mut click = (**click).clone();
-            click.time_ms = effective_to_output(&holds, effective) * 1000.0;
+            click.time_ms = map.output_at(effective, HoldEdge::AfterHold) * 1000.0;
             mapped.push(click);
         }
     }
@@ -2104,24 +2080,18 @@ pub fn split_clip_segment(
     output_time: f64,
     requested_index: Option<usize>,
 ) -> bool {
-    let holds = timeline.hold_windows();
-    let time = output_time - held_time_before(&holds, output_time);
-    let offsets = crate::editor_timeline::clip_timeline_offsets(timeline);
+    let map = TimeMap::new(timeline);
+    let time = map.effective_at(output_time);
+    let Some(clip) = requested_index
+        .and_then(|index| map.clips.get(index))
+        .or_else(|| map.clip_at(time))
+    else {
+        return false;
+    };
 
-    let mut index = requested_index.filter(|index| *index < timeline.segments.len());
-    if index.is_none() {
-        for (position, segment) in timeline.segments.iter().enumerate() {
-            let duration = segment.duration();
-            let offset = offsets.get(position).copied().unwrap_or(0.);
-            if time >= offset && time <= offset + duration {
-                index = Some(position);
-            }
-        }
-    }
-    let Some(index) = index else { return false };
-
+    let index = clip.segment;
     let segment = timeline.segments[index].clone();
-    let local_time = time - offsets.get(index).copied().unwrap_or(0.);
+    let local_time = time - clip.effective_start;
     let duration = segment.duration();
     if local_time <= 0. || local_time >= duration {
         return false;
@@ -2180,24 +2150,15 @@ fn clip_side_cut(
     requested_index: Option<usize>,
     side: ClipSide,
 ) -> Result<usize, ClipSideBlocker> {
-    let holds = timeline.hold_windows();
-    let time = output_time - held_time_before(&holds, output_time);
-    let offsets = crate::editor_timeline::clip_timeline_offsets(timeline);
-    let index = requested_index
-        .filter(|index| *index < timeline.segments.len())
-        .or_else(|| {
-            timeline
-                .segments
-                .iter()
-                .enumerate()
-                .rposition(|(position, segment)| {
-                    let offset = offsets.get(position).copied().unwrap_or(0.);
-                    time >= offset && time <= offset + segment.duration()
-                })
-        })
+    let map = TimeMap::new(timeline);
+    let time = map.effective_at(output_time);
+    let clip = requested_index
+        .and_then(|index| map.clips.get(index))
+        .or_else(|| map.clip_at(time))
         .ok_or(ClipSideBlocker::OutsideClip)?;
-    let duration = timeline.segments[index].duration();
-    let local_time = time - offsets.get(index).copied().unwrap_or(0.);
+    let index = clip.segment;
+    let duration = clip.effective_duration();
+    let local_time = time - clip.effective_start;
     if local_time <= 0. || local_time >= duration {
         return Err(ClipSideBlocker::OutsideClip);
     }
@@ -2246,24 +2207,6 @@ pub fn delete_clip_side(
         ClipSide::Right => index + 1,
     };
     delete_clip_segments(timeline, &[removed])
-}
-
-/// `heldTimeBefore` (`ED/timeline-holds.ts`): how much held time an output
-/// timestamp sits past. Rust's own copy is private, so it is transcribed the
-/// same way `effective_to_output` was in E3.
-pub fn held_time_before(holds: &[(f64, f64)], output_time: f64) -> f64 {
-    let mut held = 0.;
-    for (start, end) in holds {
-        if output_time >= *end {
-            held += end - start;
-        } else if output_time > *start {
-            held += output_time - start;
-            break;
-        } else {
-            break;
-        }
-    }
-    held
 }
 
 // ---------------------------------------------------------------------------
@@ -2343,11 +2286,10 @@ pub fn snap_split_time(
 }
 
 pub fn clip_timeline_duration(timeline: &TimelineConfiguration) -> f64 {
-    if timeline.segments.is_empty() {
-        return 0.0;
-    }
-    let offsets = editor_timeline::clip_timeline_offsets(timeline);
-    offsets[offsets.len() - 1] + timeline.segments[timeline.segments.len() - 1].duration()
+    TimeMap::new(timeline)
+        .clips
+        .last()
+        .map_or(0.0, ClipSpan::effective_end)
 }
 
 fn timeline_shift_after_clip_duration_change(
@@ -2410,8 +2352,7 @@ pub fn set_clip_segment_timescale(
     }
 
     let old_duration = clip_timeline_duration(timeline);
-    let old_offsets = editor_timeline::clip_timeline_offsets(timeline);
-    let holds = timeline.hold_windows();
+    let old = TimeMap::new(timeline);
     let incoming_duration = timeline
         .effective_transition(index)
         .map_or(0.0, |transition| transition.duration);
@@ -2420,32 +2361,38 @@ pub fn set_clip_segment_timescale(
     normalize_clip_transitions(timeline);
 
     let new_duration = clip_timeline_duration(timeline);
-    let new_offsets = editor_timeline::clip_timeline_offsets(timeline);
-    let absolute_start = old_offsets[index] + incoming_duration;
-    let old_next_boundary = old_offsets.get(index + 1).copied().unwrap_or(old_duration);
-    let new_next_boundary = new_offsets.get(index + 1).copied().unwrap_or(new_duration);
+    let new = TimeMap::new(timeline);
+    let start_of = |map: &TimeMap, index: usize, otherwise: f64| {
+        map.clips
+            .get(index)
+            .map_or(otherwise, |clip| clip.effective_start)
+    };
+    let old_start = start_of(&old, index, 0.0);
+    let new_start = start_of(&new, index, 0.0);
+    let absolute_start = old_start + incoming_duration;
+    let old_next_boundary = start_of(&old, index + 1, old_duration);
+    let new_next_boundary = start_of(&new, index + 1, new_duration);
 
-    let effective = |time: f64| time - held_time_before(&holds, time);
     let shift = |time: f64| {
         timeline_shift_after_clip_duration_change(
-            effective(time),
-            old_offsets[index],
-            new_offsets[index],
+            old.effective_at(time),
+            old_start,
+            new_start,
             absolute_start,
             old_next_boundary,
             new_next_boundary,
         )
     };
 
-    let retimed = old_offsets[index]..=old_next_boundary;
-    let bends: Vec<f64> = [old_offsets[index], absolute_start, old_next_boundary]
-        .map(|bend| effective_to_output(&holds, bend))
+    let retimed = old_start..=old_next_boundary;
+    let bends: Vec<f64> = [old_start, absolute_start, old_next_boundary]
+        .map(|bend| old.output_at(bend, HoldEdge::AfterHold))
         .into_iter()
         .chain(
-            holds
+            old.holds
                 .iter()
                 .flat_map(|&(start, end)| [start, end])
-                .filter(|&edge| retimed.contains(&effective(edge))),
+                .filter(|&edge| retimed.contains(&old.effective_at(edge))),
         )
         .collect();
     ripple::retime_tracks(timeline, &|time| time + shift(time), &bends);
@@ -2524,7 +2471,7 @@ pub fn detach_clip_audio(
     if sources.is_empty() || segment.speed_audio_muted() || volume <= 0.0 {
         return Vec::new();
     }
-    let start = editor_timeline::clip_timeline_offsets(timeline)[index];
+    let start = TimeMap::new(timeline).clips[index].effective_start;
     let length = (segment.end - segment.start).max(0.0);
     let volume_db = (20.0 * volume.log10()) as f32;
     let first_lane = used_lane_count(&timeline.audio_segments);
@@ -3218,7 +3165,7 @@ mod tests {
 
     #[test]
     fn clip_trim_keeps_a_migrated_held_tail() {
-        let timeline: TimelineConfiguration = serde_json::from_value(serde_json::json!({
+        let mut timeline: TimelineConfiguration = serde_json::from_value(serde_json::json!({
             "segments": [
                 { "recordingSegment": 0, "start": 4.0, "end": 14.0, "timescale": 1.0 }
             ],
@@ -3241,6 +3188,12 @@ mod tests {
         assert_eq!(
             clip_trim_start(&timeline, 0, 2.5, spp, &displays, recording),
             Some(2.5)
+        );
+        timeline.segments[0].start =
+            clip_trim_start(&timeline, 0, 0.0, spp, &displays, recording).unwrap();
+        assert_eq!(
+            clip_trim_end(&timeline, 0, 13.9, spp, &displays, recording),
+            Some(13.9)
         );
     }
 
@@ -3282,6 +3235,64 @@ mod tests {
             clip_trim_end(timeline, 0, 0.02, 0.001, &displays, recording),
             Some(0.1)
         );
+    }
+
+    #[test]
+    fn clip_trim_is_independent_of_other_clips_playback_speeds() {
+        for timescale in [0.25, 0.5, 1.0, 2.0, 8.0] {
+            let project = config(serde_json::json!({
+                "timeline": {
+                    "segments": [
+                        { "recordingSegment": 0, "timescale": timescale, "start": 0.0, "end": 10.0 },
+                        { "recordingSegment": 0, "timescale": 1.0, "start": 10.0, "end": 20.0 }
+                    ],
+                    "zoomSegments": []
+                }
+            }));
+            let timeline = project.timeline.as_ref().unwrap();
+            assert_eq!(
+                (
+                    clip_trim_start(timeline, 1, 12.0, 0.05, &[20.0], 20.0),
+                    clip_trim_end(timeline, 1, 18.0, 0.05, &[20.0], 20.0),
+                ),
+                (Some(12.0), Some(18.0)),
+                "previous clip at {timescale}x"
+            );
+            assert_eq!(
+                (
+                    clip_trim_start(timeline, 1, 0.0, 0.05, &[20.0], 20.0),
+                    clip_trim_end(timeline, 1, 30.0, 0.05, &[20.0], 20.0),
+                ),
+                (Some(10.0), Some(20.0)),
+                "source bounds with previous clip at {timescale}x"
+            );
+        }
+    }
+
+    #[test]
+    fn clip_trim_caps_extensions_at_the_remaining_source_budget() {
+        for timescale in [0.25, 0.5, 1.0, 2.0, 8.0] {
+            let project = config(serde_json::json!({
+                "timeline": {
+                    "segments": [
+                        { "recordingSegment": 0, "timescale": timescale, "start": 5.0, "end": 10.0 },
+                        { "recordingSegment": 0, "timescale": 1.0, "start": 0.0, "end": 13.0 }
+                    ],
+                    "zoomSegments": []
+                }
+            }));
+            let timeline = project.timeline.as_ref().unwrap();
+            assert_eq!(
+                clip_trim_start(timeline, 0, 0.0, 0.001, &[20.0], 20.0),
+                Some(3.0),
+                "start at {timescale}x"
+            );
+            assert_eq!(
+                clip_trim_end(timeline, 0, 20.0, 0.001, &[20.0], 20.0),
+                Some(12.0),
+                "end at {timescale}x"
+            );
+        }
     }
 
     /// Clips whose source ranges *overlap* their same-clip neighbours --
@@ -4066,7 +4077,7 @@ mod tests {
             }
         }));
         let timeline = config.timeline.as_mut().unwrap();
-        assert_eq!(held_time_before(&timeline.hold_windows(), 12.0), 3.0);
+        assert_eq!(TimeMap::new(timeline).effective_at(12.0), 9.0);
         assert!(split_clip_segment(timeline, 12.0, Some(0)));
         assert_eq!(timeline.segments[0].end, 9.0);
         assert_eq!(timeline.segments[1].start, 9.0);

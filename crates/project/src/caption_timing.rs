@@ -1,26 +1,10 @@
 use crate::{
-    CaptionSegment, CaptionTrackSegment, CaptionWord, ProjectConfiguration, TimelineConfiguration,
+    CaptionSegment, CaptionTrackSegment, CaptionWord, ClipSpan, HoldEdge, ProjectConfiguration,
+    TimeMap, TimelineConfiguration,
 };
 use std::collections::HashMap;
 
 pub const MAX_CAPTION_WORD_DURATION: f32 = 2.5;
-
-pub(crate) fn clip_timeline_offsets(timeline: &TimelineConfiguration) -> Vec<f64> {
-    let mut offset = 0.0;
-    timeline
-        .segments
-        .iter()
-        .enumerate()
-        .map(|(index, segment)| {
-            offset -= timeline
-                .effective_transition(index)
-                .map_or(0.0, |transition| transition.duration);
-            let start = offset;
-            offset += segment.duration();
-            start
-        })
-        .collect()
-}
 
 fn caption_char_attaches_to_previous(value: char) -> bool {
     matches!(
@@ -134,58 +118,19 @@ fn clamp_caption_segment_words(segment: &CaptionSegment) -> CaptionSegment {
     }
 }
 
-struct SourceToEditedMapping {
-    source_start: f64,
-    source_end: f64,
-    edited_start: f64,
-    timescale: f64,
-}
-
-fn build_source_to_edited_mappings(
-    timeline: &TimelineConfiguration,
-    recording_durations: &[f64],
-) -> Vec<SourceToEditedMapping> {
-    let mut recording_offsets = Vec::with_capacity(recording_durations.len());
-    let mut cumulative = 0.0;
-    for duration in recording_durations {
-        recording_offsets.push(cumulative);
-        cumulative += duration;
-    }
-
-    let edited_offsets = clip_timeline_offsets(timeline);
-
-    timeline
-        .segments
-        .iter()
-        .zip(edited_offsets)
-        .map(|(segment, edited_start)| {
-            let recording_offset = recording_offsets
-                .get(segment.recording_clip as usize)
-                .copied()
-                .unwrap_or(0.0);
-            SourceToEditedMapping {
-                source_start: recording_offset + segment.start,
-                source_end: recording_offset + segment.end,
-                edited_start,
-                timescale: segment.timescale,
-            }
-        })
-        .collect()
-}
-
-fn end_mappings_at_media(
-    mappings: &mut [SourceToEditedMapping],
+fn end_clips_at_media(
+    clips: &mut [ClipSpan],
     timeline: &TimelineConfiguration,
     recording_durations: &[f64],
 ) {
-    for (mapping, segment) in mappings.iter_mut().zip(&timeline.segments) {
+    for (span, segment) in clips.iter_mut().zip(&timeline.segments) {
         let clip = segment.recording_clip as usize;
         if clip + 1 < recording_durations.len()
             && let Some(&duration) = recording_durations.get(clip)
             && segment.end > duration
         {
-            let media_end = mapping.source_start - segment.start + duration;
-            mapping.source_end = media_end.max(mapping.source_start);
+            let media_end = span.source_start - segment.start + duration;
+            span.source_end = media_end.max(span.source_start);
         }
     }
 }
@@ -200,44 +145,16 @@ pub fn held_tail_clip(
     (source_end > media_end).then_some(recording_clip)
 }
 
-fn map_time_range_within_mapping(
-    start: f64,
-    end: f64,
-    mapping: &SourceToEditedMapping,
-) -> Option<(f64, f64)> {
-    let overlap_start = start.max(mapping.source_start);
-    let overlap_end = end.min(mapping.source_end);
+fn map_time_range_within_clip(start: f64, end: f64, clip: &ClipSpan) -> Option<(f64, f64)> {
+    let overlap_start = start.max(clip.source_start);
+    let overlap_end = end.min(clip.source_end);
     if overlap_start >= overlap_end {
         return None;
     }
     Some((
-        mapping.edited_start + (overlap_start - mapping.source_start) / mapping.timescale,
-        mapping.edited_start + (overlap_end - mapping.source_start) / mapping.timescale,
+        clip.effective_at(overlap_start),
+        clip.effective_at(overlap_end),
     ))
-}
-
-fn effective_to_output(holds: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, end) in holds {
-        if output >= *start {
-            output += end - start;
-        } else {
-            break;
-        }
-    }
-    output
-}
-
-fn effective_to_output_end(holds: &[(f64, f64)], effective: f64) -> f64 {
-    let mut output = effective;
-    for (start, end) in holds {
-        if output > *start {
-            output += end - start;
-        } else {
-            break;
-        }
-    }
-    output
 }
 
 struct MappedCaption {
@@ -271,19 +188,14 @@ fn map_captions_to_edited_timeline(
             .collect();
     }
 
-    let clip_mappings = build_source_to_edited_mappings(timeline, recording_durations);
-    let mut mappings = build_source_to_edited_mappings(timeline, recording_durations);
-    end_mappings_at_media(&mut mappings, timeline, recording_durations);
-    let holds = timeline.hold_windows();
-    let hold_adjusted = |start: f64, end: f64| {
-        if holds.is_empty() {
-            (start, end)
-        } else {
-            (
-                effective_to_output(&holds, start),
-                effective_to_output_end(&holds, end),
-            )
-        }
+    let map = TimeMap::of_joined_recordings(timeline, recording_durations);
+    let mut recorded_clips = map.clips.clone();
+    end_clips_at_media(&mut recorded_clips, timeline, recording_durations);
+    let to_output = |start: f64, end: f64| {
+        (
+            map.output_at(start, HoldEdge::AfterHold),
+            map.output_at(end, HoldEdge::BeforeHold),
+        )
     };
 
     let mut result = Vec::new();
@@ -291,28 +203,27 @@ fn map_captions_to_edited_timeline(
     for caption in &sanitized {
         let mut mapped_caption_segments: Vec<MappedCaption> = Vec::new();
 
-        let caption_mappings: Vec<&SourceToEditedMapping> = match caption.recording_clip {
-            Some(clip) => clip_mappings
+        let caption_clips: Vec<&ClipSpan> = match caption.recording_clip {
+            Some(clip) => map
+                .clips
                 .iter()
-                .zip(&timeline.segments)
-                .filter(|(_, segment)| segment.recording_clip == clip)
-                .map(|(mapping, _)| mapping)
+                .filter(|span| span.recording_clip == clip)
                 .collect(),
-            None => mappings.iter().collect(),
+            None => recorded_clips.iter().collect(),
         };
 
-        for mapping in caption_mappings {
+        for clip in caption_clips {
             if !caption.words.is_empty() {
                 let mut mapped_words = Vec::new();
                 for word in &caption.words {
-                    let Some((start, end)) = map_time_range_within_mapping(
+                    let Some((start, end)) = map_time_range_within_clip(
                         f64::from(word.start),
                         f64::from(word.end),
-                        mapping,
+                        clip,
                     ) else {
                         continue;
                     };
-                    let (start, end) = hold_adjusted(start, end);
+                    let (start, end) = to_output(start, end);
                     mapped_words.push(CaptionWord {
                         text: word.text.clone(),
                         start: start as f32,
@@ -338,14 +249,14 @@ fn map_captions_to_edited_timeline(
                     words: mapped_words,
                 });
             } else {
-                let Some((start, end)) = map_time_range_within_mapping(
+                let Some((start, end)) = map_time_range_within_clip(
                     f64::from(caption.start),
                     f64::from(caption.end),
-                    mapping,
+                    clip,
                 ) else {
                     continue;
                 };
-                let (start, end) = hold_adjusted(start, end);
+                let (start, end) = to_output(start, end);
                 mapped_caption_segments.push(MappedCaption {
                     id: caption.id.clone(),
                     start,
@@ -427,27 +338,15 @@ pub fn synchronize_captions(project: &mut ProjectConfiguration, recording_durati
         return;
     }
     if !captions.source_timed {
-        let holds = timeline.hold_windows();
-        let mappings = build_source_to_edited_mappings(timeline, recording_durations);
+        let map = TimeMap::of_joined_recordings(timeline, recording_durations);
         let output_end = timeline.duration() as f32;
         let to_source = |output: f32| -> Option<f32> {
             if output == output_end {
-                return mappings.last().map(|mapping| mapping.source_end as f32);
+                return map.clips.last().map(|clip| clip.source_end as f32);
             }
-            let output = f64::from(output);
-            let effective = output
-                - holds
-                    .iter()
-                    .map(|(start, end)| (output.min(*end) - start).max(0.0))
-                    .sum::<f64>();
-            mappings.iter().rev().find_map(|mapping| {
-                let end = mapping.edited_start
-                    + (mapping.source_end - mapping.source_start) / mapping.timescale;
-                (effective >= mapping.edited_start && effective <= end).then_some({
-                    (mapping.source_start + (effective - mapping.edited_start) * mapping.timescale)
-                        as f32
-                })
-            })
+            let effective = map.effective_at(f64::from(output));
+            map.clip_at(effective)
+                .map(|clip| clip.source_at(effective) as f32)
         };
         captions.segments = captions
             .segments

@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use frameever_project::TimelineConfiguration;
+use frameever_project::{HoldEdge, TimeMap, TimelineConfiguration, time_map::recording_starts};
 
 use super::energy::{EnergyEnvelope, HOP_SECONDS};
-use super::model::{TranscriptDoc, TranscriptEdl, build_mappings, merge_ranges, recording_offsets};
+use super::model::{TranscriptDoc, TranscriptEdl, merge_ranges};
 use crate::editor_edits::{self, RangeCut};
 pub const TAIL_GUARD: f64 = 0.04;
 pub const ONSET_GUARD: f64 = 0.02;
@@ -152,7 +152,8 @@ pub fn plan_pause_cuts(
     let keep = keep.max(0.0);
     let floor = longer_than.max(keep + MIN_PAUSE_CUT);
     let slowest = edl
-        .mappings
+        .map
+        .clips
         .iter()
         .map(|mapping| mapping.timescale)
         .fold(f64::INFINITY, f64::min);
@@ -250,7 +251,7 @@ pub fn apply_source_cuts(
     cuts: &[Range<f64>],
 ) -> CutReport {
     let cuts = merge_ranges(cuts.to_vec());
-    let mappings = build_mappings(timeline, recording_durations);
+    let mappings = TimeMap::of_joined_recordings(timeline, recording_durations).clips;
     let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
     for mapping in &mappings {
         let first = cuts.partition_point(|cut| cut.end <= mapping.source_start);
@@ -299,7 +300,7 @@ pub fn restore_hole(
     hole: Range<f64>,
     must_cover: f64,
 ) -> Result<(), RestoreBlocker> {
-    let offsets = recording_offsets(recording_durations);
+    let offsets = recording_starts(recording_durations);
     let clip_bounds = |clip: u32| {
         let start = offsets.get(clip as usize).copied().unwrap_or(0.0);
         let duration = recording_durations
@@ -309,7 +310,7 @@ pub fn restore_hole(
         (start, start + duration)
     };
     let mut next = timeline.clone();
-    let mappings = build_mappings(&next, recording_durations);
+    let mappings = TimeMap::of_joined_recordings(&next, recording_durations).clips;
     let left = mappings
         .iter()
         .find(|mapping| (mapping.source_end - hole.start).abs() < TOUCH_EPSILON)
@@ -342,8 +343,7 @@ pub fn restore_hole(
         let target = hole.end.min(clip_end);
         let grow = target - left.source_end;
         if grow > 0.0 {
-            let holds = next.hold_windows();
-            let boundary = editor_edits::effective_to_output(&holds, left.effective_end());
+            let boundary = TimeMap::new(&next).output_at(left.effective_end(), HoldEdge::AfterHold);
             next.segments[left.segment].end = target - clip_start;
             editor_edits::ripple_insert_output_tracks(&mut next, boundary, grow / left.timescale);
             restored_to = target;
@@ -354,11 +354,12 @@ pub fn restore_hole(
         let target = restored_to.max(hole.start).max(clip_start);
         let grow = right.source_start - target;
         if grow > 0.0 {
-            let effective_start = build_mappings(&next, recording_durations)
+            let map = TimeMap::new(&next);
+            let effective_start = map
+                .clips
                 .get(right.segment)
-                .map_or(right.effective_start, |mapping| mapping.effective_start);
-            let holds = next.hold_windows();
-            let boundary = editor_edits::effective_to_output(&holds, effective_start);
+                .map_or(right.effective_start, |clip| clip.effective_start);
+            let boundary = map.output_at(effective_start, HoldEdge::AfterHold);
             next.segments[right.segment].start = target - clip_start;
             editor_edits::ripple_insert_output_tracks(&mut next, boundary, grow / right.timescale);
         }
@@ -382,12 +383,12 @@ pub fn restore_hole(
         {
             continue;
         }
-        let effective = crate::editor_timeline::clip_timeline_offsets(&next)
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| editor_edits::clip_timeline_duration(&next));
-        let holds = next.hold_windows();
-        let boundary = editor_edits::effective_to_output(&holds, effective);
+        let map = TimeMap::new(&next);
+        let effective = map.clips.get(index).map_or_else(
+            || editor_edits::clip_timeline_duration(&next),
+            |clip| clip.effective_start,
+        );
+        let boundary = map.output_at(effective, HoldEdge::AfterHold);
         let removed = removed_takes
             .iter()
             .find(|segment| segment.recording_clip == clip);
@@ -421,7 +422,8 @@ pub fn restore_hole(
         index += 1;
     }
 
-    let covered = build_mappings(&next, recording_durations)
+    let covered = TimeMap::of_joined_recordings(&next, recording_durations)
+        .clips
         .iter()
         .any(|mapping| mapping.source_start <= must_cover && must_cover < mapping.source_end);
     if !covered {

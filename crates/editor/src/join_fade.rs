@@ -1,4 +1,4 @@
-use frameever_project::TimelineConfiguration;
+use frameever_project::{HoldEdge, TimeMap, TimelineConfiguration};
 
 pub(crate) const JOIN_FADE_SAMPLES: usize = 240;
 
@@ -6,31 +6,18 @@ pub(crate) fn hard_cut_joins(timeline: &TimelineConfiguration, sample_rate: u32)
     if timeline.segments.len() < 2 {
         return Vec::new();
     }
-    let holds = timeline.hold_windows();
+    let map = TimeMap::new(timeline);
     let mut joins = Vec::new();
-    let mut effective = 0.0;
     for (index, segment) in timeline.segments.iter().enumerate() {
-        let transition = timeline
-            .effective_transition(index)
-            .map(|transition| transition.duration);
-        effective -= transition.unwrap_or(0.0);
-        if index > 0 && transition.is_none() {
+        if index > 0 && timeline.effective_transition(index).is_none() {
             let previous = &timeline.segments[index - 1];
             let continues = previous.recording_clip == segment.recording_clip
                 && (previous.end - segment.start).abs() < 1e-6;
             if !continues {
-                let mut output = effective;
-                for (start, end) in &holds {
-                    if output >= *start {
-                        output += end - start;
-                    } else {
-                        break;
-                    }
-                }
+                let output = map.output_at(map.clips[index].effective_start, HoldEdge::AfterHold);
                 joins.push((output * f64::from(sample_rate)).round() as usize);
             }
         }
-        effective += segment.duration();
     }
     joins.sort_unstable();
     joins

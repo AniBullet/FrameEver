@@ -7959,15 +7959,10 @@ impl EditorWindow {
         };
         // `camera3DClipCuts(start, end)`: every clip boundary inside the range.
         let cuts: Vec<f64> = self.timeline().map_or_else(Vec::new, |timeline| {
-            let offsets = crate::editor_timeline::clip_timeline_offsets(timeline);
-            timeline
-                .segments
+            frameever_project::TimeMap::new(timeline)
+                .clips
                 .iter()
-                .enumerate()
-                .flat_map(|(clip, segment)| {
-                    let base = offsets.get(clip).copied().unwrap_or_default();
-                    [base, base + segment.duration()]
-                })
+                .flat_map(|clip| [clip.effective_start, clip.effective_end()])
                 .filter(|cut| *cut > start && *cut < end)
                 .collect()
         });

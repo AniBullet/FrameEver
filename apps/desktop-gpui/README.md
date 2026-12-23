@@ -303,8 +303,7 @@ segment.
 
 Clip segments live in gapless recording time; every other track lives in
 output time. A full-screen text segment pauses the recording clock, so the clip
-track converts through `TimelineConfiguration::hold_windows`
-(`effective_to_output`) and its box stretches across the pause.
+track converts through `frameever_project::TimeMap` and its box stretches across the pause.
 
 ### Editing
 
