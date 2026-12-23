@@ -492,6 +492,7 @@ mod tests {
             clean_stopped: CleanStoppedStudio::for_test(metadata, ProjectConfiguration::default()),
             screen_frames: None,
             screen_stopped_updating_at: None,
+            screen_encoder_replaced: false,
         }
     }
 

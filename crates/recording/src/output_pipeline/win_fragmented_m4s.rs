@@ -34,7 +34,7 @@ use std::{
 use tracing::*;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 
 const DEFAULT_MUXER_BUFFER_SIZE: usize = 240;
@@ -122,6 +122,7 @@ fn report_encode_result(
     encode_drops: &RefCell<FrameDropTracker>,
     health_tx: &SharedHealthSender,
     track: &'static str,
+    replaced: Option<&AtomicBool>,
 ) -> bool {
     let encoded = result.is_ok();
     if let Err(error) = result {
@@ -134,6 +135,16 @@ fn report_encode_result(
     } else {
         encode_drops.borrow_mut().record_frame();
     }
+    report_replaced_encoder(encoder, health_tx, track, replaced);
+    encoded
+}
+
+fn report_replaced_encoder(
+    encoder: &mut SegmentedVideoEncoder,
+    health_tx: &SharedHealthSender,
+    track: &'static str,
+    replaced: Option<&AtomicBool>,
+) {
     if let Some(fallback) = encoder.take_encoder_fallback() {
         warn!(
             track,
@@ -146,8 +157,10 @@ fn report_encode_result(
             backend: fallback.replacement,
             attempt: 1,
         });
+        if let Some(replaced) = replaced {
+            replaced.store(true, Ordering::Release);
+        }
     }
-    encoded
 }
 
 fn finish_and_report_flush_failure(
@@ -388,6 +401,7 @@ pub struct WindowsFragmentedM4SMuxer {
     loss_window: LossWindow,
     zero_copy_device: Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>,
     smooth: bool,
+    encoder_replaced: Arc<AtomicBool>,
 }
 
 pub struct WindowsFragmentedM4SMuxerConfig {
@@ -487,6 +501,7 @@ impl Muxer for WindowsFragmentedM4SMuxer {
             loss_window: LossWindow::default(),
             zero_copy_device: config.zero_copy_device,
             smooth: config.smooth,
+            encoder_replaced: Arc::default(),
         };
 
         muxer.start_encoder()?;
@@ -531,6 +546,10 @@ impl Muxer for WindowsFragmentedM4SMuxer {
     fn set_health_sender(&mut self, tx: HealthSender) {
         self.health_tx.set(tx);
         self.frame_drops.health_tx = self.health_tx.clone();
+    }
+
+    fn video_encoder_replaced(&self) -> Option<Arc<AtomicBool>> {
+        Some(self.encoder_replaced.clone())
     }
 }
 
@@ -587,8 +606,9 @@ impl WindowsFragmentedM4SMuxer {
         let stop_cut = self.stop_cut.clone();
         let frame_accounting = self.frame_accounting.clone();
         let smooth = self.smooth;
+        let encoder_replaced = self.encoder_replaced.clone();
         let mut baker = std::mem::take(&mut self.overlays).baker();
-        let mut layer_painter: Option<scap_direct3d::LayerPainter> = None;
+        let mut layer_painter: Option<(ID3D11Device, scap_direct3d::LayerPainter)> = None;
         if let Some(baker) = &mut baker {
             baker.expect_frames_of((video_config.width, video_config.height));
         }
@@ -653,6 +673,7 @@ impl WindowsFragmentedM4SMuxer {
                                 &encode_drops,
                                 &health_tx,
                                 "screen",
+                                Some(&encoder_replaced),
                             );
                             if let Some(accounting) = &frame_accounting {
                                 accounting.record_encoded(
@@ -750,6 +771,43 @@ impl WindowsFragmentedM4SMuxer {
                             ));
                         };
                         let result = enc.queue_texture(&canvas.texture, normalized_ts);
+                        if !enc.is_native_nvenc() {
+                            report_replaced_encoder(
+                                &mut enc,
+                                &health_tx,
+                                "screen",
+                                Some(&encoder_replaced),
+                            );
+                            if let Some(accounting) = &frame_accounting {
+                                accounting.record_encoder_replaced(enc.packets_written());
+                            }
+                            drop(enc);
+                            let picture = frame.as_ffmpeg();
+                            latest_frame = None;
+                            match picture {
+                                Ok(mut picture) => {
+                                    if let Some(baker) = baker.as_mut() {
+                                        baker.captured(&mut picture, now);
+                                    }
+                                    last_ffmpeg_frame = Some(reference_video_frame(&picture));
+                                    encode_frame_fn(
+                                        picture,
+                                        normalized_ts,
+                                        repeat,
+                                        &mut slow_encode_count,
+                                        &mut total_frames,
+                                        &encoder_clone,
+                                    )?;
+                                }
+                                Err(error) => {
+                                    warn!(%error, "Could not read back the frame direct NVENC refused");
+                                    if let Some(accounting) = &frame_accounting {
+                                        accounting.record_encoded(repeat, false, None);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         let fresh = matches!(
                             result,
                             Ok(frameever_enc_ffmpeg::nvenc::Queued::Encoded)
@@ -761,6 +819,7 @@ impl WindowsFragmentedM4SMuxer {
                             &encode_drops,
                             &health_tx,
                             "screen",
+                            Some(&encoder_replaced),
                         );
                         if let Some(accounting) = &frame_accounting {
                             accounting.record_encoded(
@@ -793,14 +852,18 @@ impl WindowsFragmentedM4SMuxer {
                     {
                         Paced::Frame(frame, ts) => {
                             let gpu_start = std::time::Instant::now();
+                            let encodes_on_gpu = encoder_clone
+                                .lock()
+                                .is_ok_and(|encoder| encoder.is_d3d11_hw_input());
                             let painted_on_gpu = baker.as_mut().is_none_or(|baker| {
-                                paint_overlays_on_gpu(
-                                    baker,
-                                    &mut layer_painter,
-                                    frame.texture(),
-                                    (frame.width(), frame.height()),
-                                    gpu_start,
-                                )
+                                encodes_on_gpu
+                                    && paint_overlays_on_gpu(
+                                        baker,
+                                        &mut layer_painter,
+                                        frame.texture(),
+                                        (frame.width(), frame.height()),
+                                        gpu_start,
+                                    )
                             });
                             let converted = encoder_frame(&encoder_clone, &frame, painted_on_gpu);
                             let gpu_ms = gpu_start.elapsed().as_millis();
@@ -978,7 +1041,7 @@ impl WindowsFragmentedM4SMuxer {
 
 fn paint_overlays_on_gpu(
     baker: &mut crate::frame_overlays::FrameBaker,
-    painter: &mut Option<scap_direct3d::LayerPainter>,
+    painter: &mut Option<(ID3D11Device, scap_direct3d::LayerPainter)>,
     texture: &ID3D11Texture2D,
     size: (u32, u32),
     now: std::time::Instant,
@@ -989,36 +1052,42 @@ fn paint_overlays_on_gpu(
     {
         return false;
     }
-    if painter.is_none() {
-        *painter = unsafe { texture.GetDevice() }
-            .and_then(|device| scap_direct3d::LayerPainter::new(&device))
+    let Ok(device) = (unsafe { texture.GetDevice() }) else {
+        return false;
+    };
+    if painter.as_ref().is_none_or(|(owner, _)| *owner != device) {
+        *painter = scap_direct3d::LayerPainter::new(&device)
+            .map(|painter| (device, painter))
             .inspect_err(|error| warn!(%error, "Overlays cannot be drawn on the GPU"))
             .ok();
     }
-    let Some(painter) = painter else {
+    let Some((_, painter)) = painter else {
         return false;
     };
     let clicks = baker.click_layers(now, size);
     let input = baker
         .input_layer(size)
         .map(|(origin, extent, picture)| (origin, extent, picture.to_vec()));
-    input.iter().chain(clicks.iter()).enumerate().all(|(slot, ((left, top), (width, height), picture))| {
-        painter
-            .paint(
-                texture,
-                size,
-                slot,
-                (*left as u32, *top as u32),
-                (*width as u32, *height as u32),
-                picture,
-            )
-            .inspect_err(|error| warn!(%error, "Drawing overlays on the GPU failed"))
-            .is_ok()
-    })
+    input.iter().chain(clicks.iter()).enumerate().all(
+        |(slot, ((left, top), (width, height), picture))| {
+            painter
+                .paint(
+                    texture,
+                    size,
+                    slot,
+                    (*left as u32, *top as u32),
+                    (*width as u32, *height as u32),
+                    picture,
+                )
+                .inspect_err(|error| warn!(%error, "Drawing overlays on the GPU failed"))
+                .is_ok()
+        },
+    )
 }
 
 struct Canvas {
     texture: ID3D11Texture2D,
+    device: ID3D11Device,
     context: ID3D11DeviceContext,
     size: (u32, u32),
 }
@@ -1030,7 +1099,11 @@ impl Canvas {
     ) -> windows::core::Result<&'a Canvas> {
         let source = frame.texture();
         let size = (frame.width(), frame.height());
-        if canvas.as_ref().is_none_or(|canvas| canvas.size != size) {
+        let device = unsafe { source.GetDevice() }?;
+        if canvas
+            .as_ref()
+            .is_none_or(|canvas| canvas.size != size || canvas.device != device)
+        {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             unsafe { source.GetDesc(&mut desc) };
             desc.Width = size.0;
@@ -1041,7 +1114,6 @@ impl Canvas {
             desc.BindFlags = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
             desc.CPUAccessFlags = 0;
             desc.MiscFlags = 0;
-            let device = unsafe { source.GetDevice() }?;
             let mut texture = None;
             unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
             let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
@@ -1049,10 +1121,13 @@ impl Canvas {
             *canvas = Some(Canvas {
                 texture,
                 context: unsafe { device.GetImmediateContext() }?,
+                device,
                 size,
             });
         }
-        let canvas = canvas.as_ref().ok_or_else(windows::core::Error::from_thread)?;
+        let canvas = canvas
+            .as_ref()
+            .ok_or_else(windows::core::Error::from_thread)?;
         unsafe {
             canvas.context.CopySubresourceRegion(
                 &canvas.texture,
@@ -1488,6 +1563,7 @@ impl WindowsFragmentedM4SCameraMuxer {
                                             &encode_drops,
                                             &health_tx,
                                             "camera",
+                                            None,
                                         )
                                     }
                                     Err(_) => {
@@ -1820,6 +1896,37 @@ mod tests {
         smooth: bool,
         overlays: FrameOverlays,
     ) -> usize {
+        record_frames_from(
+            encoder_device,
+            &[(frame_device, 128)],
+            texture_size,
+            every_ms,
+            smooth,
+            overlays,
+            async {},
+        )
+        .await
+        .written
+    }
+
+    struct Recorded {
+        written: usize,
+        expected: usize,
+        last_frame: std::ops::RangeInclusive<u8>,
+        started_on_direct_nvenc: bool,
+        encoder_replaced: bool,
+        totals: super::ScreenFrameTotals,
+    }
+
+    async fn record_frames_from(
+        encoder_device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        parts: &[(&windows::Win32::Graphics::Direct3D11::ID3D11Device, u8)],
+        texture_size: Option<(u32, u32)>,
+        every_ms: u64,
+        smooth: bool,
+        overlays: FrameOverlays,
+        before_stop: impl std::future::Future<Output = ()>,
+    ) -> Recorded {
         use super::{WindowsFragmentedM4SMuxer, WindowsFragmentedM4SMuxerConfig};
         use crate::{Muxer, TaskPool, VideoMuxer, screen_capture};
         use frameever_media_info::{RawVideoFormat, VideoInfo};
@@ -1833,8 +1940,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let segments = dir.path().join("display");
         let mut tasks = TaskPool::default();
+        let accounting = Arc::new(ScreenFrameAccounting::default());
         let mut muxer = <WindowsFragmentedM4SMuxer as Muxer>::setup(
             WindowsFragmentedM4SMuxerConfig {
+                frame_accounting: Some(accounting.clone()),
                 zero_copy_device: Some(encoder_device.clone()),
                 smooth,
                 overlays,
@@ -1849,8 +1958,13 @@ mod tests {
         .await
         .unwrap();
 
+        let started_on_direct_nvenc = muxer
+            .state
+            .as_ref()
+            .is_some_and(|state| state.encoder.lock().unwrap().is_native_nvenc());
         let start = Instant::now();
-        for _ in 0..40 {
+        for index in 0..40 {
+            let (frame_device, level) = parts[index * parts.len() / 40];
             muxer
                 .send_video_frame(
                     screen_capture::VideoFrame {
@@ -1859,6 +1973,7 @@ mod tests {
                             width,
                             height,
                             texture_size.unwrap_or((width, height)),
+                            level,
                         ),
                         timestamp: frameever_timestamp::Timestamp::Instant(Instant::now()),
                     },
@@ -1867,8 +1982,10 @@ mod tests {
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(every_ms)).await;
         }
+        before_stop.await;
         muxer.stop();
         tasks.join().await.unwrap();
+        let expected = (start.elapsed().as_secs_f64() * 30.0).round() as usize;
         muxer.finish(start.elapsed()).unwrap().unwrap();
 
         let joined = dir.path().join("joined.mp4");
@@ -1891,10 +2008,122 @@ mod tests {
             .best(ffmpeg::media::Type::Video)
             .unwrap()
             .index();
-        input
-            .packets()
-            .filter(|(stream, _)| stream.index() == index)
-            .count()
+        let mut decoder =
+            ffmpeg::codec::Context::from_parameters(input.stream(index).unwrap().parameters())
+                .unwrap()
+                .decoder()
+                .video()
+                .unwrap();
+        let mut decoded = ffmpeg::frame::Video::empty();
+        let mut written = 0;
+        let mut last_frame = 0..=0;
+        let luma_range = |frame: &ffmpeg::frame::Video| {
+            let rows = (0..frame.height() as usize).flat_map(|row| {
+                let start = row * frame.stride(0);
+                &frame.data(0)[start..start + frame.width() as usize]
+            });
+            rows.clone().copied().min().unwrap()..=rows.copied().max().unwrap()
+        };
+        for (stream, packet) in input.packets() {
+            if stream.index() == index {
+                written += 1;
+                decoder.send_packet(&packet).unwrap();
+                while decoder.receive_frame(&mut decoded).is_ok() {
+                    last_frame = luma_range(&decoded);
+                }
+            }
+        }
+        decoder.send_eof().unwrap();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            last_frame = luma_range(&decoded);
+        }
+        Recorded {
+            written,
+            expected,
+            last_frame,
+            started_on_direct_nvenc,
+            encoder_replaced: muxer
+                .video_encoder_replaced()
+                .is_some_and(|replaced| replaced.load(std::sync::atomic::Ordering::Acquire)),
+            totals: accounting.totals(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_smooth_engine_shows_new_frames_after_the_capture_device_is_rebuilt() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let rebuilt = crate::capture_pipeline::create_d3d_device().unwrap();
+
+        let recorded = record_frames_from(
+            &device,
+            &[(&device, 0), (&rebuilt, 255)],
+            None,
+            33,
+            true,
+            FrameOverlays::default(),
+            async {},
+        )
+        .await;
+
+        assert!(
+            *recorded.last_frame.start() > 225,
+            "the recording ends on luma {:?}, not on the white frames of the new device",
+            recorded.last_frame
+        );
+        assert!(
+            recorded.written.abs_diff(recorded.expected) <= 8,
+            "{} frames written for {} at 30 fps",
+            recorded.written,
+            recorded.expected
+        );
+        assert_eq!(
+            recorded.encoder_replaced, recorded.started_on_direct_nvenc,
+            "the user is told"
+        );
+        let totals = recorded.totals;
+        assert_eq!(
+            totals.handed_to_encoder,
+            totals.written + totals.lost_in_encoder,
+            "{totals:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn overlays_do_not_leave_old_pixels_behind_after_the_encoder_is_replaced() {
+        ffmpeg::init().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let rebuilt = crate::capture_pipeline::create_d3d_device().unwrap();
+        let display = crate::live_input_display::LiveInputDisplay::new(
+            crate::live_input_display::InstantInputDisplay {
+                shown: true,
+                ..Default::default()
+            },
+        );
+        display.set_visible(true);
+
+        let recorded = record_frames_from(
+            &device,
+            &[(&device, 0), (&rebuilt, 60), (&rebuilt, 255)],
+            None,
+            33,
+            true,
+            FrameOverlays {
+                click_highlight: None,
+                input_display: Some(display.clone()),
+            },
+            async {
+                display.set_visible(false);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            },
+        )
+        .await;
+
+        assert!(
+            *recorded.last_frame.start() > 225,
+            "a hidden input display left luma {:?} on a white frame",
+            recorded.last_frame
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1920,15 +2149,9 @@ mod tests {
     async fn the_smooth_engine_writes_a_steady_thirty_frames_a_second_from_a_source_sending_ten() {
         ffmpeg::init().unwrap();
         let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let written = record_solid_frames_every(
-            &device,
-            &device,
-            None,
-            100,
-            true,
-            FrameOverlays::default(),
-        )
-        .await;
+        let written =
+            record_solid_frames_every(&device, &device, None, 100, true, FrameOverlays::default())
+                .await;
         assert!(
             (115..=135).contains(&written),
             "the fixed clock wrote {written} frames for 40 sent over four seconds"

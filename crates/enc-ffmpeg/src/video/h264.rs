@@ -1361,6 +1361,14 @@ impl H264Encoder {
         let Some(native) = &mut self.native_nvenc else {
             return Err(QueueFrameError::Encode(ffmpeg::Error::InvalidData));
         };
+        let encoded = native.ready();
+        self.base
+            .write_encoded(encoded, output, &self.encoder)
+            .map_err(QueueFrameError::Encode)?;
+        if let Some(error) = native.failure() {
+            warn!(%error, "Direct NVENC failed");
+            return Err(QueueFrameError::Encode(ffmpeg::Error::External));
+        }
         let mut stamp = frame::Video::empty();
         self.base
             .update_pts(&mut stamp, timestamp, &mut self.encoder);
@@ -1370,14 +1378,26 @@ impl H264Encoder {
                 warn!(%error, "Direct NVENC could not take a frame");
                 QueueFrameError::Encode(ffmpeg::Error::External)
             })?;
-        let encoded = native.ready().map_err(|error| {
-            warn!(%error, "Direct NVENC failed");
-            QueueFrameError::Encode(ffmpeg::Error::External)
-        })?;
-        self.base
-            .write_encoded(encoded, output, &self.encoder)
-            .map_err(QueueFrameError::Encode)?;
         Ok(queued)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn finish_native_nvenc<S: PacketSink + ?Sized>(
+        &mut self,
+        output: &mut S,
+    ) -> Result<(), ffmpeg::Error> {
+        let Some(native) = &mut self.native_nvenc else {
+            return Ok(());
+        };
+        let encoded = native.finish();
+        self.base.write_encoded(encoded, output, &self.encoder)
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn break_native_nvenc_after(&self, frames: usize) {
+        if let Some(native) = &self.native_nvenc {
+            native.break_after(frames);
+        }
     }
 
     pub fn is_native_nvenc(&self) -> bool {
@@ -1720,14 +1740,18 @@ impl H264Encoder {
             return Err(failure.error);
         }
         #[cfg(windows)]
-        if let Some(native) = &mut self.native_nvenc {
-            let encoded = native.finish().map_err(|error| {
-                warn!(%error, "Direct NVENC could not finish");
-                ffmpeg::Error::External
-            })?;
-            self.base.write_encoded(encoded, output, &self.encoder)?;
+        self.finish_native_nvenc(output)?;
+        self.base.process_eof(output, &mut self.encoder)?;
+        #[cfg(windows)]
+        if let Some(error) = self
+            .native_nvenc
+            .as_ref()
+            .and_then(|native| native.failure())
+        {
+            warn!(%error, "Direct NVENC could not finish");
+            return Err(ffmpeg::Error::External);
         }
-        self.base.process_eof(output, &mut self.encoder)
+        Ok(())
     }
 
     pub fn set_packet_stats(&mut self, stats: Arc<crate::EncodedPacketStats>) {

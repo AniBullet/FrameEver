@@ -203,6 +203,7 @@ mod tests {
             pause_started_at: None,
             terminal_stop_error: None,
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         });
         Fixture {
             actor,

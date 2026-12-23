@@ -881,7 +881,20 @@ impl SegmentedVideoEncoder {
         let result = self.encoder.queue_texture_to(picture, timestamp, &mut sink);
         self.packets_written
             .fetch_add(sink.written, Ordering::Relaxed);
-        let queued = result?;
+        let sink_failed = sink.failed;
+        let queued = match result {
+            Ok(queued) => {
+                self.codec_failures.record(false);
+                queued
+            }
+            Err(EncodeError::Encode(error)) if !sink_failed => {
+                if !self.recover_from_codec_failure(error) {
+                    return Err(EncodeError::Encode(error).into());
+                }
+                crate::video::nvenc::Queued::Dropped
+            }
+            Err(error) => return Err(error.into()),
+        };
         self.frames_since_segment_scan += 1;
         let scan = self.frames_since_segment_scan >= 10;
         if scan {
@@ -916,6 +929,15 @@ impl SegmentedVideoEncoder {
             recent_failures = self.codec_failures.recent_failures(),
             "Hardware video encoder stopped working mid-recording; switching to the software encoder"
         );
+        #[cfg(windows)]
+        {
+            let mut sink = SinkProbe::new(&mut self.output, self.storage_call.as_ref());
+            if let Err(error) = self.encoder.finish_native_nvenc(&mut sink) {
+                tracing::warn!(%error, "Could not keep the last frames of the failed encoder");
+            }
+            self.packets_written
+                .fetch_add(sink.written, Ordering::Relaxed);
+        }
         match self.encoder.replace_with_software() {
             Ok(()) => {
                 let replacement = self.encoder.codec_name();
@@ -2353,6 +2375,95 @@ mod encoder_fallback_tests {
         assert_eq!(fallback.failed_encoder, "h264_nvenc");
         assert_ne!(fallback.replacement, "h264_nvenc");
         assert!(!encoder.is_d3d11_hw_input());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn direct_nvenc_that_breaks_mid_recording_hands_over_to_the_software_encoder() {
+        use windows::Win32::Graphics::{
+            Direct3D11::{
+                D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
+                D3D11_USAGE_DEFAULT,
+            },
+            Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
+        };
+        ffmpeg::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let device = frameever_enc_mediafoundation::d3d::create_d3d_device().unwrap();
+        let mut encoder = SegmentedVideoEncoder::init(
+            temp.path().to_path_buf(),
+            VideoInfo::from_raw_ffmpeg(ffmpeg::format::Pixel::RGBA, 320, 240, 30),
+            SegmentedVideoEncoderConfig {
+                d3d11_hw_input: Some(device.clone()),
+                native_nvenc: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if !encoder.is_native_nvenc() {
+            eprintln!("skipped: no direct NVENC on this machine");
+            return;
+        }
+        let mut picture = None;
+        unsafe {
+            device.CreateTexture2D(
+                &D3D11_TEXTURE2D_DESC {
+                    Width: 320,
+                    Height: 240,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut picture),
+            )
+        }
+        .unwrap();
+        let picture = picture.unwrap();
+        encoder.encoder.break_native_nvenc_after(50);
+
+        let total_frames = 150u64;
+        let mut switched_at = None;
+        for index in 0..total_frames {
+            let timestamp = Duration::from_secs_f64(index as f64 / 30.0);
+            if encoder.is_native_nvenc() {
+                let _ = encoder.queue_texture(&picture, timestamp);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !encoder.is_native_nvenc() {
+                switched_at.get_or_insert(index);
+                let mut frame = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::RGBA, 320, 240);
+                frame.data_mut(0).fill(index as u8);
+                encoder.queue_frame(frame, timestamp).unwrap();
+            }
+        }
+
+        let switched_at = switched_at.expect("a broken encoder is replaced");
+        assert!(
+            (50..70).contains(&switched_at),
+            "switched at frame {switched_at}"
+        );
+        let fallback = encoder.take_encoder_fallback().expect("reported");
+        assert_eq!(fallback.failed_encoder, "h264_nvenc");
+        assert_eq!(fallback.replacement, "libx264");
+        encoder.finish().unwrap();
+
+        let decoded = decode_every_packet(&recorded_track(temp.path()));
+        assert_eq!(decoded.frames as u64, encoder.packets_written());
+        assert!(
+            decoded.frames as u64 >= total_frames - switched_at + 50 - 12,
+            "{} frames, switched at {switched_at}",
+            decoded.frames
+        );
+        assert!((decoded.last_pts_secs - (total_frames - 1) as f64 / 30.0).abs() < 0.01);
+        assert_eq!(read_manifest(temp.path())["is_complete"], true);
     }
 
     #[test]

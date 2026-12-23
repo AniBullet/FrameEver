@@ -71,6 +71,8 @@ const PRESET_P4: GUID = GUID {
 
 #[derive(thiserror::Error, Debug)]
 pub enum NativeNvencError {
+    #[error("the picture belongs to another D3D11 device")]
+    OtherDevice,
     #[error("nvEncodeAPI64.dll is not available")]
     Library,
     #[error("The NVIDIA driver supports NVENC API {0:#x}, older than 12.1")]
@@ -134,9 +136,12 @@ struct Queues {
 struct Handoff {
     queues: Mutex<Queues>,
     posted: Condvar,
+    #[cfg(test)]
+    break_after: std::sync::atomic::AtomicUsize,
 }
 
 pub(crate) struct NativeNvenc {
+    device: ID3D11Device,
     context: ID3D11DeviceContext,
     shader: ShaderNv12,
     textures: Vec<EncodeTexture>,
@@ -146,6 +151,7 @@ pub(crate) struct NativeNvenc {
     header: Vec<u8>,
     interval: i64,
     repeated: u64,
+    failure: Option<NativeNvencError>,
 }
 
 unsafe impl Send for NativeNvenc {}
@@ -181,6 +187,8 @@ impl NativeNvenc {
                 ..Default::default()
             }),
             posted: Condvar::new(),
+            #[cfg(test)]
+            break_after: std::sync::atomic::AtomicUsize::new(usize::MAX),
         });
         let adapter = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter() }?;
         let adapter_raw = adapter.into_raw() as isize;
@@ -222,6 +230,7 @@ impl NativeNvenc {
             "Encoding with NVENC directly on its own D3D11 device, handing frames over like OBS"
         );
         Ok(Self {
+            device: device.clone(),
             context,
             shader,
             textures,
@@ -231,7 +240,15 @@ impl NativeNvenc {
             header,
             interval,
             repeated: 0,
+            failure: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn break_after(&self, frames: usize) {
+        self.handoff
+            .break_after
+            .store(frames, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn sequence_header(&self) -> &[u8] {
@@ -243,6 +260,9 @@ impl NativeNvenc {
         picture: &ID3D11Texture2D,
         pts: i64,
     ) -> Result<Queued, NativeNvencError> {
+        if unsafe { picture.GetDevice() }? != self.device {
+            return Err(NativeNvencError::OtherDevice);
+        }
         let (index, released) = {
             let mut queues = self.lock();
             if queues.stopping {
@@ -310,22 +330,38 @@ impl NativeNvenc {
         Ok(Queued::Encoded)
     }
 
-    pub(crate) fn ready(&mut self) -> Result<Vec<EncodedFrame>, NativeNvencError> {
+    pub(crate) fn ready(&mut self) -> Vec<EncodedFrame> {
         let mut ready = Vec::new();
-        while let Ok(packet) = self.packets.try_recv() {
-            ready.push(packet?);
+        loop {
+            match self.packets.try_recv() {
+                Ok(Ok(packet)) => ready.push(packet),
+                Ok(Err(error)) => {
+                    self.failure.get_or_insert(error);
+                }
+                Err(mpsc::TryRecvError::Empty) => return ready,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.failure.get_or_insert(NativeNvencError::Stopped);
+                    return ready;
+                }
+            }
         }
-        Ok(ready)
     }
 
-    pub(crate) fn finish(&mut self) -> Result<Vec<EncodedFrame>, NativeNvencError> {
+    pub(crate) fn failure(&self) -> Option<&NativeNvencError> {
+        self.failure.as_ref()
+    }
+
+    pub(crate) fn finish(&mut self) -> Vec<EncodedFrame> {
         self.stop();
         let deadline = std::time::Instant::now() + FINISH_LIMIT;
         let mut ready = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match self.packets.recv_timeout(left) {
-                Ok(packet) => ready.push(packet?),
+                Ok(Ok(packet)) => ready.push(packet),
+                Ok(Err(error)) => {
+                    self.failure.get_or_insert(error);
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     tracing::error!(
@@ -333,14 +369,26 @@ impl NativeNvenc {
                         "NVENC did not finish in time; saving what it encoded"
                     );
                     self.worker.take();
-                    return Ok(ready);
+                    return ready;
                 }
             }
         }
-        if let Some(worker) = self.worker.take() {
+        if self.failure.is_none() {
+            while self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.is_finished())
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        if let Some(worker) = self.worker.take()
+            && worker.is_finished()
+        {
             let _ = worker.join();
         }
-        Ok(ready)
+        ready
     }
 
     fn stop(&self) {
@@ -680,13 +728,34 @@ impl Session {
             } else {
                 KEY_FOR_ENCODER
             };
-            let result = self.encode(frame.index, key, frame.pts).and_then(|()| {
+            #[cfg(test)]
+            let broken = handoff
+                .break_after
+                .fetch_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |left| left.checked_sub(1),
+                )
+                .is_err();
+            #[cfg(not(test))]
+            let broken = false;
+            let encoded = if broken {
+                Err(NativeNvencError::Stopped)
+            } else {
+                self.encode(frame.index, key, frame.pts)
+            };
+            let result = encoded.and_then(|()| {
                 if self.pending.len() >= OUTPUT_DELAY {
                     let encoded = self.collect()?;
                     let _ = packets.send(Ok(encoded));
                 }
                 Ok(())
             });
+            if let Err(error) = result {
+                tracing::error!(%error, "NVENC could not encode a frame");
+                let _ = packets.send(Err(error));
+                return;
+            }
             {
                 let mut queues = handoff
                     .queues
@@ -702,11 +771,6 @@ impl Session {
                 } else {
                     queues.avail.push_back(frame.index);
                 }
-            }
-            if let Err(error) = result {
-                tracing::error!(%error, "NVENC could not encode a frame");
-                let _ = packets.send(Err(error));
-                return;
             }
         }
         let mut end = NV_ENC_PIC_PARAMS {

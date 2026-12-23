@@ -168,6 +168,7 @@ pub struct Actor {
     pause_started_at: Option<f64>,
     terminal_stop_error: Option<String>,
     terminal_capture_stopped: bool,
+    screen_encoder_replaced: bool,
 }
 
 impl Actor {
@@ -200,6 +201,7 @@ impl Actor {
                     stop_track(pipeline.video, stop)
                 );
                 let video = video?;
+                self.screen_encoder_replaced = video.finished.video_encoder_replaced;
                 let audio = audio.transpose()?;
                 if let Some(error) = video
                     .media_error
@@ -356,6 +358,7 @@ impl Actor {
             display_source: self.capture_target.clone(),
             health,
             clean_completion,
+            screen_encoder_replaced: self.screen_encoder_replaced,
         })
     }
 }
@@ -471,6 +474,7 @@ pub struct CompletedRecording {
     pub meta: InstantRecordingMeta,
     pub health: crate::RecordingHealth,
     pub clean_completion: Option<CleanInstantRecording>,
+    pub screen_encoder_replaced: bool,
 }
 
 struct ScreenPipelineInput {
@@ -1005,6 +1009,7 @@ async fn build_instant_recording_actor(
         pause_started_at: None,
         terminal_stop_error: None,
         terminal_capture_stopped: false,
+        screen_encoder_replaced: false,
     });
 
     let actor_handle = ActorHandle {
@@ -1202,6 +1207,7 @@ mod tests {
             pause_started_at: None,
             terminal_stop_error: Some("Required camera disconnected".to_string()),
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         };
         for _ in 0..2 {
             assert!(
@@ -1451,6 +1457,7 @@ mod non_linux_stop_tests {
             pause_started_at: None,
             terminal_stop_error: error,
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         }
     }
 
@@ -1555,6 +1562,7 @@ mod non_linux_stop_tests {
             pause_started_at: None,
             terminal_stop_error: None,
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         });
         let stop_actor = actor.clone();
         let stop = tokio::spawn(async move {
@@ -1674,6 +1682,7 @@ mod non_linux_stop_tests {
             pause_started_at: None,
             terminal_stop_error: None,
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         };
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(12));
@@ -1728,6 +1737,7 @@ mod non_linux_stop_tests {
             pause_started_at: None,
             terminal_stop_error: None,
             terminal_capture_stopped: false,
+            screen_encoder_replaced: false,
         });
 
         let error = tokio::time::timeout(Duration::from_secs(10), actor.ask(Stop))

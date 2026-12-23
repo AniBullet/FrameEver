@@ -261,7 +261,10 @@ pub struct ScreenFrameAccounting {
     packets_written: AtomicU64,
     writer_lost: AtomicU64,
     repeat_flags: Mutex<VecDeque<bool>>,
+    recently_encoded: Mutex<VecDeque<bool>>,
 }
+
+const FRAMES_AN_ENCODER_CAN_HOLD: usize = 256;
 
 impl ScreenFrameAccounting {
     pub fn attach(&self) {
@@ -323,10 +326,41 @@ impl ScreenFrameAccounting {
             }
             (true, false) => {}
         }
+        if encoded {
+            let mut recent = self.recently_encoded();
+            recent.push_back(repeat);
+            if recent.len() > FRAMES_AN_ENCODER_CAN_HOLD {
+                recent.pop_front();
+            }
+        }
         if let Some(packets_written) = packets_written {
             self.packets_written
                 .store(packets_written, Ordering::Relaxed);
         }
+    }
+
+    pub fn record_encoder_replaced(&self, packets_written: u64) {
+        let accepted = self.real_encoded.load(Ordering::Relaxed)
+            + self.repeats_encoded.load(Ordering::Relaxed);
+        let held = accepted.saturating_sub(packets_written) as usize;
+        let mut recent = self.recently_encoded();
+        let first_lost = recent.len().saturating_sub(held);
+        for repeat in recent.drain(..).skip(first_lost) {
+            if repeat {
+                self.repeats_encoded.fetch_sub(1, Ordering::Relaxed);
+            } else {
+                self.real_encoded.fetch_sub(1, Ordering::Relaxed);
+                self.encoder_failed.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.packets_written
+            .store(packets_written, Ordering::Relaxed);
+    }
+
+    fn recently_encoded(&self) -> std::sync::MutexGuard<'_, VecDeque<bool>> {
+        self.recently_encoded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn record_writer_lost(&self, lost: u64) {
@@ -744,6 +778,29 @@ mod tests {
     fn hand(accounting: &ScreenFrameAccounting, repeat: bool) {
         accounting.before_handing_to_encoder(repeat);
         accounting.record_handed_to_encoder(repeat);
+    }
+
+    #[test]
+    fn frames_a_broken_encoder_still_held_count_as_lost_even_with_repeats() {
+        let accounting = ScreenFrameAccounting::default();
+        for repeat in [false, true, true, false, true, false, false] {
+            if !repeat {
+                accounting.record_accepted(FrameLossCarry::default(), false);
+            }
+            hand(&accounting, repeat);
+            accounting.record_encoded(accounting.next_is_repeat(), true, Some(2));
+        }
+
+        accounting.record_encoder_replaced(3);
+        accounting.record_accepted(FrameLossCarry::default(), false);
+        hand(&accounting, false);
+        accounting.record_encoded(accounting.next_is_repeat(), true, Some(4));
+        accounting.record_finished(Some(4));
+
+        let totals = accounting.totals();
+        assert_eq!(totals.handed_to_encoder, 5, "{totals:?}");
+        assert_eq!(totals.written, 2, "{totals:?}");
+        assert_eq!(totals.lost_in_encoder, 3, "{totals:?}");
     }
 
     #[test]

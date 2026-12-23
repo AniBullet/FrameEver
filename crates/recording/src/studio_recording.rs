@@ -2639,6 +2639,7 @@ pub struct CompletedRecording {
     pub clean_stopped: Option<CleanStoppedStudio>,
     pub screen_frames: Option<screen_capture::frame_accounting::ScreenFrameTotals>,
     pub screen_stopped_updating_at: Option<Duration>,
+    pub screen_encoder_replaced: bool,
 }
 
 fn screen_stop_on_timeline(
@@ -2758,6 +2759,9 @@ async fn stop_recording(
     let stopped_updating_in_last_segment = segments
         .last()
         .and_then(|segment| segment.pipeline.screen.screen_stopped_updating_at);
+    let screen_encoder_replaced = segments
+        .iter()
+        .any(|segment| segment.pipeline.screen.video_encoder_replaced);
     let segment_outputs: Vec<_> = segments
         .into_iter()
         .enumerate()
@@ -3050,6 +3054,7 @@ async fn stop_recording(
         clean_stopped,
         screen_frames: None,
         screen_stopped_updating_at,
+        screen_encoder_replaced,
         // display_source: actor.options.capture_target,
         // segments: actor.segments,
     })
@@ -6068,6 +6073,7 @@ mod tests {
             video_timestamp_span: None,
             audio_gap_summary: None,
             screen_stopped_updating_at: None,
+            video_encoder_replaced: false,
         }
     }
 
@@ -7675,6 +7681,7 @@ mod clean_stop_receipt_tests {
             clean_stopped: receipt(metadata),
             screen_frames: None,
             screen_stopped_updating_at: None,
+            screen_encoder_replaced: false,
         };
         let second = completed.clone();
         let first_receipt = completed.clean_stopped.as_ref().unwrap();
@@ -7723,6 +7730,7 @@ mod clean_stop_receipt_tests {
             clean_stopped: receipt(oversized),
             screen_frames: None,
             screen_stopped_updating_at: None,
+            screen_encoder_replaced: false,
         };
         assert!(completed.clean_stopped.is_none());
         let StudioRecordingMeta::MultipleSegments { inner } = completed.meta else {

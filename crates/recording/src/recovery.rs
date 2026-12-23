@@ -1010,13 +1010,17 @@ impl RecoveryManager {
     }
 
     fn has_pending_fragments(dir: &Path) -> bool {
-        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| {
-            Self::pending_fragment_to_rescue(dir, &entry.path(), false).is_some()
-                || entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.ends_with(".tmp"))
-        })
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                Self::pending_fragment_to_rescue(dir, &entry.path(), false).is_some()
+                    || entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.ends_with(".tmp"))
+            })
     }
 
     fn pending_fragment_to_rescue(
@@ -2340,9 +2344,10 @@ impl RecoveryManager {
             input_bytes: recovery_input_bytes(content),
             ..InstantFinalizeTiming::default()
         };
-        let before = timing.measure(|timing| &mut timing.snapshot_before, || {
-            recovery_snapshot(project)
-        })?;
+        let before = timing.measure(
+            |timing| &mut timing.snapshot_before,
+            || recovery_snapshot(project),
+        )?;
         let mut expected_audio = completed_audio || audio_dir.try_exists()?;
         if project.join("recording-meta.json").try_exists()? {
             let meta = RecordingMeta::load_for_project(project)
@@ -2378,17 +2383,22 @@ impl RecoveryManager {
                 validate_recovery_manifests(content, false)?;
                 (display_dir.to_path_buf(), audio_dir.to_path_buf())
             } else {
-                timing.measure(|timing| &mut timing.stage, || {
-                    copy_recovery_input_with_durability(content, &staged, staging_durability)
-                })?;
+                timing.measure(
+                    |timing| &mut timing.stage,
+                    || copy_recovery_input_with_durability(content, &staged, staging_durability),
+                )?;
                 validate_recovery_manifests(&staged, false)?;
                 (
-                    staged.join(display_dir.file_name().ok_or_else(|| {
-                        RecoveryError::Validation("Missing display name".into())
-                    })?),
-                    staged.join(audio_dir.file_name().ok_or_else(|| {
-                        RecoveryError::Validation("Missing audio name".into())
-                    })?),
+                    staged.join(
+                        display_dir.file_name().ok_or_else(|| {
+                            RecoveryError::Validation("Missing display name".into())
+                        })?,
+                    ),
+                    staged.join(
+                        audio_dir.file_name().ok_or_else(|| {
+                            RecoveryError::Validation("Missing audio name".into())
+                        })?,
+                    ),
                 )
             };
             let final_output = staged.join(
@@ -2421,15 +2431,18 @@ impl RecoveryManager {
                     video_validation,
                 )?;
             }
-            let final_audio_validation = timing.measure(|timing| &mut timing.mux, || {
-                Self::finalize_instant_staged(
-                    &display,
-                    &audio,
-                    &final_output,
-                    video_validation,
-                    expected_audio,
-                )
-            })?;
+            let final_audio_validation = timing.measure(
+                |timing| &mut timing.mux,
+                || {
+                    Self::finalize_instant_staged(
+                        &display,
+                        &audio,
+                        &final_output,
+                        video_validation,
+                        expected_audio,
+                    )
+                },
+            )?;
             if video_validation == VideoValidation::Full {
                 validate_recovery_track(
                     &final_output,
@@ -2443,13 +2456,15 @@ impl RecoveryManager {
                     None => validate_recovered_track(&final_output, ffmpeg::media::Type::Audio)?,
                 }
             }
-            timing.measure(|timing| &mut timing.sync, || {
-                sync_recovery_input(&final_output)
-            })?;
+            timing.measure(
+                |timing| &mut timing.sync,
+                || sync_recovery_input(&final_output),
+            )?;
             Self::require_no_track_failure(project)?;
-            if timing.measure(|timing| &mut timing.snapshot_after, || {
-                recovery_snapshot(project)
-            })? != before
+            if timing.measure(
+                |timing| &mut timing.snapshot_after,
+                || recovery_snapshot(project),
+            )? != before
             {
                 return Err(RecoveryError::Validation(
                     "Instant recording changed during finalization".into(),
@@ -2458,9 +2473,10 @@ impl RecoveryManager {
             if output.try_exists()? {
                 copy_recovery_input(output, &workspace.join("original-output.mp4"))?;
             }
-            timing.measure(|timing| &mut timing.publish, || {
-                publish(&final_output, output)
-            })?;
+            timing.measure(
+                |timing| &mut timing.publish,
+                || publish(&final_output, output),
+            )?;
             Ok(output.to_path_buf())
         })();
         timing.report(result.is_ok());
@@ -6077,6 +6093,7 @@ mod clean_studio_snapshot_tests {
             clean_stopped: CleanStoppedStudio::for_test(metadata, configuration),
             screen_frames: None,
             screen_stopped_updating_at: None,
+            screen_encoder_replaced: false,
         }
     }
 
@@ -6121,6 +6138,7 @@ mod clean_studio_snapshot_tests {
                 ),
                 screen_frames: None,
                 screen_stopped_updating_at: None,
+                screen_encoder_replaced: false,
             };
             PreparingStudioJob::claim(&alternate_completed, 73).unwrap()
         } else {

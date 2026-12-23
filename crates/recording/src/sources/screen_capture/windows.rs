@@ -21,10 +21,7 @@ use futures::{
     channel::{mpsc, oneshot},
 };
 use scap_ffmpeg::*;
-use scap_targets::{
-    Display, DisplayId, Window, WindowId,
-    bounds::PhysicalPosition,
-};
+use scap_targets::{Display, DisplayId, Window, WindowId, bounds::PhysicalPosition};
 use std::{
     sync::{
         Arc, Mutex,
@@ -382,7 +379,7 @@ impl WindowsFrameScaler {
 #[cfg(test)]
 impl ScreenFrame {
     pub(crate) fn solid_bgra(device: &ID3D11Device, width: u32, height: u32) -> Self {
-        Self::solid_bgra_in_texture(device, width, height, (width, height))
+        Self::solid_bgra_in_texture(device, width, height, (width, height), 128)
     }
 
     pub(crate) fn solid_bgra_in_texture(
@@ -390,9 +387,10 @@ impl ScreenFrame {
         width: u32,
         height: u32,
         (texture_width, texture_height): (u32, u32),
+        level: u8,
     ) -> Self {
         let pixel_data =
-            vec![128u8; (width.max(texture_width) * height.max(texture_height) * 4) as usize];
+            vec![level; (width.max(texture_width) * height.max(texture_height) * 4) as usize];
         let texture_desc = D3D11_TEXTURE2D_DESC {
             Width: texture_width,
             Height: texture_height,
@@ -1023,7 +1021,9 @@ fn create_d3d_capturers(
         }
         None => {
             let window = params.window_id.map(capture_window).transpose()?;
-            Ok(vec![Capture::Graphics(create_d3d_capturer(params, error_tx, window)?)])
+            Ok(vec![Capture::Graphics(create_d3d_capturer(
+                params, error_tx, window,
+            )?)])
         }
     }
 }
@@ -1586,7 +1586,8 @@ impl output_pipeline::VideoSource for VideoSource {
         async move {
             tokio::time::timeout(Duration::from_secs(5), async move {
                 sent.map_err(|_| anyhow!("Windows capture thread exited before Start"))?;
-                rx.await.map_err(|_| anyhow!("Windows capture thread lost Start acknowledgement"))??;
+                rx.await
+                    .map_err(|_| anyhow!("Windows capture thread lost Start acknowledgement"))??;
                 wait_for_first_screen_frame(
                     first_frame.ok_or_else(|| anyhow!("Windows screen source already started"))?,
                     Duration::from_secs(5),
@@ -1607,7 +1608,8 @@ impl output_pipeline::VideoSource for VideoSource {
 
         async move {
             sent.map_err(|_| anyhow!("Windows capture thread exited before Stop"))?;
-            rx.await.map_err(|_| anyhow!("Windows capture thread lost Stop acknowledgement"))?
+            rx.await
+                .map_err(|_| anyhow!("Windows capture thread lost Stop acknowledgement"))?
         }
         .boxed()
     }
@@ -2269,8 +2271,14 @@ mod first_screen_frame_tests {
         let error = source.start().await.unwrap_err();
         let stop = source.stop().await;
         worker.join().unwrap();
-        assert!(error.to_string().contains("DXGI_ERROR_UNSUPPORTED"), "{error}");
-        assert!(error.to_string().contains("CropTexture: E_INVALIDARG"), "{error}");
+        assert!(
+            error.to_string().contains("DXGI_ERROR_UNSUPPORTED"),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("CropTexture: E_INVALIDARG"),
+            "{error}"
+        );
         stop.unwrap();
     }
 
@@ -2331,7 +2339,13 @@ mod window_frame_crop_tests {
     #[test]
     fn area_dpi_preserves_physical_edges_for_landscape_and_portrait() {
         use scap_targets::bounds::{LogicalBounds, LogicalPosition, LogicalSize};
-        for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (3440, 1440), (1366, 768)] {
+        for (w, h) in [
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (3440, 1440),
+            (1366, 768),
+        ] {
             for (width, height) in [(w, h), (h, w)] {
                 for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
                     let scale = f64::from(dpi) / 96.0;
@@ -2342,10 +2356,14 @@ mod window_frame_crop_tests {
                         (width - 602, height - 448, 602, 448),
                     ] {
                         let physical = crate::screen_capture::logical_area_to_physical_bounds(
-                            LogicalBounds::new(LogicalPosition::new(point(x), point(y)), LogicalSize::new(point(dx), point(dy))),
+                            LogicalBounds::new(
+                                LogicalPosition::new(point(x), point(y)),
+                                LogicalSize::new(point(dx), point(dy)),
+                            ),
                             LogicalSize::new(f64::from(width) / scale, f64::from(height) / scale),
                             PhysicalSize::new(f64::from(width), f64::from(height)),
-                        ).unwrap();
+                        )
+                        .unwrap();
                         let rect = window_frame_crop(physical, PhysicalPosition::new(0.0, 0.0));
                         assert_eq!(
                             (rect.left, rect.top, rect.right, rect.bottom),

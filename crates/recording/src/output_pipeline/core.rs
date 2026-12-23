@@ -2237,6 +2237,7 @@ struct CaptureExit {
     joined: AtomicBool,
     #[cfg(windows)]
     screen_not_delivering: AtomicBool,
+    video_encoder_replaced: OnceLock<Arc<AtomicBool>>,
 }
 
 #[cfg(windows)]
@@ -3401,6 +3402,9 @@ async fn setup_muxer<TMuxer: Muxer>(
     .await?;
 
     muxer.set_health_sender(setup_ctx.health_tx().clone());
+    if let Some(replaced) = muxer.video_encoder_replaced() {
+        let _ = setup_ctx.capture_exit.video_encoder_replaced.set(replaced);
+    }
 
     Ok(Arc::new(Mutex::new(muxer)))
 }
@@ -5135,6 +5139,7 @@ pub struct FinishedOutputPipeline {
     pub video_timestamp_span: Option<(Duration, Duration)>,
     pub audio_gap_summary: Option<AudioGapSummary>,
     pub screen_stopped_updating_at: Option<Duration>,
+    pub video_encoder_replaced: bool,
 }
 
 pub(crate) struct OutputPipelineStopOutcome {
@@ -5322,6 +5327,11 @@ impl OutputPipeline {
                     .flatten(),
                 #[cfg(not(windows))]
                 screen_stopped_updating_at: None,
+                video_encoder_replaced: self
+                    .capture_exit
+                    .video_encoder_replaced
+                    .get()
+                    .is_some_and(|replaced| replaced.load(Ordering::Acquire)),
             },
             media_error,
             pipeline_failed,
@@ -5593,6 +5603,10 @@ pub trait Muxer: Send + 'static {
     fn finish(&mut self, timestamp: Duration) -> anyhow::Result<anyhow::Result<()>>;
 
     fn set_health_sender(&mut self, _tx: HealthSender) {}
+
+    fn video_encoder_replaced(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
 }
 
 pub trait AudioMuxer: Muxer {

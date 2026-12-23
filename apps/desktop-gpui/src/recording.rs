@@ -98,22 +98,29 @@ struct OwnedMicrophone {
     _errors: flume::Receiver<cpal::StreamError>,
 }
 
-static SCREEN_STOPPED_UPDATING: Mutex<Option<(PathBuf, std::time::Duration)>> = Mutex::new(None);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenTrouble {
+    StoppedUpdating(std::time::Duration),
+    EncoderReplaced,
+}
 
-fn remember_screen_stopped_updating(project: &Path, at: Option<std::time::Duration>) {
-    if let Some(at) = at {
-        *SCREEN_STOPPED_UPDATING
+static SCREEN_TROUBLE: Mutex<Option<(PathBuf, ScreenTrouble)>> = Mutex::new(None);
+
+fn remember_screen_trouble(project: &Path, trouble: Option<ScreenTrouble>) {
+    if let Some(trouble) = trouble {
+        *SCREEN_TROUBLE
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((project.to_path_buf(), at));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((project.to_path_buf(), trouble));
     }
 }
 
-pub(crate) fn take_screen_stopped_updating(project: &Path) -> Option<std::time::Duration> {
-    SCREEN_STOPPED_UPDATING
+pub(crate) fn take_screen_trouble(project: &Path) -> Option<ScreenTrouble> {
+    SCREEN_TROUBLE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
-        .and_then(|(recording, at)| (recording == project).then_some(at))
+        .and_then(|(recording, trouble)| (recording == project).then_some(trouble))
 }
 
 async fn finalize_studio(
@@ -124,7 +131,17 @@ async fn finalize_studio(
 ) -> anyhow::Result<PathBuf> {
     let started = std::time::Instant::now();
     let project_path = completed.project_path.clone();
-    remember_screen_stopped_updating(&project_path, completed.screen_stopped_updating_at);
+    remember_screen_trouble(
+        &project_path,
+        completed
+            .screen_stopped_updating_at
+            .map(ScreenTrouble::StoppedUpdating)
+            .or_else(|| {
+                completed
+                    .screen_encoder_replaced
+                    .then_some(ScreenTrouble::EncoderReplaced)
+            }),
+    );
     let needs_remux = matches!(
         completed.meta.status(),
         frameever_project::StudioRecordingStatus::NeedsRemux
@@ -1036,6 +1053,12 @@ impl ActiveRecording {
                         }
                     };
 
+                    remember_screen_trouble(
+                        &finished,
+                        completed
+                            .screen_encoder_replaced
+                            .then_some(ScreenTrouble::EncoderReplaced),
+                    );
                     compress_after_instant_recording(completed.project_path.clone(), finished.clone());
                     Ok(finished)
                 }
@@ -3778,20 +3801,17 @@ mod studio_finalization_tests {
     }
 
     #[test]
-    fn screen_stopped_updating_is_handed_once_to_its_own_recording() {
+    fn screen_trouble_is_handed_once_to_its_own_recording() {
         let project = PathBuf::from("picture-stopped.ever");
-        let at = std::time::Duration::from_millis(20_900);
+        let at = ScreenTrouble::StoppedUpdating(std::time::Duration::from_millis(20_900));
 
-        remember_screen_stopped_updating(&project, Some(at));
-        assert_eq!(take_screen_stopped_updating(&project), Some(at));
-        assert_eq!(take_screen_stopped_updating(&project), None);
+        remember_screen_trouble(&project, Some(at));
+        assert_eq!(take_screen_trouble(&project), Some(at));
+        assert_eq!(take_screen_trouble(&project), None);
 
-        remember_screen_stopped_updating(&project, Some(at));
-        assert_eq!(
-            take_screen_stopped_updating(Path::new("another.ever")),
-            None
-        );
-        assert_eq!(take_screen_stopped_updating(&project), None);
+        remember_screen_trouble(&project, Some(at));
+        assert_eq!(take_screen_trouble(Path::new("another.ever")), None);
+        assert_eq!(take_screen_trouble(&project), None);
     }
 
     fn channel() -> (StudioFinalizationPublisher, StudioFinalization) {
@@ -3812,6 +3832,7 @@ mod studio_finalization_tests {
             clean_stopped: None,
             screen_frames: None,
             screen_stopped_updating_at: None,
+            screen_encoder_replaced: false,
         }
     }
 

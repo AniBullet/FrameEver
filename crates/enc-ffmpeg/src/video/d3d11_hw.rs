@@ -799,9 +799,9 @@ mod tests {
         let count = ENCODE_TEXTURES as i64 * 3;
         for pts in 0..count {
             assert_ne!(native.queue(&texture, pts).unwrap(), Queued::Dropped);
-            encoded.extend(native.ready().unwrap());
+            encoded.extend(native.ready());
         }
-        encoded.extend(native.finish().unwrap());
+        encoded.extend(native.finish());
         assert_eq!(encoded.len() as i64, count);
         assert!(
             encoded

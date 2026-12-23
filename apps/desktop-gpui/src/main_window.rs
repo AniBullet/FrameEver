@@ -961,8 +961,8 @@ impl MainWindow {
                         })
                         .or_else(|| {
                             session
-                                .screen_stopped_updating
-                                .map(screen_stopped_updating_notice)
+                                .screen_trouble
+                                .map(screen_trouble_notice)
                         })
                 };
                 if let Some((title, notice)) = notice {
@@ -5712,7 +5712,16 @@ mod remembered_device_tests {
     }
 }
 
-fn screen_stopped_updating_notice(at: std::time::Duration) -> (&'static str, String) {
+fn screen_trouble_notice(trouble: crate::recording::ScreenTrouble) -> (&'static str, String) {
+    let at = match trouble {
+        crate::recording::ScreenTrouble::StoppedUpdating(at) => at,
+        crate::recording::ScreenTrouble::EncoderReplaced => {
+            return (
+                t!("Video encoder switched"),
+                t!("The graphics card stopped encoding video during this recording, so the processor encoded the rest. The recording was saved. It may be less smooth from that point.").into(),
+            );
+        }
+    };
     (
         t!("Screen stopped updating"),
         t!(
@@ -5723,14 +5732,16 @@ fn screen_stopped_updating_notice(at: std::time::Duration) -> (&'static str, Str
 }
 
 #[cfg(test)]
-mod screen_stopped_updating_tests {
+mod screen_trouble_tests {
     use super::*;
     use crate::i18n::{Language, translate};
 
     #[test]
     fn the_notice_names_the_driver_and_where_the_picture_stops() {
         let (title, message) =
-            screen_stopped_updating_notice(std::time::Duration::from_millis(20_900));
+            screen_trouble_notice(crate::recording::ScreenTrouble::StoppedUpdating(
+                std::time::Duration::from_millis(20_900),
+            ));
         assert_eq!(title, "Screen stopped updating");
         assert_eq!(
             message,

@@ -1804,6 +1804,17 @@ async fn finalize_completed(
         CompletedRecording::InstantFile(_) => {}
     }
 
+    let encoder_replaced = match &completed {
+        CompletedRecording::Studio(recording) => recording.screen_encoder_replaced,
+        CompletedRecording::Instant(recording) => recording.screen_encoder_replaced,
+        CompletedRecording::InstantFile(_) => false,
+    };
+    if encoder_replaced {
+        eprintln!(
+            "warning: the graphics card stopped encoding video during this recording; the processor encoded the rest"
+        );
+    }
+
     Ok(publish_if_marked(completed))
 }
 
