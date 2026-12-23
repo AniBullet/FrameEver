@@ -326,7 +326,9 @@ async fn slider(handle: Handle, cx: &mut AsyncApp) {
     pause_at(handle, cx, 0.45).await;
     let original = update(handle, cx, |view, _, _| view.project.clone());
     let padding = SliderKey::Bg(BgSlider::Padding);
-    update(handle, cx, |view, _, _| view.bench_slider_press(padding));
+    update(handle, cx, |view, _, cx| {
+        view.bench_slider_press(padding, cx)
+    });
     editor_latency::take();
     paced_inputs(handle, cx, POINTER_HZ, DRAG, |phase, view, window, cx| {
         let value = 2.0 + 38.0 * (phase * std::f32::consts::PI).sin();

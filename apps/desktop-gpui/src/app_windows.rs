@@ -408,7 +408,10 @@ pub(crate) fn flush_pending_editor_saves(cx: &mut App) -> Result<(), String> {
         .collect();
 
     for handle in editors {
-        if let Ok(result) = handle.update(cx, |editor, _, cx| editor.flush_pending_saves(cx)) {
+        if let Ok(result) = handle.update(cx, |editor, window, cx| {
+            editor.finish_gesture(window, cx);
+            editor.flush_pending_saves(cx)
+        }) {
             result?;
         }
     }

@@ -124,6 +124,7 @@ impl EditorWindow {
 
 #[cfg(test)]
 mod tests {
+    use crate::editor_edits::Gesture;
     use gpui::{AppContext, Context, Entity, IntoElement, Render, Window, div};
 
     use crate::editor_edits as edits;
@@ -537,7 +538,7 @@ mod tests {
                 video_content: Some([0., 0., 1000., 500.]),
                 video_pictures: None,
             });
-            editor.history.pause();
+            editor.begin_gesture(Gesture::VideoDivider, cx);
             editor.video_divider_drag = Some(LayoutTarget::Segment(0));
             for percent in [60.0, 70.0, 80.0] {
                 editor.edit_layout_segment("video-divider", 0, window, cx, move |segment| {
@@ -545,7 +546,7 @@ mod tests {
                     true
                 });
             }
-            editor.video_divider_up(window, cx);
+            editor.video_divider_up(cx);
             assert!(editor.video_divider_drag.is_none());
             let divider = |editor: &EditorWindow| {
                 editor.project.timeline.as_ref().unwrap().video.layouts[0].divider
@@ -807,10 +808,10 @@ mod tests {
                 Picture::Track(0),
                 gpui::point(gpui::px(400.), gpui::px(150.)),
             );
-            editor.history.pause();
+            editor.begin_gesture(Gesture::VideoReframe, cx);
             editor.video_reframe_move(&move_at(410., 150.), window, cx);
             editor.video_reframe_move(&move_at(420., 160.), window, cx);
-            editor.video_reframe_up(window, cx);
+            editor.video_reframe_up(cx);
             assert!(!editor.video_reframe.dragging());
             let video = video(editor);
             assert_eq!(video.main_framing.pan_x, 0.0);
@@ -839,7 +840,7 @@ mod tests {
             let zoom = video(editor).main_framing.zoom;
             assert!((zoom - 1.2_f64.powi(5)).abs() < 1e-9, "{zoom}");
             assert_eq!(video(editor).tracks[0].framing.zoom, 1.0);
-            editor.finish_video_wheel(window, cx);
+            editor.finish_video_wheel(cx);
             editor.undo(window, cx);
             assert!(video(editor).main_framing.is_default());
         });
@@ -868,7 +869,7 @@ mod tests {
                 .clone()
                 .unwrap();
             let content = [0., 0., 1000., 500.];
-            editor.history.pause();
+            editor.begin_gesture(Gesture::VideoReframe, cx);
             let placing = Placing::for_test(
                 Picture::Track(0),
                 Grip::Move,
@@ -879,7 +880,7 @@ mod tests {
             );
             editor.place_video_picture(&placing, (500., 100.), window, cx);
             editor.place_video_picture(&placing, (400., 100.), window, cx);
-            editor.history.resume(&editor.project.clone());
+            editor.end_gesture(Gesture::VideoReframe, cx);
             let layout = video(editor).layout;
             assert_eq!(layout.kind, VideoLayoutKind::Free);
             let near = |got: [f64; 4], want: [f64; 4]| {

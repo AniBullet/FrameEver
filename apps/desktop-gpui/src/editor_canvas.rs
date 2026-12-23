@@ -34,15 +34,14 @@
 //!
 //! # History
 //!
-//! One entry per drag: `projectHistory.pause()` on mouse-down and the returned
-//! `resumeHistory()` on mouse-up (`:284-320`), the same bracket the sidebar's
-//! sliders take. A press that never moved 2px writes nothing at all, so a
+//! One entry per drag. A press that never moved 2px writes nothing at all, so a
 //! plain click on the display cannot convert a centred layout into a manual
 //! one.
 
 mod divider;
 pub(crate) mod reframe;
 
+use crate::editor_edits::Gesture;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -863,7 +862,7 @@ impl EditorWindow {
         let Some(rect) = self.element_rect(element) else {
             return;
         };
-        self.history.pause();
+        self.begin_gesture(Gesture::Canvas, cx);
         self.canvas_drag = Some(CanvasDrag {
             element,
             start: rect,
@@ -938,7 +937,7 @@ impl EditorWindow {
                     ),
                 )
             });
-        self.history.pause();
+        self.begin_gesture(Gesture::Canvas, cx);
         self.canvas_drag = Some(CanvasDrag {
             element,
             start: rect,
@@ -1204,12 +1203,10 @@ impl EditorWindow {
         if !hovered {
             self.hovered_canvas = None;
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
+        self.end_gesture(Gesture::Canvas, cx);
         self.snap_guides.clear();
         self.canvas_overlay_rect = None;
         if drag.moved {
-            self.schedule_save(window, cx);
             match drag.element {
                 CanvasSelection::Display => tracing::info!(
                     position = ?self

@@ -1,3 +1,4 @@
+use crate::editor_edits::Gesture;
 use frameever_project::{
     ProjectConfiguration, TimelineSegment, VoiceDeclick, VoiceEq, VoiceEqBandKind, VoiceEqPreset,
 };
@@ -542,7 +543,7 @@ impl EditorWindow {
             });
             return;
         }
-        self.history.pause();
+        self.begin_gesture(Gesture::VoiceEq, cx);
         self.sidebar.voice_eq.drag = Some((handle, bounds));
         cx.notify();
     }
@@ -565,8 +566,7 @@ impl EditorWindow {
 
     pub(crate) fn voice_eq_mouse_up(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.voice_eq.drag.take().is_some() {
-            let config = self.project.clone();
-            self.history.resume(&config);
+            self.end_gesture(Gesture::VoiceEq, cx);
             cx.notify();
         }
     }

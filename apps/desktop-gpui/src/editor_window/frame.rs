@@ -1,3 +1,4 @@
+use crate::editor_edits::Gesture;
 use frameever_project::{FrameConfiguration, FrameStyle, FrameTheme, ProjectConfiguration};
 use gpui::{
     AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -268,9 +269,9 @@ impl EditorWindow {
                 }
                 if self.frame_controls.editing != Some(field) {
                     self.finish_frame_text_edit(cx);
-                    self.history.pause();
                     self.frame_controls.editing = Some(field);
                 }
+                self.begin_gesture(Gesture::FrameText, cx);
                 let change = FrameChange::Text(field, input.read(cx).text().to_owned());
                 self.edit_frame(change, window, cx);
             }
@@ -283,9 +284,9 @@ impl EditorWindow {
         }
     }
 
-    fn finish_frame_text_edit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_frame_text_edit(&mut self, cx: &mut Context<Self>) {
         if self.frame_controls.editing.take().is_some() {
-            self.history.resume(&self.project);
+            self.end_gesture(Gesture::FrameText, cx);
             cx.notify();
         }
     }

@@ -34,6 +34,7 @@
 //!   which is `NSWorkspace`'s `desktopImageURLForScreen:` plus a `sips`
 //!   re-encode (`src-tauri/src/recording.rs:181-208, 437-472`).
 
+use crate::editor_edits::Gesture;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -773,7 +774,6 @@ pub struct SidebarState {
 
     /// The `PositionPad`s' rects, same story, keyed by the pad's own id.
     pads: std::cell::RefCell<HashMap<PadKey, SliderTrack>>,
-    /// The live pad drag, and whether it is holding a `history.pause()`.
     pub pad_drag: Option<PadKey>,
     pub voice_eq: crate::editor_voice_eq::VoiceEqView,
 
@@ -835,11 +835,6 @@ pub struct SidebarState {
     /// The live picker drag, if the pointer went down on the field or the
     /// hue rail -- drives the window-wide drag layer.
     pub color_drag: Option<ColorPickerDrag>,
-    /// Whether the open picker is holding a `history.pause()`. It lives here
-    /// rather than with the popover because a *second* swatch clicked while
-    /// one is up replaces the popover -- and the first bracket must resume or
-    /// the history would stay paused forever and swallow every later edit.
-    color_paused: bool,
 
     /// Decoded wallpaper thumbnails, keyed by catalogue id, and the task
     /// filling them in. Same shape as Recents: the grid paints its placeholders
@@ -924,7 +919,6 @@ impl SidebarState {
             color_target: None,
             color_picker: None,
             color_drag: None,
-            color_paused: false,
             wallpapers: HashMap::new(),
             input_thumbnails: HashMap::new(),
             input_thumbnail_task: None,
@@ -1121,7 +1115,7 @@ impl EditorWindow {
         // does other things, and an unrelated change must not be swallowed
         // into the colour's undo entry.
         if reason != "color" {
-            self.end_color_history();
+            self.end_color_history(cx);
         }
         let previous_animated_gradient = self.animated_gradient_config().cloned();
         if !self.change_in_scope(StyleGroup::Background, change) {
@@ -1146,7 +1140,7 @@ impl EditorWindow {
         if !self.project_ready() {
             return;
         }
-        self.end_color_history();
+        self.end_color_history(cx);
         if !change(&mut self.project) {
             return;
         }
@@ -1165,7 +1159,7 @@ impl EditorWindow {
         if !self.project_ready() {
             return;
         }
-        self.end_color_history();
+        self.end_color_history(cx);
         if !self.change_in_scope(group, change) {
             return;
         }
@@ -1582,9 +1576,6 @@ impl EditorWindow {
         );
     }
 
-    /// A press on a slider: take the history pause, then apply the value the
-    /// press itself landed on -- Kobalte's track jumps the thumb to the
-    /// pointer on mousedown.
     fn slider_mouse_down(
         &mut self,
         slider: SliderKey,
@@ -1592,7 +1583,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_slider_drag(slider);
+        self.begin_slider_drag(slider, cx);
         self.slider_mouse_move(event.position, window, cx);
     }
 
@@ -1619,16 +1610,16 @@ impl EditorWindow {
         self.apply_slider(slider, value, window, cx);
     }
 
-    fn begin_slider_drag(&mut self, slider: SliderKey) {
-        let history = &mut self.history;
-        self.sidebar.slider_drag.begin(slider, || history.pause());
+    fn begin_slider_drag(&mut self, slider: SliderKey, cx: &mut Context<Self>) {
+        self.begin_gesture(Gesture::Slider, cx);
+        self.sidebar.slider_drag.begin(slider);
         self.sidebar.transition_slider_base = matches!(slider, SliderKey::ClipTransition(_))
             .then(|| self.project.timeline.clone())
             .flatten();
     }
 
-    pub(crate) fn bench_slider_press(&mut self, slider: SliderKey) {
-        self.begin_slider_drag(slider);
+    pub(crate) fn bench_slider_press(&mut self, slider: SliderKey, cx: &mut Context<Self>) {
+        self.begin_slider_drag(slider, cx);
     }
 
     pub(crate) fn bench_slider_move(
@@ -1647,9 +1638,8 @@ impl EditorWindow {
         if !self.sidebar.slider_drag.is_active() {
             return;
         }
-        let config = self.project.clone();
-        let history = &mut self.history;
-        self.sidebar.slider_drag.end(|| history.resume(&config));
+        self.sidebar.slider_drag.end();
+        self.end_gesture(Gesture::Slider, cx);
         self.sidebar.transition_slider_base = None;
         self.note_sidebar_edit("slider-end");
         cx.notify();
@@ -1675,15 +1665,6 @@ impl EditorWindow {
 // ---------------------------------------------------------------------------
 
 impl EditorWindow {
-    /// Open the in-app colour picker popover on `target`, anchored at the
-    /// clicked swatch.
-    ///
-    /// The Solid app's `<input type="color">` opens the OS panel; this build
-    /// replaces that seam with [`crate::ui::ColorPicker`] so every platform
-    /// gets the same picker, parked at the swatch rather than wherever the OS
-    /// left its panel. The undo contract is unchanged: the first change takes
-    /// `history.pause()` and dismissing the popover resumes it, so a whole
-    /// picking session is **one** undo entry, exactly as a slider drag is.
     pub(crate) fn open_color_panel_for(
         &mut self,
         target: ColorTarget,
@@ -1696,9 +1677,7 @@ impl EditorWindow {
             self.close_color_picker(cx);
             return;
         }
-        // A second swatch clicked while a popover is up replaces it; close
-        // the previous bracket first or its pause is never matched.
-        self.end_color_history();
+        self.end_color_history(cx);
 
         let initial = self.color_for(target).unwrap_or([0, 0, 0]);
         let rgb = [
@@ -1719,7 +1698,7 @@ impl EditorWindow {
 
     /// Dismiss the popover: close the undo bracket and drop its state.
     pub(crate) fn close_color_picker(&mut self, cx: &mut Context<Self>) {
-        self.end_color_history();
+        self.end_color_history(cx);
         self.sidebar.color_target = None;
         self.sidebar.color_picker = None;
         self.sidebar.color_drag = None;
@@ -1744,10 +1723,7 @@ impl EditorWindow {
             picker.sat = sat;
             picker.val = val;
         }
-        if !self.sidebar.color_paused {
-            self.history.pause();
-            self.sidebar.color_paused = true;
-        }
+        self.begin_gesture(Gesture::Color, cx);
         let rgb = crate::ui::hsv_to_rgb(hue, sat, val);
         self.set_color(
             target,
@@ -1805,12 +1781,11 @@ impl EditorWindow {
     /// Close the colour picker's undo bracket, if it is holding one. Every
     /// dismissal goes through here, and so does a second popover opening on
     /// top of the first.
-    fn end_color_history(&mut self) {
-        if !std::mem::take(&mut self.sidebar.color_paused) {
+    fn end_color_history(&mut self, cx: &mut Context<Self>) {
+        if self.history.open_gesture() != Some(Gesture::Color) {
             return;
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
+        self.end_gesture(Gesture::Color, cx);
         self.note_sidebar_edit("color-panel");
     }
 

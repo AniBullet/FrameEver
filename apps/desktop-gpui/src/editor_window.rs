@@ -29,6 +29,7 @@ use gpui::{
     div, point, prelude::FluentBuilder, px, svg,
 };
 
+use crate::editor_edits::Gesture;
 use crate::{
     editor_audio::{AudioImportRequest, probe_audio_duration, replace_audio_asset},
     editor_edits::{self as edits, DragBounds, Hit, ProjectHistory, SPLIT_SNAP_PX, Selection},
@@ -43,6 +44,7 @@ use crate::{
 mod blank_start;
 mod chapter_marks;
 mod frame;
+mod gesture;
 mod loading;
 mod scenes;
 mod style_preset_ui;
@@ -1715,8 +1717,6 @@ struct Drag {
     /// The time the press landed on, for the `handleUpdatePlayhead` a
     /// selection carries with it (`TL/ZoomTrack.tsx:478`).
     press_time: f64,
-    /// Whether this drag took `projectHistory.pause()` and owes a resume.
-    paused: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1728,7 +1728,6 @@ struct LaneReorder {
     pointer_x: f32,
     pointer_y: f32,
     dragging: bool,
-    paused: bool,
     autoscroll_pending: bool,
 }
 
@@ -1943,7 +1942,6 @@ pub struct EditorWindow {
     /// Every other text field the sidebar can show -- segment content, names,
     /// numeric boxes -- same lazy story, keyed by what it edits.
     pub(crate) fields: HashMap<crate::editor_panels::FieldKey, Entity<ui::TextInputState>>,
-    /// Whether a field is currently holding a `history.pause()`, and which.
     pub(crate) field_editing: Option<crate::editor_panels::FieldKey>,
     _text_events: Vec<gpui::Subscription>,
 
@@ -2398,6 +2396,7 @@ impl EditorWindow {
                     if let Some(reason) = editor.busy_reason() {
                         return Some(reason.to_string());
                     }
+                    editor.finish_gesture(window, cx);
                     editor.flush_pending_saves(cx).err()
                 })
             });
@@ -2787,6 +2786,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_gesture(window, cx);
         self.sidebar.style_target = None;
         self.sidebar.menu = None;
         self.selection = None;
@@ -3283,13 +3283,17 @@ impl EditorWindow {
     /// The disk half: restart the 250ms timer, then write on the background
     /// executor. A later edit drops this task, which is `clearTimeout` plus a
     /// fresh `setTimeout`.
-    pub(crate) fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.queue_save(cx);
+    }
+
+    fn queue_save(&mut self, cx: &mut Context<Self>) {
         if !self.project_ready() {
             return;
         }
         self.pending_save.borrow_mut().queue(self.project.clone());
         let pending = self.pending_save.clone();
-        self.save_task = Some(cx.spawn_in(window, async move |_, cx| {
+        self.save_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PROJECT_SAVE_DEBOUNCE).await;
             let Some(save) = pending.borrow().snapshot() else {
                 return;
@@ -3347,9 +3351,7 @@ impl EditorWindow {
     /// neither is in the snapshot (`editorState` is a separate store).
     pub(crate) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_frame_controls(window, cx);
-        self.end_field_edit(cx);
-        self.close_color_picker(cx);
-        self.end_timeline_gesture(window, cx);
+        self.finish_gesture(window, cx);
         let Some(config) = self.history.undo().cloned() else {
             return;
         };
@@ -3359,9 +3361,7 @@ impl EditorWindow {
 
     pub(crate) fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_frame_controls(window, cx);
-        self.end_field_edit(cx);
-        self.close_color_picker(cx);
-        self.end_timeline_gesture(window, cx);
+        self.finish_gesture(window, cx);
         let Some(config) = self.history.redo().cloned() else {
             return;
         };
@@ -3382,8 +3382,6 @@ impl EditorWindow {
         self.selection = None;
         self.sidebar.image_asset_status = None;
         self.canvas_selection = None;
-        self.canvas_drag = None;
-        self.shapes.drag = None;
         self.shapes.hover = None;
         let previous_animated_gradient = self.animated_gradient_config().cloned();
         let animated_background_changed = self.animated_gradient_config()
@@ -3411,15 +3409,6 @@ impl EditorWindow {
         self.schedule_save(window, cx);
         if animated_background_changed {
             self.remember_animated_gradient_selection(previous_animated_gradient, window, cx);
-        }
-        // A segment the undo removed must not stay selected.
-        if let Some(selection) = &self.selection
-            && let Some(timeline) = self.project.timeline.as_ref()
-        {
-            let count = edits::segment_count(timeline, selection.track);
-            if selection.indices.iter().any(|index| *index >= count) {
-                self.selection = None;
-            }
         }
         cx.notify();
         window.refresh();
@@ -5603,9 +5592,7 @@ impl EditorWindow {
             return;
         };
 
-        // `projectHistory.pause()` for the whole drag: sixty intermediate
-        // states become one undo entry.
-        self.history.pause();
+        self.begin_gesture(Gesture::Timeline, cx);
         self.arm_drag_snap(kind, Some(index));
         tracing::debug!(track = ?kind, lane, index, kind = ?drag_kind, "timeline drag armed");
         self.drag = Some(Drag {
@@ -5622,7 +5609,6 @@ impl EditorWindow {
             shift: modifiers.0,
             multi: modifiers.1,
             press_time,
-            paused: true,
         });
         cx.notify();
     }
@@ -5729,7 +5715,6 @@ impl EditorWindow {
             pointer_x: f32::from(position.x),
             pointer_y: f32::from(position.y),
             dragging: false,
-            paused: false,
             autoscroll_pending: false,
         });
         cx.notify();
@@ -5756,14 +5741,13 @@ impl EditorWindow {
             .then(|| self.lane_reorder_target_index(current.source, y))
             .unwrap_or(current.target_index);
         if promote {
-            self.history.pause();
+            self.begin_gesture(Gesture::LaneReorder, cx);
         }
         if let Some(reorder) = self.lane_reorder.as_mut() {
             reorder.target_index = target_index;
             reorder.pointer_x = x;
             reorder.pointer_y = y;
             reorder.dragging = true;
-            reorder.paused = true;
         }
         self.schedule_lane_reorder_autoscroll(window, cx);
         cx.notify();
@@ -5846,10 +5830,7 @@ impl EditorWindow {
             return;
         }
         if !self.lane_reorder_position_valid(reorder.source, reorder.pointer_x, reorder.pointer_y) {
-            if reorder.paused {
-                let config = self.project.clone();
-                self.history.resume(&config);
-            }
+            self.end_gesture(Gesture::LaneReorder, cx);
             cx.notify();
             return;
         }
@@ -5876,36 +5857,27 @@ impl EditorWindow {
             self.project_changed(window, cx);
             self.note_edit("reorder-lane", Some(reorder.source.kind));
         }
-        if reorder.paused {
-            let config = self.project.clone();
-            self.history.resume(&config);
-        }
+        self.end_gesture(Gesture::LaneReorder, cx);
         cx.notify();
     }
 
     fn end_timeline_gesture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.drag.is_some_and(|drag| drag.moved) {
             self.drag_mouse_up(window, cx);
-        } else if let Some(drag) = self.drag.take() {
+        } else if self.drag.take().is_some() {
             self.drag_snap_targets = Vec::new();
             self.drag_snap_time = None;
             self.clip_draft = None;
-            if drag.paused {
-                let config = self.project.clone();
-                self.history.resume(&config);
-            }
+            self.end_gesture(Gesture::Timeline, cx);
         }
         self.cancel_lane_reorder(cx);
     }
 
     fn cancel_lane_reorder(&mut self, cx: &mut Context<Self>) {
-        let Some(reorder) = self.lane_reorder.take() else {
+        if self.lane_reorder.take().is_none() {
             return;
-        };
-        if reorder.paused {
-            let config = self.project.clone();
-            self.history.resume(&config);
         }
+        self.end_gesture(Gesture::LaneReorder, cx);
         cx.notify();
     }
 
@@ -5950,7 +5922,7 @@ impl EditorWindow {
             timeline::new_segment_min_duration(secs_per_pixel)
         };
 
-        self.history.pause();
+        self.begin_gesture(Gesture::Timeline, cx);
         self.arm_drag_snap(kind, None);
         self.drag = Some(Drag {
             track: kind,
@@ -5970,7 +5942,6 @@ impl EditorWindow {
             shift: false,
             multi: false,
             press_time: preview,
-            paused: true,
         });
         cx.notify();
     }
@@ -7432,9 +7403,6 @@ impl EditorWindow {
         true
     }
 
-    /// `finish(e)`: resume the history, and -- if the drag never promoted --
-    /// select instead, which also moves the playhead
-    /// (`props.handleUpdatePlayhead(e)`).
     pub(crate) fn drag_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drag_snap_targets = Vec::new();
         self.drag_snap_time = None;
@@ -7446,8 +7414,6 @@ impl EditorWindow {
             self.finish_transition_drag(drag.moved);
         }
 
-        // The ghost trim's single commit, before the history resume below so
-        // the resumed snapshot records the committed config.
         if matches!(
             drag.kind,
             DragKind::ClipTrimStart { .. } | DragKind::ClipTrimEnd { .. }
@@ -7491,13 +7457,7 @@ impl EditorWindow {
             self.publish_project();
         }
 
-        if drag.paused {
-            let config = self.project.clone();
-            self.history.resume(&config);
-        }
-        if drag.moved {
-            self.schedule_save(window, cx);
-        }
+        self.end_gesture(Gesture::Timeline, cx);
 
         if matches!(
             drag.kind,
@@ -14777,8 +14737,8 @@ impl Render for EditorWindow {
                     cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         this.video_divider_move(event, window, cx);
                     }),
-                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                        this.video_divider_up(window, cx);
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.video_divider_up(cx);
                     }),
                 )
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
@@ -14789,8 +14749,8 @@ impl Render for EditorWindow {
                     cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         this.video_reframe_move(event, window, cx);
                     }),
-                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                        this.video_reframe_up(window, cx);
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.video_reframe_up(cx);
                     }),
                 )
                 .cursor(gpui::CursorStyle::ClosedHand)
@@ -17724,9 +17684,14 @@ mod tests {
             editor.history.record(&editor.project);
         }
 
-        fn press_zoom(editor: &mut EditorWindow, index: usize, moved: bool) {
+        fn press_zoom(
+            editor: &mut EditorWindow,
+            index: usize,
+            moved: bool,
+            cx: &mut Context<EditorWindow>,
+        ) {
             let (start, end) = zoom_segments(editor)[index];
-            editor.history.pause();
+            editor.begin_gesture(Gesture::Timeline, cx);
             editor.drag = Some(Drag {
                 track: TrackKind::Zoom,
                 index,
@@ -17746,7 +17711,6 @@ mod tests {
                 shift: false,
                 multi: false,
                 press_time: start,
-                paused: true,
             });
         }
 
@@ -17755,7 +17719,7 @@ mod tests {
             let (editor, cx, _project) = fixture(cx);
             editor.update_in(cx, |editor, window, cx| {
                 two_zooms(editor);
-                press_zoom(editor, 1, true);
+                press_zoom(editor, 1, true, cx);
                 editor.edit_live(
                     |timeline| edits::move_segment(timeline, TrackKind::Zoom, 1, 4.0, 5.0),
                     cx,
@@ -17781,7 +17745,7 @@ mod tests {
             let (editor, cx, _project) = fixture(cx);
             editor.update_in(cx, |editor, window, cx| {
                 two_zooms(editor);
-                press_zoom(editor, 1, false);
+                press_zoom(editor, 1, false, cx);
                 editor.undo(window, cx);
                 assert!(editor.drag.is_none());
                 assert!(zoom_segments(editor).is_empty());
@@ -17853,7 +17817,7 @@ mod tests {
             let (editor, cx, _project) = fixture(cx);
             editor.update_in(cx, |editor, window, cx| {
                 two_zooms(editor);
-                editor.history.pause();
+                editor.begin_gesture(Gesture::LaneReorder, cx);
                 editor.lane_reorder = Some(LaneReorder {
                     source: TrackRow {
                         kind: TrackKind::Text,
@@ -17865,7 +17829,6 @@ mod tests {
                     pointer_x: 0.,
                     pointer_y: 0.,
                     dragging: true,
-                    paused: true,
                     autoscroll_pending: false,
                 });
                 editor.undo(window, cx);

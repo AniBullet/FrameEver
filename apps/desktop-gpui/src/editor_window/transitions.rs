@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor_edits::Gesture;
 use crate::i18n::tc;
 use frameever_project::ClipTransitionType;
 use frameever_rendering::{TransitionComposite, TransitionDip, TransitionLayer};
@@ -365,7 +366,6 @@ impl EditorWindow {
             shift,
             multi,
             press_time,
-            paused: false,
         });
         cx.notify();
     }
@@ -400,7 +400,6 @@ impl EditorWindow {
             shift: false,
             multi: false,
             press_time: self.playhead,
-            paused: false,
         });
         cx.notify();
     }
@@ -414,10 +413,7 @@ impl EditorWindow {
     ) {
         if self.transition_drag_base.is_none() {
             self.transition_drag_base = self.project.timeline.clone();
-            self.history.pause();
-            if let Some(drag) = self.drag.as_mut() {
-                drag.paused = true;
-            }
+            self.begin_gesture(Gesture::Timeline, cx);
         }
         let Some(base) = self.transition_drag_base.as_ref() else {
             return;
@@ -1010,7 +1006,7 @@ mod tests {
             let before = serde_json::to_value(&editor.project).unwrap();
             editor.ready_without_engine = true;
             let slider = SliderKey::ClipTransition(1);
-            editor.bench_slider_press(slider);
+            editor.bench_slider_press(slider, cx);
             for duration in [1.0, 2.0, 3.0, 2.0, 0.5] {
                 editor.bench_slider_move(slider, duration, window, cx);
                 assert_eq!(

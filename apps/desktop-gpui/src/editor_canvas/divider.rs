@@ -1,3 +1,4 @@
+use crate::editor_edits::Gesture;
 use frameever_project::{DividerAxis, divider_line, divider_percent_at};
 use gpui::{
     AnyElement, Context, CursorStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -115,7 +116,7 @@ impl EditorWindow {
                 self.set_video_header(Some(crate::editor_panels::VideoHeader::ProjectLayout), cx)
             }
         }
-        self.history.pause();
+        self.begin_gesture(Gesture::VideoDivider, cx);
         self.video_divider_drag = Some(target);
         cx.notify();
         window.refresh();
@@ -162,13 +163,11 @@ impl EditorWindow {
         });
     }
 
-    pub(crate) fn video_divider_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn video_divider_up(&mut self, cx: &mut Context<Self>) {
         if self.video_divider_drag.take().is_none() {
             return;
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
-        self.schedule_save(window, cx);
+        self.end_gesture(Gesture::VideoDivider, cx);
         cx.notify();
     }
 }

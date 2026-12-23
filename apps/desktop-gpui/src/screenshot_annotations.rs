@@ -1255,10 +1255,6 @@ impl ColorTarget {
     }
 }
 
-/// The config bar's sliders. A parallel of `screenshot_editor`'s `StyleSlider`
-/// -- same `ui::Slider` plumbing, same pause/resume bracket -- kept separate
-/// because these read and write the *selected annotation*, not the project's
-/// background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum AnnotationSlider {
     Width,
@@ -3520,7 +3516,8 @@ impl ScreenshotEditorWindow {
         cx: &mut Context<Self>,
     ) {
         if self.annotation_state.active_slider.is_none() {
-            self.history.pause();
+            self.history
+                .begin(crate::editor_edits::Gesture::Slider, &self.project);
         }
         self.annotation_state.active_slider = Some(slider);
         self.apply_annotation_slider(slider, position, window, cx);
@@ -3575,7 +3572,8 @@ impl ScreenshotEditorWindow {
 
     fn end_annotation_slider(&mut self, cx: &mut Context<Self>) {
         if self.annotation_state.active_slider.take().is_some() {
-            self.history.resume(&self.project);
+            self.history
+                .end(crate::editor_edits::Gesture::Slider, &self.project);
         }
         cx.notify();
     }

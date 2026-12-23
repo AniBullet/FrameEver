@@ -617,10 +617,10 @@ impl EditorWindow {
     fn begin_animated_gradient_stop_drag(&mut self, index: usize, cx: &mut Context<Self>) {
         self.close_color_picker(cx);
         self.sidebar.animated_gradient.selected_stop = index;
-        let history = &mut self.history;
+        self.begin_gesture(crate::editor_edits::Gesture::Slider, cx);
         self.sidebar
             .slider_drag
-            .begin(SliderKey::AnimatedGradientStop(index), || history.pause());
+            .begin(SliderKey::AnimatedGradientStop(index));
         cx.notify();
     }
 
@@ -1481,13 +1481,13 @@ mod tests {
         project.background.source = BackgroundSource::AnimatedGradient { config };
         let initial = project.clone();
         let mut history = crate::editor_edits::ProjectHistory::new(initial.clone());
-        let mut drag = ui::SliderDrag::new();
+        let slider = crate::editor_edits::Gesture::Slider;
         let BackgroundSource::AnimatedGradient { config } = &mut project.background.source else {
             panic!("expected animated gradient");
         };
         let mut updated = config.clone();
         let index = insert_stop(&mut updated, 40.).unwrap();
-        drag.begin(SliderKey::AnimatedGradientStop(index), || history.pause());
+        history.begin(slider, &initial);
         *config = updated;
         history.record(&project);
         let BackgroundSource::AnimatedGradient { config } = &mut project.background.source else {
@@ -1495,7 +1495,7 @@ mod tests {
         };
         config.color_stops[index].position = 50.;
         history.record(&project);
-        drag.end(|| history.resume(&project));
+        history.end(slider, &project);
         assert_eq!(
             serde_json::to_value(history.undo().unwrap()).unwrap(),
             serde_json::to_value(&initial).unwrap()

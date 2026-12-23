@@ -1,3 +1,4 @@
+use crate::editor_edits::Gesture;
 use frameever_project::{
     SHAPE_REFERENCE_HEIGHT, ShapeArrowHead, ShapeKind, ShapeRect, ShapeSegment, XY, arrow_head_size,
 };
@@ -649,6 +650,14 @@ pub struct ShapeDrag {
     pub timeline_height: Option<f32>,
 }
 
+impl ShapesState {
+    pub(crate) fn cancel_unplaced(&mut self) {
+        self.drag.take_if(|drag| {
+            matches!(drag.mode, ShapeDragMode::Draw { .. }) && drag.primary.is_none()
+        });
+    }
+}
+
 impl ShapeDrag {
     pub fn cursor(&self) -> CursorStyle {
         match self.mode {
@@ -775,7 +784,7 @@ fn paint_chrome(chrome: &ShapeChrome, bounds: Bounds<Pixels>, window: &mut Windo
 }
 
 impl EditorWindow {
-    fn shape_segments(&self) -> &[ShapeSegment] {
+    pub(crate) fn shape_segments(&self) -> &[ShapeSegment] {
         self.project
             .timeline
             .as_ref()
@@ -1120,7 +1129,7 @@ impl EditorWindow {
             }
             self.set_selection(None, cx);
             self.canvas_selection = None;
-            self.history.pause();
+            self.begin_gesture(Gesture::Shape, cx);
             self.shapes.drag = Some(ShapeDrag {
                 mode: ShapeDragMode::Draw {
                     kind,
@@ -1239,7 +1248,7 @@ impl EditorWindow {
         }
         let moving: Vec<usize> = starts.iter().map(|(index, _)| *index).collect();
         let targets = self.canvas_snap_targets_moving(None, &moving);
-        self.history.pause();
+        self.begin_gesture(Gesture::Shape, cx);
         self.shapes.drag = Some(ShapeDrag {
             mode,
             primary: Some(primary),
@@ -1402,14 +1411,12 @@ impl EditorWindow {
         {
             self.place_shape(kind, to_norm(anchor, canvas), window, cx);
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
+        self.end_gesture(Gesture::Shape, cx);
         self.snap_guides.clear();
         if matches!(drag.mode, ShapeDragMode::Draw { .. }) {
             self.shapes.tool = None;
         }
         if drag.moved || matches!(drag.mode, ShapeDragMode::Draw { .. }) {
-            self.schedule_save(window, cx);
             self.note_edit("shape-drag", Some(TrackKind::Shape));
         }
         cx.notify();

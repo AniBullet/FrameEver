@@ -1,3 +1,4 @@
+use crate::editor_edits::Gesture;
 use std::time::Duration;
 
 use frameever_project::{
@@ -238,7 +239,7 @@ impl EditorWindow {
             return;
         };
         cx.stop_propagation();
-        self.history.pause();
+        self.begin_gesture(Gesture::VideoReframe, cx);
         self.video_reframe.drag = Some(Drag::Pan(picture, event.position));
         cx.notify();
         window.refresh();
@@ -275,7 +276,7 @@ impl EditorWindow {
         else {
             return;
         };
-        self.history.pause();
+        self.begin_gesture(Gesture::VideoReframe, cx);
         self.video_reframe.drag = Some(Drag::Place(Box::new(Placing {
             picture,
             grip,
@@ -371,13 +372,11 @@ impl EditorWindow {
         });
     }
 
-    pub(crate) fn video_reframe_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn video_reframe_up(&mut self, cx: &mut Context<Self>) {
         if self.video_reframe.drag.take().is_none() {
             return;
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
-        self.schedule_save(window, cx);
+        self.end_gesture(Gesture::VideoReframe, cx);
         cx.notify();
     }
 
@@ -403,13 +402,10 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.video_reframe.wheel.is_none() {
-            self.history.pause();
-        }
+        self.begin_gesture(Gesture::VideoWheel, cx);
         self.video_reframe.wheel = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(WHEEL_SETTLE).await;
-            this.update_in(cx, |this, window, cx| this.finish_video_wheel(window, cx))
-                .ok();
+            this.update(cx, |this, cx| this.finish_video_wheel(cx)).ok();
         }));
         self.edit_framing("video-zoom", picture, window, cx, move |framing| {
             let next = framing.zoomed_by(factor);
@@ -419,13 +415,11 @@ impl EditorWindow {
         });
     }
 
-    pub(crate) fn finish_video_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn finish_video_wheel(&mut self, cx: &mut Context<Self>) {
         if self.video_reframe.wheel.take().is_none() {
             return;
         }
-        let config = self.project.clone();
-        self.history.resume(&config);
-        self.schedule_save(window, cx);
+        self.end_gesture(Gesture::VideoWheel, cx);
     }
 }
 

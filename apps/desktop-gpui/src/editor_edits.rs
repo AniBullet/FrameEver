@@ -141,6 +141,32 @@ pub fn select_all_on_track(current: Option<&Selection>, count: usize) -> Option<
 /// (`@solid-primitives/history/dist/index.js`).
 const HISTORY_LIMIT: usize = 100;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    Timeline,
+    LaneReorder,
+    Canvas,
+    Shape,
+    VideoDivider,
+    VideoReframe,
+    VideoWheel,
+    Pad,
+    Slider,
+    VoiceEq,
+    Color,
+    Field,
+    FrameText,
+}
+
+impl Gesture {
+    fn is_drag(self) -> bool {
+        !matches!(
+            self,
+            Self::VideoWheel | Self::Color | Self::Field | Self::FrameText
+        )
+    }
+}
+
 /// `createStoreHistory` (`ED/context.ts:1913-1961`) over `createUndoHistory`.
 ///
 /// The source's history is a list of *whole store snapshots*: the tracked memo
@@ -155,14 +181,7 @@ pub struct ProjectHistory {
     entries: Vec<ProjectConfiguration>,
     /// `history().count` -- steps walked back from the newest entry.
     count: usize,
-    /// `pauseCount` (`:1917`). A drag brackets itself with `pause`/`resume` so
-    /// its sixty intermediate states become one entry.
-    paused: u32,
-    /// Whether anything was actually written while paused. The source pushes an
-    /// entry on *every* resume because the memo re-runs when `pauseCount`
-    /// changes -- so a click that never moved leaves a duplicate snapshot on
-    /// the stack, and the first undo after one appears to do nothing. That is a
-    /// wart, not a contract; see the README deviation.
+    open: Option<Gesture>,
     dirty: bool,
 }
 
@@ -171,7 +190,7 @@ impl ProjectHistory {
         Self {
             entries: vec![initial],
             count: 0,
-            paused: 0,
+            open: None,
             dirty: false,
         }
     }
@@ -179,7 +198,7 @@ impl ProjectHistory {
     /// One store change. Truncates the redo tail (`newLength = list.length -
     /// count`), pushes, and keeps at most [`HISTORY_LIMIT`] entries.
     pub fn record(&mut self, config: &ProjectConfiguration) {
-        if self.paused > 0 {
+        if self.open.is_some() {
             self.dirty = true;
             return;
         }
@@ -193,18 +212,31 @@ impl ProjectHistory {
         self.count = 0;
     }
 
-    /// `projectHistory.pause()`.
-    pub fn pause(&mut self) {
-        self.paused += 1;
+    pub fn open_gesture(&self) -> Option<Gesture> {
+        self.open
     }
 
-    /// The closure `pause()` returns. Records the state the drag ended on, as
-    /// one entry.
-    pub fn resume(&mut self, config: &ProjectConfiguration) {
-        self.paused = self.paused.saturating_sub(1);
-        if self.paused == 0 && std::mem::take(&mut self.dirty) {
+    pub fn begin(&mut self, gesture: Gesture, config: &ProjectConfiguration) -> bool {
+        let joins_the_drag = |open: Gesture| open.is_drag() && !gesture.is_drag();
+        if self.open == Some(gesture) || self.open.is_some_and(joins_the_drag) {
+            return false;
+        }
+        let changed = self.close(config);
+        self.open = Some(gesture);
+        changed
+    }
+
+    pub fn end(&mut self, gesture: Gesture, config: &ProjectConfiguration) -> bool {
+        self.open == Some(gesture) && self.close(config)
+    }
+
+    pub fn close(&mut self, config: &ProjectConfiguration) -> bool {
+        self.open = None;
+        let changed = std::mem::take(&mut self.dirty);
+        if changed {
             self.record(config);
         }
+        changed
     }
 
     /// `canUndo = list.length - count > 1`.
@@ -218,7 +250,7 @@ impl ProjectHistory {
     }
 
     pub fn is_untouched(&self) -> bool {
-        self.entries.len() == 1 && self.paused == 0 && !self.dirty
+        self.entries.len() == 1 && self.open.is_none()
     }
 
     pub fn amend_all(&mut self, mut change: impl FnMut(&mut ProjectConfiguration)) {
@@ -2828,17 +2860,17 @@ mod tests {
     fn history_counts_a_gesture_in_progress_as_an_edit() {
         let mut history = ProjectHistory::new(with_zoom_count(0));
         assert!(history.is_untouched());
-        history.pause();
+        history.begin(Gesture::Timeline, &ProjectConfiguration::default());
         assert!(!history.is_untouched());
         history.record(&with_zoom_count(1));
         assert!(!history.is_untouched());
-        history.resume(&with_zoom_count(1));
+        history.end(Gesture::Timeline, &with_zoom_count(1));
         assert!(!history.is_untouched());
         assert!(history.can_undo());
 
         let mut clicked = ProjectHistory::new(with_zoom_count(0));
-        clicked.pause();
-        clicked.resume(&with_zoom_count(0));
+        clicked.begin(Gesture::Timeline, &with_zoom_count(0));
+        clicked.end(Gesture::Timeline, &with_zoom_count(0));
         assert!(clicked.is_untouched());
     }
 
@@ -2877,20 +2909,20 @@ mod tests {
     #[test]
     fn a_paused_drag_records_exactly_one_entry() {
         let mut history = ProjectHistory::new(with_zoom_count(0));
-        history.pause();
+        history.begin(Gesture::Timeline, &ProjectConfiguration::default());
         for count in 1..=20 {
             history.record(&with_zoom_count(count));
         }
         assert_eq!(history.depth(), 1, "nothing lands while paused");
-        history.resume(&with_zoom_count(20));
+        history.end(Gesture::Timeline, &with_zoom_count(20));
         assert_eq!(history.depth(), 2, "the whole drag is one entry");
         assert_eq!(zoom_len(history.undo().unwrap()), 0);
 
         // A bracket that wrote nothing -- a click that selected and never
         // moved -- leaves the stack alone.
         let mut clean = ProjectHistory::new(with_zoom_count(0));
-        clean.pause();
-        clean.resume(&with_zoom_count(0));
+        clean.begin(Gesture::Timeline, &with_zoom_count(0));
+        clean.end(Gesture::Timeline, &with_zoom_count(0));
         assert_eq!(clean.depth(), 1);
         assert!(!clean.can_undo());
     }
@@ -5198,7 +5230,7 @@ mod style_image_tests {
     fn style_image_edit_split_delete_and_history_preserve_assets_and_overrides() {
         let mut project = project();
         let mut history = ProjectHistory::new(project.clone());
-        history.pause();
+        history.begin(Gesture::Timeline, &ProjectConfiguration::default());
         for kind in [TrackKind::Style, TrackKind::Image] {
             let timeline = project.timeline.as_mut().unwrap();
             assert!(move_segment(timeline, kind, 0, 3., 9.));
@@ -5206,7 +5238,7 @@ mod style_image_tests {
             assert!(set_segment_end(timeline, kind, 0, 10.));
             history.record(&project);
         }
-        history.resume(&project);
+        history.end(Gesture::Timeline, &project);
         assert_eq!(history.depth(), 2);
         assert_eq!(
             history

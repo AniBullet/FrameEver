@@ -1204,11 +1204,6 @@ impl ScreenshotEditorWindow {
         self.previous_transform = Some((frame_size, current));
     }
 
-    /// Every project edit funnels through here: mutate, record one history
-    /// entry, publish to the renderer, schedule the debounced write --
-    /// `updateScreenshotConfig`'s throttled-render + debounced-save pair.
-    /// `ProjectHistory::record` is a no-op while a drag holds the pause, so a
-    /// slider's sixty intermediate values still collapse into one entry.
     pub(crate) fn edit_project(
         &mut self,
         change: impl FnOnce(&mut ProjectConfiguration) -> bool,
@@ -1573,7 +1568,8 @@ impl ScreenshotEditorWindow {
         cx: &mut Context<Self>,
     ) {
         if self.active_slider.is_none() {
-            self.history.pause();
+            self.history
+                .begin(crate::editor_edits::Gesture::Slider, &self.project);
         }
         self.active_slider = Some(slider);
         self.apply_slider(slider, position, window, cx);
@@ -1582,7 +1578,8 @@ impl ScreenshotEditorWindow {
 
     fn end_slider(&mut self, cx: &mut Context<Self>) {
         if self.active_slider.take().is_some() {
-            self.history.resume(&self.project);
+            self.history
+                .end(crate::editor_edits::Gesture::Slider, &self.project);
         }
         cx.notify();
     }

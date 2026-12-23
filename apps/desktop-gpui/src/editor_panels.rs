@@ -22,6 +22,7 @@
 //! multi-select case draws the header **and nothing else** -- reproduced, not
 //! filled in.
 
+use crate::editor_edits::Gesture;
 use frameever_project::{
     AudioTrackSegment, Camera3DBlur, Camera3DBlurMode, Camera3DKeyframe, Camera3DProperties,
     Camera3DSegment, CaptionTrackSegment, KeyboardTrackSegment, MaskKind, MaskSegment, SceneMode,
@@ -2793,17 +2794,6 @@ impl EditorWindow {
         Some(())
     }
 
-    /// A live keystroke in a segment field.
-    ///
-    /// **Why the history bracket.** Each keystroke is its own `setProject` in
-    /// the source, so each is its own undo entry there. Here a typing run is
-    /// bracketed by `history.pause()` / `resume()` and lands as **one** entry,
-    /// which is the [colour panel's](crate::editor_sidebar) contract applied to
-    /// the same kind of gesture -- and it has to be, because `ui::TextInput`
-    /// carries its own field-scoped Cmd-Z (it is a real field, not an
-    /// append-only stand-in), so character-level undo already exists inside the
-    /// box. Without the bracket, Cmd-Z with the field blurred would walk back
-    /// one character at a time through a paragraph.
     fn on_field_event(
         &mut self,
         key: FieldKey,
@@ -2813,7 +2803,7 @@ impl EditorWindow {
     ) {
         match event {
             ui::TextInputEvent::Changed => {
-                self.begin_field_edit(key);
+                self.begin_field_edit(key, cx);
                 self.commit_field(key, false, window, cx);
             }
             ui::TextInputEvent::Confirmed | ui::TextInputEvent::Cancelled => {
@@ -2829,28 +2819,20 @@ impl EditorWindow {
         }
     }
 
-    fn begin_field_edit(&mut self, key: FieldKey) {
-        // The crop boxes never write the project, and a bracket held open by a
-        // focused box would swallow Save's single history entry.
+    fn begin_field_edit(&mut self, key: FieldKey, cx: &mut Context<Self>) {
         if matches!(key, FieldKey::Crop(_) | FieldKey::KeyComposer) {
             return;
         }
-        if self.field_editing == Some(key) {
-            return;
+        if self.field_editing != Some(key) {
+            self.end_field_edit(cx);
         }
-        // A different field taking over closes the previous bracket first.
-        if self.field_editing.is_some() {
-            let config = self.project.clone();
-            self.history.resume(&config);
-        }
-        self.history.pause();
+        self.begin_gesture(Gesture::Field, cx);
         self.field_editing = Some(key);
     }
 
     pub(crate) fn end_field_edit(&mut self, cx: &mut Context<Self>) {
         if self.field_editing.take().is_some() {
-            let config = self.project.clone();
-            self.history.resume(&config);
+            self.end_gesture(Gesture::Field, cx);
             cx.notify();
         }
     }
@@ -3812,8 +3794,6 @@ impl EditorWindow {
 // ---------------------------------------------------------------------------
 
 impl EditorWindow {
-    /// A press on a pad: pause the history for the whole gesture, then apply
-    /// the point the press itself landed on (`:6250-6262`).
     pub(crate) fn pad_mouse_down(
         &mut self,
         key: PadKey,
@@ -3821,9 +3801,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar.pad_drag.is_none() {
-            self.history.pause();
-        }
+        self.begin_gesture(Gesture::Pad, cx);
         self.sidebar.pad_drag = Some(key);
         self.pad_mouse_move(event.position, window, cx);
     }
@@ -3848,8 +3826,7 @@ impl EditorWindow {
 
     pub(crate) fn pad_mouse_up(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.pad_drag.take().is_some() {
-            let config = self.project.clone();
-            self.history.resume(&config);
+            self.end_gesture(Gesture::Pad, cx);
             cx.notify();
         }
     }
