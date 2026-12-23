@@ -658,13 +658,20 @@ fn restoring_brings_back_mask_keyframes_with_the_material() {
     restore_words(timeline_mut(&mut project), &durations, &[], &doc, 1..2).unwrap();
     let mask = &timeline(&project).mask_segments[0];
     assert!(close(mask.end, 4.0));
-    let times: Vec<f64> = mask
+    let keys: Vec<(f64, f64)> = mask
         .keyframes
         .intensity
         .iter()
-        .map(|key| key.time)
+        .map(|key| (key.time, key.value))
         .collect();
-    assert!(close(times[0], 1.0) && close(times[1], 3.0), "{times:?}");
+    assert!(
+        close(keys[0].0, 1.0) && close(keys.last().unwrap().0, 3.0),
+        "{keys:?}"
+    );
+    assert!(keys.is_sorted_by(|a, b| a.0 < b.0), "{keys:?}");
+    for (time, value) in &keys {
+        assert!(close(*value, 0.2 + 0.3 * (time - 1.0)), "{keys:?}");
+    }
 }
 
 #[test]

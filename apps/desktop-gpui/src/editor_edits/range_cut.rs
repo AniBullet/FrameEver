@@ -4,7 +4,6 @@ use super::{
     ProjectHistory, clip_timeline_duration, effective_to_output, effective_to_output_end,
     ripple_delete_output_tracks,
 };
-use crate::editor_clips::{ripple_keyboard_track, ripple_track};
 use crate::editor_timeline;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,65 +129,6 @@ pub fn cut_clip_range(
     RangeCut::Applied
 }
 
-pub fn ripple_insert_output_tracks(
-    timeline: &mut TimelineConfiguration,
-    boundary: f64,
-    shift: f64,
-) {
-    ripple_track(&mut timeline.style_segments, boundary, shift);
-    ripple_track(&mut timeline.image_segments, boundary, shift);
-    ripple_track(&mut timeline.shape_segments, boundary, shift);
-    ripple_track(&mut timeline.zoom_segments, boundary, shift);
-    ripple_track(&mut timeline.scene_segments, boundary, shift);
-    ripple_track(&mut timeline.text_segments, boundary, shift);
-    ripple_track(&mut timeline.caption_segments, boundary, shift);
-    ripple_keyboard_track(&mut timeline.keyboard_segments, boundary, shift);
-    ripple_track(&mut timeline.audio_segments, boundary, shift);
-    for segment in &mut timeline.mask_segments {
-        if segment.start >= boundary {
-            segment.start += shift;
-            segment.end += shift;
-        } else if segment.end > boundary {
-            let local = boundary - segment.start;
-            for time in segment
-                .keyframes
-                .position
-                .iter_mut()
-                .map(|key| &mut key.time)
-                .chain(segment.keyframes.size.iter_mut().map(|key| &mut key.time))
-                .chain(
-                    segment
-                        .keyframes
-                        .intensity
-                        .iter_mut()
-                        .map(|key| &mut key.time),
-                )
-            {
-                if *time >= local {
-                    *time += shift;
-                }
-            }
-            segment.end += shift;
-        }
-    }
-    for segment in &mut timeline.camera3d_segments {
-        if segment.start >= boundary {
-            segment.start += shift;
-            segment.end += shift;
-        } else if segment.end > boundary {
-            let local = boundary - segment.start;
-            for track in segment.tracks.all_tracks_mut() {
-                for keyframe in track.iter_mut() {
-                    if keyframe.time >= local {
-                        keyframe.time += shift;
-                    }
-                }
-            }
-            segment.end += shift;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use frameever_project::{ClipTransition, ClipTransitionType, ProjectConfiguration};
@@ -296,7 +236,7 @@ mod tests {
             }
         }));
         let timeline = project.timeline.as_mut().unwrap();
-        ripple_insert_output_tracks(timeline, 4.0, 2.0);
+        crate::editor_edits::ripple_insert_output_tracks(timeline, 4.0, 2.0);
         let mask = &timeline.mask_segments[0];
         assert_eq!((mask.start, mask.end), (2.0, 8.0));
         let times: Vec<f64> = mask.keyframes.position.iter().map(|key| key.time).collect();

@@ -992,6 +992,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn sliding_a_transition_back_leaves_every_track_where_it_was(cx: &mut gpui::TestAppContext) {
+        use crate::editor_sidebar::SliderKey;
+        let (editor, cx, _project) = fixture(
+            cx,
+            serde_json::json!([{ "segmentIndex": 1, "type": "cross-fade", "duration": 0.5 }]),
+        );
+        editor.update_in(cx, |editor, window, cx| {
+            let timeline = editor.project.timeline.as_mut().unwrap();
+            timeline.style_segments = [(4.0, 9.8), (9.8, 14.0)]
+                .map(|(start, end)| frameever_project::StyleSegment {
+                    start,
+                    end,
+                    ..Default::default()
+                })
+                .to_vec();
+            let before = serde_json::to_value(&editor.project).unwrap();
+            editor.ready_without_engine = true;
+            let slider = SliderKey::ClipTransition(1);
+            editor.bench_slider_press(slider);
+            for duration in [1.0, 2.0, 3.0, 2.0, 0.5] {
+                editor.bench_slider_move(slider, duration, window, cx);
+                assert_eq!(
+                    transition(editor).map(|(_, duration)| duration),
+                    Some(f64::from(duration))
+                );
+            }
+            editor.sidebar_mouse_up(cx);
+            assert_eq!(serde_json::to_value(&editor.project).unwrap(), before);
+        });
+    }
+
+    #[gpui::test]
     fn a_first_move_right_without_a_transition_only_selects(cx: &mut gpui::TestAppContext) {
         let (editor, cx, _project) = fixture(cx, serde_json::json!([]));
         editor.update_in(cx, |editor, window, cx| {

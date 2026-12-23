@@ -40,8 +40,7 @@ use gpui::{
 };
 
 use crate::{
-    app_windows,
-    editor_edits::{self as edits, TrackSegmentOps},
+    app_windows, editor_edits as edits,
     editor_timeline::clip_timeline_offsets,
     editor_window::EditorWindow,
     i18n::t,
@@ -176,31 +175,6 @@ pub(crate) fn transitions_after_clip_move(
     (kept, dropped)
 }
 
-/// `rippleTimelineTrack` (`ED/clip-transitions.ts:208-221`).
-pub(crate) fn ripple_track<T: TrackSegmentOps>(track: &mut [T], boundary: f64, shift: f64) {
-    for item in track {
-        if item.start() >= boundary {
-            item.set_start(item.start() + shift);
-            item.set_end(item.end() + shift);
-        } else if item.end() > boundary {
-            item.set_end(item.start().max(item.end() + shift));
-        }
-    }
-}
-
-pub(crate) fn ripple_keyboard_track(
-    track: &mut [frameever_project::KeyboardTrackSegment],
-    boundary: f64,
-    shift: f64,
-) {
-    for segment in track {
-        if segment.end <= boundary {
-            continue;
-        }
-        segment.remap_times(|time| if time >= boundary { time + shift } else { time });
-    }
-}
-
 pub(crate) fn set_clip_transition(
     timeline: &mut TimelineConfiguration,
     segment_index: usize,
@@ -236,8 +210,10 @@ pub(crate) fn set_clip_transition(
         return false;
     }
     let old_duration = old.map_or(0., |value| value.duration);
-    let boundary = clip_timeline_offsets(timeline)[segment_index] + old_duration;
-    let boundary = edits::effective_to_output(&timeline.hold_windows(), boundary);
+    let incoming = clip_timeline_offsets(timeline)[segment_index];
+    let holds = timeline.hold_windows();
+    let boundary = edits::effective_to_output(&holds, incoming + old_duration);
+    let incoming = edits::effective_to_output(&holds, incoming);
     let shift = old_duration - next.map_or(0., |value| value.duration);
     timeline
         .transitions
@@ -251,16 +227,7 @@ pub(crate) fn set_clip_transition(
     if shift.abs() <= f64::EPSILON {
         return true;
     }
-    ripple_track(&mut timeline.style_segments, boundary, shift);
-    ripple_track(&mut timeline.image_segments, boundary, shift);
-    ripple_track(&mut timeline.zoom_segments, boundary, shift);
-    ripple_track(&mut timeline.scene_segments, boundary, shift);
-    ripple_track(&mut timeline.mask_segments, boundary, shift);
-    ripple_track(&mut timeline.text_segments, boundary, shift);
-    ripple_track(&mut timeline.caption_segments, boundary, shift);
-    ripple_track(&mut timeline.camera3d_segments, boundary, shift);
-    ripple_keyboard_track(&mut timeline.keyboard_segments, boundary, shift);
-    ripple_track(&mut timeline.audio_segments, boundary, shift);
+    edits::ripple_transition_change(timeline, incoming, boundary, shift);
     true
 }
 /// Removes the transition on `segment_index`'s leading boundary and ripples

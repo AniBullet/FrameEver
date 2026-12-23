@@ -765,6 +765,7 @@ pub struct SidebarState {
 
     /// The live slider drag and its undo bracket.
     pub slider_drag: ui::SliderDrag<SliderKey>,
+    pub transition_slider_base: Option<frameever_project::TimelineConfiguration>,
     /// Each slider's track rect, written by its own prepaint canvas. Behind a
     /// `RefCell` because `render` only has `&self` and a slider that has never
     /// been drawn has to be able to claim its cell there.
@@ -899,6 +900,7 @@ impl SidebarState {
             ),
             shadow_open: CollapsibleState::new(false),
             slider_drag: ui::SliderDrag::new(),
+            transition_slider_base: None,
             tracks: std::cell::RefCell::new(HashMap::new()),
             pads: std::cell::RefCell::new(HashMap::new()),
             pad_drag: None,
@@ -1360,6 +1362,7 @@ impl EditorWindow {
                 self.set_clip_volume(index, f64::from(value) / 100., window, cx)
             }
             SliderKey::ClipTransition(index) => {
+                let base = self.sidebar.transition_slider_base.clone();
                 self.edit_project("clip-transition-duration", window, cx, |project| {
                     let Some(timeline) = project.timeline.as_mut() else {
                         return false;
@@ -1367,11 +1370,20 @@ impl EditorWindow {
                     let Some(transition) = timeline.effective_transition(index) else {
                         return false;
                     };
-                    crate::editor_clips::set_clip_transition(
-                        timeline,
+                    let base = base.unwrap_or_else(|| timeline.clone());
+                    let next = crate::editor_clips::apply_dragged_transition(
+                        &base,
                         index,
-                        Some((transition.kind, f64::from(value))),
-                    )
+                        transition.kind,
+                        Some(f64::from(value)),
+                    );
+                    let changed = next
+                        .effective_transition(index)
+                        .is_some_and(|next| next.duration != transition.duration);
+                    if changed {
+                        *timeline = next;
+                    }
+                    changed
                 });
             }
             SliderKey::Cursor(slider) => self.apply_cursor_slider(slider, value, window, cx),
@@ -1580,8 +1592,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let history = &mut self.history;
-        self.sidebar.slider_drag.begin(slider, || history.pause());
+        self.begin_slider_drag(slider);
         self.slider_mouse_move(event.position, window, cx);
     }
 
@@ -1608,9 +1619,16 @@ impl EditorWindow {
         self.apply_slider(slider, value, window, cx);
     }
 
-    pub(crate) fn bench_slider_press(&mut self, slider: SliderKey) {
+    fn begin_slider_drag(&mut self, slider: SliderKey) {
         let history = &mut self.history;
         self.sidebar.slider_drag.begin(slider, || history.pause());
+        self.sidebar.transition_slider_base = matches!(slider, SliderKey::ClipTransition(_))
+            .then(|| self.project.timeline.clone())
+            .flatten();
+    }
+
+    pub(crate) fn bench_slider_press(&mut self, slider: SliderKey) {
+        self.begin_slider_drag(slider);
     }
 
     pub(crate) fn bench_slider_move(
@@ -1632,6 +1650,7 @@ impl EditorWindow {
         let config = self.project.clone();
         let history = &mut self.history;
         self.sidebar.slider_drag.end(|| history.resume(&config));
+        self.sidebar.transition_slider_base = None;
         self.note_sidebar_edit("slider-end");
         cx.notify();
     }

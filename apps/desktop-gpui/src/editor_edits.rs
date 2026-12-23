@@ -988,6 +988,8 @@ mod manual_keys;
 pub use manual_keys::*;
 mod range_cut;
 pub use range_cut::*;
+mod ripple;
+pub use ripple::*;
 mod segment_copy;
 pub use segment_copy::*;
 
@@ -1360,308 +1362,6 @@ pub(crate) fn effective_to_output(holds: &[(f64, f64)], effective: f64) -> f64 {
         }
     }
     output
-}
-
-fn ripple_delete_track<T: TrackSegmentOps>(
-    segments: &mut Vec<T>,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) {
-    segments.retain_mut(|segment| {
-        let Some((start, end)) =
-            ripple_deleted_bounds(segment.start(), segment.end(), cut_start, cut_end, shift)
-        else {
-            return false;
-        };
-        segment.set_start(start);
-        segment.set_end(end);
-        true
-    });
-}
-
-fn ripple_deleted_bounds(
-    start: f64,
-    end: f64,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) -> Option<(f64, f64)> {
-    let (start, end) = if end <= cut_start {
-        (start, end)
-    } else if start >= cut_start && end <= cut_end {
-        return None;
-    } else if start >= cut_end {
-        (start - shift, end - shift)
-    } else if start < cut_start && end > cut_end {
-        (start, end - shift)
-    } else if start < cut_start {
-        (start, cut_start)
-    } else {
-        let start = cut_end - shift;
-        (start, (end - shift).max(start))
-    };
-    (end > start).then_some((start, end))
-}
-
-fn ripple_relative_keyframes<T>(
-    keyframes: &mut Vec<T>,
-    old_start: f64,
-    new_start: f64,
-    new_end: f64,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-    time: impl for<'a> Fn(&'a mut T) -> &'a mut f64,
-) {
-    keyframes.retain_mut(|keyframe| {
-        let value = time(keyframe);
-        let absolute = old_start + *value;
-        if absolute >= cut_start && absolute < cut_end {
-            return false;
-        }
-        let mapped = if absolute >= cut_end {
-            absolute - shift
-        } else {
-            absolute
-        };
-        *value = (mapped - new_start).clamp(0.0, new_end - new_start);
-        true
-    });
-}
-
-fn ripple_delete_mask_track(
-    segments: &mut Vec<MaskSegment>,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) {
-    segments.retain_mut(|segment| {
-        let old_start = segment.start;
-        let Some((new_start, new_end)) =
-            ripple_deleted_bounds(old_start, segment.end, cut_start, cut_end, shift)
-        else {
-            return false;
-        };
-        ripple_relative_keyframes(
-            &mut segment.keyframes.position,
-            old_start,
-            new_start,
-            new_end,
-            cut_start,
-            cut_end,
-            shift,
-            |keyframe| &mut keyframe.time,
-        );
-        ripple_relative_keyframes(
-            &mut segment.keyframes.size,
-            old_start,
-            new_start,
-            new_end,
-            cut_start,
-            cut_end,
-            shift,
-            |keyframe| &mut keyframe.time,
-        );
-        ripple_relative_keyframes(
-            &mut segment.keyframes.intensity,
-            old_start,
-            new_start,
-            new_end,
-            cut_start,
-            cut_end,
-            shift,
-            |keyframe| &mut keyframe.time,
-        );
-        segment.start = new_start;
-        segment.end = new_end;
-        true
-    });
-}
-
-fn ripple_delete_camera3d_track(
-    segments: &mut Vec<Camera3DSegment>,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) {
-    segments.retain_mut(|segment| {
-        let old_start = segment.start;
-        let old_end = segment.end;
-        if old_end <= cut_start {
-            return true;
-        }
-        if old_start >= cut_end {
-            segment.start -= shift;
-            segment.end -= shift;
-            return true;
-        }
-        if old_start >= cut_start && old_end <= cut_end {
-            return false;
-        }
-        let Some((new_start, new_end)) =
-            ripple_deleted_bounds(old_start, old_end, cut_start, cut_end, shift)
-        else {
-            return false;
-        };
-        let retains_left = old_start < cut_start;
-        let retains_right = old_end > cut_end;
-        let ripple = Camera3DRipple {
-            old_start,
-            new_start,
-            cut_start,
-            cut_end,
-            shift,
-            retains_left,
-            retains_right,
-        };
-        for track in segment.tracks.all_tracks_mut() {
-            ripple_camera3d_keyframes(track, ripple);
-        }
-        if retains_left && !retains_right {
-            segment.transition_out = 0.0;
-        } else if !retains_left && retains_right {
-            segment.transition_in = 0.0;
-        }
-        segment.start = new_start;
-        segment.end = new_end;
-        true
-    });
-}
-
-#[derive(Clone, Copy)]
-struct Camera3DRipple {
-    old_start: f64,
-    new_start: f64,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-    retains_left: bool,
-    retains_right: bool,
-}
-
-fn ripple_camera3d_keyframes(
-    keyframes: &mut Vec<frameever_project::Camera3DKeyframe>,
-    ripple: Camera3DRipple,
-) {
-    if keyframes.is_empty() {
-        return;
-    }
-    let mut old = std::mem::take(keyframes);
-    old.sort_by(|left, right| left.time.total_cmp(&right.time));
-    let cut_start_local = ripple.cut_start - ripple.old_start;
-    let cut_end_local = ripple.cut_end - ripple.old_start;
-    let boundary = |time: f64, left: bool| {
-        let previous = old.iter().rev().find(|keyframe| keyframe.time <= time);
-        let next = old.iter().find(|keyframe| keyframe.time >= time);
-        frameever_project::Camera3DKeyframe {
-            time,
-            value: frameever_rendering::camera3d::sample_track(0.0, &old, time),
-            out_easing: if left {
-                None
-            } else {
-                previous.and_then(|keyframe| keyframe.out_easing)
-            },
-            in_easing: if left {
-                next.and_then(|keyframe| keyframe.in_easing)
-            } else {
-                None
-            },
-        }
-    };
-
-    keyframes.extend(
-        old.iter()
-            .filter(|keyframe| ripple.old_start + keyframe.time < ripple.cut_start)
-            .cloned(),
-    );
-    if ripple.retains_left {
-        let mut keyframe = boundary(cut_start_local, true);
-        keyframe.time = ripple.cut_start - ripple.new_start;
-        keyframes.push(keyframe);
-    }
-    if ripple.retains_right {
-        let mut keyframe = boundary(cut_end_local, false);
-        keyframe.time = ripple.cut_end - ripple.shift - ripple.new_start;
-        keyframes.push(keyframe);
-    }
-    keyframes.extend(
-        old.into_iter()
-            .filter(|keyframe| ripple.old_start + keyframe.time > ripple.cut_end)
-            .map(|mut keyframe| {
-                keyframe.time = ripple.old_start + keyframe.time - ripple.shift - ripple.new_start;
-                keyframe
-            }),
-    );
-    keyframes.sort_by(|left, right| left.time.total_cmp(&right.time));
-}
-
-fn ripple_delete_audio_track(
-    segments: &mut Vec<AudioTrackSegment>,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) {
-    let mut next = Vec::with_capacity(segments.len());
-    for mut segment in std::mem::take(segments) {
-        if segment.end <= cut_start {
-            next.push(segment);
-        } else if segment.start >= cut_start && segment.end <= cut_end {
-            continue;
-        } else if segment.start >= cut_end {
-            segment.start -= shift;
-            segment.end -= shift;
-            next.push(segment);
-        } else if segment.start < cut_start && segment.end > cut_end {
-            let mut tail = segment.clone();
-            let old_start = tail.start;
-            segment.end = cut_start;
-            segment.fade_out = 0.0;
-            tail.start = cut_end - shift;
-            tail.end -= shift;
-            tail.trim_start += cut_end - old_start;
-            tail.fade_in = 0.0;
-            next.push(segment);
-            if tail.end > tail.start {
-                next.push(tail);
-            }
-        } else if segment.start < cut_start {
-            segment.end = cut_start;
-            segment.fade_out = 0.0;
-            next.push(segment);
-        } else {
-            let old_start = segment.start;
-            segment.start = cut_end - shift;
-            segment.end = (segment.end - shift).max(segment.start);
-            segment.trim_start += cut_end - old_start;
-            segment.fade_in = 0.0;
-            if segment.end > segment.start {
-                next.push(segment);
-            }
-        }
-    }
-    *segments = next;
-}
-
-fn ripple_delete_output_tracks(
-    timeline: &mut TimelineConfiguration,
-    cut_start: f64,
-    cut_end: f64,
-    shift: f64,
-) {
-    ripple_delete_track(&mut timeline.style_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.image_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.shape_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.zoom_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.scene_segments, cut_start, cut_end, shift);
-    ripple_delete_camera3d_track(&mut timeline.camera3d_segments, cut_start, cut_end, shift);
-    ripple_delete_mask_track(&mut timeline.mask_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.text_segments, cut_start, cut_end, shift);
-    ripple_delete_track(&mut timeline.caption_segments, cut_start, cut_end, shift);
-    timeline
-        .keyboard_segments
-        .retain_mut(|segment| segment.ripple_delete(cut_start, cut_end, shift));
-    ripple_delete_audio_track(&mut timeline.audio_segments, cut_start, cut_end, shift);
 }
 
 /// The seven plain splits. 3D is **not** among them: `splitCamera3DSegment`
@@ -2599,73 +2299,7 @@ pub fn snap_split_time(
     };
 
     consider(playhead);
-    // `BOUNDARY_TRACKS` in the source's own order.
-    for (start, end) in timeline
-        .zoom_segments
-        .iter()
-        .map(|segment| (segment.start, segment.end))
-        .chain(
-            timeline
-                .scene_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .camera3d_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .text_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .mask_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .caption_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .keyboard_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .audio_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .style_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .image_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .chain(
-            timeline
-                .shape_segments
-                .iter()
-                .map(|segment| (segment.start, segment.end)),
-        )
-        .collect::<Vec<_>>()
-    {
+    for (start, end) in ripple::track_spans(timeline) {
         consider(start);
         consider(end);
     }
@@ -2717,14 +2351,6 @@ fn timeline_shift_after_clip_duration_change(
     (full_shift * (time - old_stable_start)) / affected_duration
 }
 
-fn scale_keyframe_times(tracks: &mut frameever_project::Camera3DTracks, scale: f64) {
-    for track in tracks.all_tracks_mut() {
-        for keyframe in track.iter_mut() {
-            keyframe.time *= scale;
-        }
-    }
-}
-
 fn normalize_clip_transitions(timeline: &mut TimelineConfiguration) {
     let count = timeline.segments.len();
     let mut next = Vec::new();
@@ -2734,40 +2360,6 @@ fn normalize_clip_transitions(timeline: &mut TimelineConfiguration) {
         }
     }
     timeline.transitions = next;
-}
-
-/// Adds a key wherever an animated interval crosses a bend in a piecewise
-/// time remap, valued as the renderer's linear interpolation had it, so
-/// retiming the keys leaves the animation on its original path.
-fn split_keyframes_at<K>(
-    keys: &mut Vec<K>,
-    bends: &[f64],
-    time: fn(&K) -> f64,
-    lerp: impl Fn(&K, &K, f64) -> K,
-) {
-    keys.sort_by(|a, b| time(a).total_cmp(&time(b)));
-    for &bend in bends {
-        let next = keys.partition_point(|key| time(key) <= bend);
-        if next == 0 || next == keys.len() || time(&keys[next - 1]) == bend {
-            continue;
-        }
-        let (prev, following) = (&keys[next - 1], &keys[next]);
-        let t = (bend - time(prev)) / (time(following) - time(prev));
-        let key = lerp(prev, following, t);
-        keys.insert(next, key);
-    }
-}
-
-fn lerp_vector_keyframe(
-    prev: &frameever_project::MaskVectorKeyframe,
-    next: &frameever_project::MaskVectorKeyframe,
-    t: f64,
-) -> frameever_project::MaskVectorKeyframe {
-    frameever_project::MaskVectorKeyframe {
-        time: prev.time + (next.time - prev.time) * t,
-        x: prev.x + (next.x - prev.x) * t,
-        y: prev.y + (next.y - prev.y) * t,
-    }
 }
 
 pub fn set_clip_segment_timescale(
@@ -2813,26 +2405,6 @@ pub fn set_clip_segment_timescale(
         )
     };
 
-    for segment in &mut timeline.style_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.image_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.shape_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.zoom_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.scene_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
     let retimed = old_offsets[index]..=old_next_boundary;
     let bends: Vec<f64> = [old_offsets[index], absolute_start, old_next_boundary]
         .map(|bend| effective_to_output(&holds, bend))
@@ -2844,68 +2416,7 @@ pub fn set_clip_segment_timescale(
                 .filter(|&edge| retimed.contains(&effective(edge))),
         )
         .collect();
-    for segment in &mut timeline.mask_segments {
-        let old_start = segment.start;
-        let start_shift = shift(old_start);
-        segment.start += start_shift;
-        segment.end += shift(segment.end);
-        let keyframes = &mut segment.keyframes;
-        let relative_bends: Vec<f64> = bends.iter().map(|bend| bend - old_start).collect();
-        split_keyframes_at(
-            &mut keyframes.position,
-            &relative_bends,
-            |key| key.time,
-            lerp_vector_keyframe,
-        );
-        split_keyframes_at(
-            &mut keyframes.size,
-            &relative_bends,
-            |key| key.time,
-            lerp_vector_keyframe,
-        );
-        split_keyframes_at(
-            &mut keyframes.intensity,
-            &relative_bends,
-            |key| key.time,
-            |prev, next, t| frameever_project::MaskScalarKeyframe {
-                time: prev.time + (next.time - prev.time) * t,
-                value: prev.value + (next.value - prev.value) * t,
-            },
-        );
-        for time in keyframes
-            .position
-            .iter_mut()
-            .chain(&mut keyframes.size)
-            .map(|key| &mut key.time)
-            .chain(keyframes.intensity.iter_mut().map(|key| &mut key.time))
-        {
-            *time += shift(old_start + *time) - start_shift;
-        }
-    }
-    for segment in &mut timeline.text_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.audio_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.caption_segments {
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-    }
-    for segment in &mut timeline.keyboard_segments {
-        segment.remap_times(|time| time + shift(time));
-    }
-    for segment in &mut timeline.camera3d_segments {
-        let previous_duration = segment.end - segment.start;
-        segment.start += shift(segment.start);
-        segment.end += shift(segment.end);
-        let next_duration = segment.end - segment.start;
-        if previous_duration > 0.0 && (next_duration - previous_duration).abs() > f64::EPSILON {
-            scale_keyframe_times(&mut segment.tracks, next_duration / previous_duration);
-        }
-    }
+    ripple::retime_tracks(timeline, &|time| time + shift(time), &bends);
     true
 }
 
@@ -4960,8 +4471,11 @@ mod tests {
 
         let mask = &timeline.mask_segments[0];
         assert_eq!((mask.start, mask.end), (5.0, 7.0));
-        assert_eq!(mask.keyframes.position.len(), 1);
-        assert_eq!(mask.keyframes.position[0].time, 1.0);
+        let position = &mask.keyframes.position;
+        assert_eq!(position.len(), 2);
+        assert_eq!(position[0].time, 0.0);
+        assert!((position[0].x - (0.2 + 0.5 * 1.25 / 2.25)).abs() < 1e-9);
+        assert_eq!((position[1].time, position[1].x), (1.0, 0.7));
         assert_eq!(timeline.camera3d_segments.len(), 1);
         let camera = &timeline.camera3d_segments[0];
         assert_eq!((camera.start, camera.end), (6.0, 10.0));
@@ -5038,11 +4552,14 @@ mod tests {
             })
             .collect();
         let old_track = camera.tracks.tilt_x.clone();
-        let mut segments = vec![camera];
+        let mut timeline: TimelineConfiguration =
+            serde_json::from_value(serde_json::json!({ "segments": [], "zoomSegments": [] }))
+                .unwrap();
+        timeline.camera3d_segments = vec![camera];
 
-        ripple_delete_camera3d_track(&mut segments, 3.0, 6.0, 3.0);
+        ripple_delete_output_tracks(&mut timeline, 3.0, 6.0, 3.0);
 
-        let camera = &segments[0];
+        let camera = &timeline.camera3d_segments[0];
         assert_eq!((camera.start, camera.end), (0.0, 7.0));
         let track = &camera.tracks.tilt_x;
         assert_eq!(
@@ -5067,22 +4584,30 @@ mod tests {
 
     #[test]
     fn ripple_right_tails_start_at_the_mapped_cut_end() {
-        assert_eq!(
-            ripple_deleted_bounds(4.0, 8.0, 3.0, 6.0, 2.0),
-            Some((4.0, 6.0))
-        );
-        let mut audio = vec![default_audio_segment(
+        let mut audio = default_audio_segment(
             4.0,
             8.0,
             0,
             "content/audio/test.wav".into(),
             "Test".into(),
             Some(10.0),
-        )];
-        audio[0].trim_start = 1.0;
+        );
+        audio.trim_start = 1.0;
+        let mut timeline: TimelineConfiguration =
+            serde_json::from_value(serde_json::json!({ "segments": [], "zoomSegments": [] }))
+                .unwrap();
+        timeline.audio_segments = vec![audio];
+        timeline.style_segments = vec![frameever_project::StyleSegment {
+            start: 4.0,
+            end: 8.0,
+            ..Default::default()
+        }];
 
-        ripple_delete_audio_track(&mut audio, 3.0, 6.0, 2.0);
+        ripple_delete_output_tracks(&mut timeline, 3.0, 6.0, 2.0);
 
+        let style = &timeline.style_segments[0];
+        assert_eq!((style.start, style.end), (4.0, 6.0));
+        let audio = &timeline.audio_segments;
         assert_eq!((audio[0].start, audio[0].end), (4.0, 6.0));
         assert_eq!(audio[0].trim_start, 3.0);
     }
