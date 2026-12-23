@@ -165,11 +165,7 @@ pub fn apply_preset(
     config: &Value,
     current: &ProjectConfiguration,
 ) -> Option<ProjectConfiguration> {
-    let mut next: ProjectConfiguration = serde_json::from_value(config.clone()).ok()?;
-    if config.get("cursor").is_none() {
-        next.cursor = current.cursor.clone();
-    }
-    Some(current.with_preset(next))
+    current.with_saved_preset(config).ok()
 }
 
 #[cfg(test)]

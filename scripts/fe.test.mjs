@@ -169,6 +169,14 @@ test("a filtered root-workspace crate test runs that crate's library tests", () 
 			"--nocapture",
 		],
 	);
+	assert.deepEqual(crateTestArgs("frameever", ["automation"], {}), [
+		"test",
+		"-p",
+		"frameever",
+		"--bin",
+		"frameever",
+		"automation",
+	]);
 	assert.throws(() => crateTestArgs(true, [], {}), /--crate <package>/);
 });
 

@@ -50,16 +50,15 @@ fn entries(store: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-pub(crate) fn config(name: &str) -> Result<frameever_project::ProjectConfiguration, String> {
+pub(crate) fn config(name: &str) -> Result<Value, String> {
     let store = crate::automation::load_desktop_store_value().unwrap_or_default();
-    let config = entries(&store)
+    entries(&store)
         .iter()
         .find(|preset| preset.get("name").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| format!("Preset '{name}' not found. See `frameever presets list`"))?
         .get("config")
-        .ok_or("Preset has no config")?;
-    serde_json::from_value(config.clone())
-        .map_err(|error| format!("Failed to parse preset config: {error}"))
+        .cloned()
+        .ok_or_else(|| "Preset has no config".to_string())
 }
 
 pub fn list(format: OutputFormat) -> Result<(), String> {
@@ -83,7 +82,7 @@ pub fn list(format: OutputFormat) -> Result<(), String> {
 pub fn apply(project_path: &Path, name: &str, format: OutputFormat) -> Result<(), String> {
     let preset = config(name)?;
     let _project = crate::project::open_to_edit(project_path)?;
-    crate::automation::apply_project_preset(project_path, preset)?;
+    frameever_project::ProjectConfiguration::apply_saved_preset(project_path, &preset)?;
     match format {
         OutputFormat::Json => write_json(&serde_json::json!({ "ok": true })),
         OutputFormat::Text => {

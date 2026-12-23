@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use frameever_automation::{
-    AutomationExportCompression, AutomationHost, AutomationRecordingMode, AutomationsStore,
-    Capability, ClipboardSource, ExportDestination, ExportFormat, ExportProfile, Trigger,
-    TriggerContext,
+    AutomationHost, AutomationRecordingMode, AutomationsStore, Capability, ClipboardSource,
+    Trigger, TriggerContext, existing_recording,
 };
 use frameever_recording::screen_capture::ScreenCaptureTarget;
 use serde_json::Value;
@@ -52,124 +51,16 @@ impl AutomationHost for CliAutomationHost {
         ]
     }
 
+    fn exports_dir(&self) -> PathBuf {
+        frameever_utils::storage::Storage::from_environment().exports_dir()
+    }
+
     async fn copy_to_clipboard(
         &self,
         _ctx: &TriggerContext,
         _source: &ClipboardSource,
     ) -> Result<(), String> {
         Err("Clipboard is not available from the CLI".to_string())
-    }
-
-    async fn save_to_location(
-        &self,
-        ctx: &TriggerContext,
-        dir: &str,
-        filename_template: Option<&str>,
-    ) -> Result<(), String> {
-        let src = ctx
-            .image_path
-            .as_ref()
-            .or(ctx.output_path.as_ref())
-            .ok_or("No file path available for save")?;
-
-        let filename = match filename_template {
-            Some(tmpl) => frameever_automation::apply_filename_template(tmpl, ctx),
-            None => src
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "capture".to_string()),
-        };
-
-        let dst = PathBuf::from(dir).join(filename);
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir: {e}"))?;
-        }
-        if dst.exists()
-            && crate::file_identity::is_same_file(src, &dst)
-                .map_err(|e| format!("Failed to compare source and destination: {e}"))?
-        {
-            return Ok(());
-        }
-        std::fs::copy(src, &dst).map_err(|e| format!("Failed to copy file: {e}"))?;
-        tracing::info!(dst = %dst.display(), "automation: saved file");
-        Ok(())
-    }
-
-    async fn export(
-        &self,
-        ctx: &TriggerContext,
-        profile: &ExportProfile,
-        destination: &ExportDestination,
-    ) -> Result<(), String> {
-        let project_path = ctx
-            .project_path
-            .as_ref()
-            .ok_or("No project path available for export")?;
-        frameever_export::validate_output_path(project_path)?;
-        if is_video_file(project_path) {
-            return export_video_file(project_path, profile, destination);
-        }
-
-        let output_path = match destination {
-            ExportDestination::ProjectFolder => None,
-            ExportDestination::CustomPath { dir } => {
-                frameever_export::validate_output_path(std::path::Path::new(dir))?;
-                let ext = match profile.format {
-                    ExportFormat::Mp4 => "mp4",
-                    ExportFormat::Gif => "gif",
-                    ExportFormat::Mov => "mov",
-                };
-                let name = project_path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "export".to_string());
-                Some(PathBuf::from(dir).join(format!("{name}.{ext}")))
-            }
-        };
-
-        let mut builder = frameever_export::ExporterBase::builder(project_path.clone());
-        if let Some(ref out) = output_path {
-            builder = builder.with_output_path(out.clone());
-        }
-        let base = builder.build().await.map_err(|e| format!("{e}"))?;
-
-        let result = match profile.format {
-            ExportFormat::Mp4 => {
-                frameever_export::mp4::Mp4ExportSettings {
-                    codec: Default::default(),
-                    fps: profile.fps,
-                    resolution_base: profile.resolution_base,
-                    compression: map_compression(profile.compression),
-                    custom_bpp: None,
-                    force_ffmpeg_decoder: false,
-                    optimize_filesize: false,
-                }
-                .export(base, |_| true)
-                .await
-            }
-            ExportFormat::Gif => {
-                frameever_export::gif::GifExportSettings {
-                    fps: profile.fps,
-                    resolution_base: profile.resolution_base,
-                    quality: None,
-                }
-                .export(base, |_| true)
-                .await
-            }
-            ExportFormat::Mov => {
-                frameever_export::mov::MovExportSettings {
-                    fps: profile.fps,
-                    resolution_base: profile.resolution_base,
-                    cursor_only: false,
-                }
-                .export(base, |_| true)
-                .await
-            }
-        }
-        .map_err(|e| format!("Export failed: {e}"))?;
-
-        tracing::info!(output = %result.display(), "automation: export complete");
-        Ok(())
     }
 
     async fn reveal_in_file_manager(&self, ctx: &TriggerContext) -> Result<(), String> {
@@ -221,17 +112,12 @@ impl AutomationHost for CliAutomationHost {
     }
 
     async fn apply_preset(&self, ctx: &TriggerContext, name: &str) -> Result<(), String> {
-        let project_path = ctx
-            .project_path
-            .as_ref()
-            .ok_or("No project path for preset")?;
-
+        let recording = existing_recording(ctx, "No project path for preset")?;
         let config = crate::presets::config(name)?;
-        if is_video_file(project_path) {
+        if is_video_file(recording) {
             return Ok(());
         }
-
-        apply_project_preset(project_path, config)
+        frameever_project::ProjectConfiguration::apply_saved_preset(recording, &config)
     }
 
     async fn delete_local_files(&self, ctx: &TriggerContext) -> Result<(), String> {
@@ -250,35 +136,6 @@ fn is_video_file(path: &Path) -> bool {
     frameever_utils::instant_file::has_video_extension(path)
 }
 
-fn export_video_file(
-    video: &Path,
-    profile: &ExportProfile,
-    destination: &ExportDestination,
-) -> Result<(), String> {
-    if !video.is_file() {
-        return Err("The recording no longer exists".to_string());
-    }
-    if !matches!(profile.format, ExportFormat::Mp4) {
-        return Err("A plain video file can only be exported as MP4".to_string());
-    }
-    let ExportDestination::CustomPath { dir } = destination else {
-        return Ok(());
-    };
-    frameever_export::validate_output_path(Path::new(dir))?;
-    let folder = PathBuf::from(dir);
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Failed to create dir: {e}"))?;
-    let wanted = video
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "export.mp4".to_string());
-    let unused = frameever_utils::ensure_unique_filename(&wanted, &folder)
-        .map_err(|e| format!("Failed to choose a file name: {e}"))?;
-    let target = folder.join(unused);
-    std::fs::copy(video, &target).map_err(|e| format!("Failed to copy file: {e}"))?;
-    tracing::info!(output = %target.display(), "automation: export complete");
-    Ok(())
-}
-
 fn delete_video_file(video: &Path) -> Result<(), String> {
     let compressed = frameever_utils::instant_file::compressed_sibling(video);
     std::fs::remove_file(video).map_err(|e| format!("Failed to delete: {e}"))?;
@@ -286,25 +143,6 @@ fn delete_video_file(video: &Path) -> Result<(), String> {
         std::fs::remove_file(&compressed).map_err(|e| format!("Failed to delete: {e}"))?;
     }
     Ok(())
-}
-
-fn map_compression(
-    compression: Option<AutomationExportCompression>,
-) -> frameever_export::mp4::ExportCompression {
-    match compression {
-        Some(AutomationExportCompression::Maximum) => {
-            frameever_export::mp4::ExportCompression::Maximum
-        }
-        Some(AutomationExportCompression::Social) => {
-            frameever_export::mp4::ExportCompression::Social
-        }
-        Some(AutomationExportCompression::Web) | None => {
-            frameever_export::mp4::ExportCompression::Web
-        }
-        Some(AutomationExportCompression::Potato) => {
-            frameever_export::mp4::ExportCompression::Potato
-        }
-    }
 }
 
 pub(crate) fn open_path_or_url(target: &str) -> Result<(), String> {
@@ -410,12 +248,7 @@ fn recording_finished_context(
     mode: AutomationRecordingMode,
     store: &AutomationsStore,
 ) -> TriggerContext {
-    let mut ctx = TriggerContext::new()
-        .with_project_path(project_path.to_path_buf())
-        .with_recording_mode(mode);
-    if mode == AutomationRecordingMode::Instant && is_video_file(project_path) {
-        ctx = ctx.with_output_path(project_path.to_path_buf());
-    }
+    let mut ctx = TriggerContext::for_recording(project_path, mode);
 
     let needs_duration = mode == AutomationRecordingMode::Studio
         && store.rules.iter().any(|rule| {
@@ -479,21 +312,6 @@ pub fn list(format: crate::OutputFormat) -> Result<(), String> {
     }
 }
 
-pub(crate) fn apply_project_preset(
-    project_path: &Path,
-    preset: frameever_project::ProjectConfiguration,
-) -> Result<(), String> {
-    let current = match frameever_project::ProjectConfiguration::load(project_path) {
-        Ok(current) => current,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-        Err(error) => return Err(format!("Failed to load project config: {error}")),
-    };
-    current
-        .with_preset(preset)
-        .write(project_path)
-        .map_err(|error| format!("Failed to write project config: {error}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,13 +333,12 @@ mod tests {
             }))
             .unwrap();
         current.write(project.path()).unwrap();
-        let preset: frameever_project::ProjectConfiguration =
-            serde_json::from_value(serde_json::json!({
-                "captions": { "segments": [], "settings": { "enabled": true, "size": 40 } }
-            }))
-            .unwrap();
+        let preset = serde_json::json!({
+            "captions": { "segments": [], "settings": { "enabled": true, "size": 40 } }
+        });
 
-        apply_project_preset(project.path(), preset).unwrap();
+        frameever_project::ProjectConfiguration::apply_saved_preset(project.path(), &preset)
+            .unwrap();
 
         let saved = frameever_project::ProjectConfiguration::load(project.path()).unwrap();
         let captions = saved.captions.unwrap();
@@ -616,53 +433,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn save_to_location_keeps_a_screenshot_already_at_the_destination() {
-        for filename_template in [None, Some("capture.png"), Some("capture-link.png")] {
-            let temp = tempfile::tempdir().unwrap();
-            let source = temp.path().join("capture.png");
-            let contents = b"owned screenshot must survive";
-            std::fs::write(&source, contents).unwrap();
-            std::fs::hard_link(&source, temp.path().join("capture-link.png")).unwrap();
-            let ctx = TriggerContext::new().with_image_path(source.clone());
-
-            CliAutomationHost
-                .save_to_location(&ctx, temp.path().to_str().unwrap(), filename_template)
-                .await
-                .unwrap();
-
-            assert_eq!(std::fs::read(&source).unwrap(), contents);
-            assert_eq!(
-                std::fs::read(temp.path().join("capture-link.png")).unwrap(),
-                contents
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn save_to_location_copies_and_replaces_a_distinct_destination() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("capture.png");
-        let destination = temp.path().join("saved");
-        let ctx = TriggerContext::new()
-            .with_image_path(source.clone())
-            .with_window_title("Capture".to_string());
-
-        for contents in [b"original screenshot", b"updated screenshot!"] {
-            std::fs::write(&source, contents).unwrap();
-            CliAutomationHost
-                .save_to_location(&ctx, destination.to_str().unwrap(), Some("{window}.png"))
-                .await
-                .unwrap();
-
-            assert_eq!(std::fs::read(&source).unwrap(), contents);
-            assert_eq!(
-                std::fs::read(destination.join("Capture.png")).unwrap(),
-                contents
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn legacy_upload_cleanup_retains_media_after_settings_roundtrip() {
         for old_trigger in ["uploadCompleted", "instantRecordingFinished"] {
             let temp = tempfile::tempdir().unwrap();
@@ -700,64 +470,6 @@ mod tests {
         }
     }
 
-    fn mp4_profile(format: ExportFormat) -> ExportProfile {
-        ExportProfile {
-            format,
-            fps: 30,
-            resolution_base: frameever_project::XY { x: 1920, y: 1080 },
-            compression: None,
-            preset_name: None,
-        }
-    }
-
-    #[test]
-    fn an_instant_rule_gets_the_published_video_as_its_output_and_a_bundle_gets_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("Quick take.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store = AutomationsStore::default();
-
-        let loose = recording_finished_context(&video, AutomationRecordingMode::Instant, &store);
-        let bundle = recording_finished_context(
-            &dir.path().join("Old.ever"),
-            AutomationRecordingMode::Instant,
-            &store,
-        );
-
-        assert_eq!(loose.output_path.as_deref(), Some(video.as_path()));
-        assert_eq!(bundle.output_path, None);
-    }
-
-    #[test]
-    fn exporting_a_published_video_copies_it_and_keeps_every_earlier_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("Quick take.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let shared = dir.path().join("shared");
-        let destination = ExportDestination::CustomPath {
-            dir: shared.to_string_lossy().to_string(),
-        };
-        let mp4 = mp4_profile(ExportFormat::Mp4);
-
-        export_video_file(&video, &mp4, &destination).unwrap();
-        export_video_file(&video, &mp4, &destination).unwrap();
-        export_video_file(&video, &mp4, &ExportDestination::ProjectFolder).unwrap();
-
-        let mut copies: Vec<_> = std::fs::read_dir(&shared)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().to_string())
-            .collect();
-        copies.sort();
-        assert_eq!(copies.len(), 2, "{copies:?}");
-        assert_eq!(std::fs::read(&video).unwrap(), b"video");
-        let error =
-            export_video_file(&video, &mp4_profile(ExportFormat::Gif), &destination).unwrap_err();
-        assert!(error.contains("MP4"), "{error}");
-        std::fs::remove_file(&video).unwrap();
-        assert!(export_video_file(&video, &mp4, &destination).is_err());
-    }
-
     #[test]
     fn deleting_a_published_video_removes_it_with_its_compressed_copy() {
         let dir = tempfile::tempdir().unwrap();
@@ -772,5 +484,80 @@ mod tests {
 
         assert!(!video.exists() && !copy.exists());
         assert!(other.exists());
+    }
+
+    fn rule_store(actions: Vec<frameever_automation::Action>) -> AutomationsStore {
+        AutomationsStore {
+            version: 1,
+            rules: vec![frameever_automation::AutomationRule {
+                id: "rule".to_string(),
+                name: "Rule".to_string(),
+                enabled: true,
+                trigger: Trigger::InstantRecordingFinished,
+                match_mode: frameever_automation::MatchMode::All,
+                conditions: Vec::new(),
+                actions,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_recording_is_kept_when_the_action_before_delete_failed_or_is_missing() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(recordings_are_kept())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    async fn recordings_are_kept() {
+        use frameever_automation::{Action, ExportDestination, ExportFormat, ExportProfile};
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared").to_string_lossy().to_string();
+        let export = Action::Export {
+            profile: ExportProfile {
+                format: ExportFormat::Mov,
+                fps: 30,
+                resolution_base: frameever_project::XY { x: 1920, y: 1080 },
+                compression: None,
+                preset_name: None,
+            },
+            destination: ExportDestination::CustomPath {
+                dir: shared.clone(),
+            },
+        };
+        let save = Action::SaveToLocation {
+            dir: shared,
+            filename_template: None,
+        };
+        let video = dir.path().join("Quick take.mp4");
+        let project = dir.path().join("Studio.ever");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("recording-meta.json"), b"{}").unwrap();
+        for (recording, before) in [
+            (&video, Some(export)),
+            (&project, Some(save)),
+            (&video, None),
+            (&project, None),
+        ] {
+            std::fs::write(&video, b"video").unwrap();
+            let actions = before
+                .into_iter()
+                .chain([Action::DeleteLocalFiles])
+                .collect();
+            let ctx = TriggerContext::new().with_project_path(recording.clone());
+
+            run_trigger_with_store(&rule_store(actions), Trigger::InstantRecordingFinished, ctx)
+                .await;
+
+            assert!(recording.exists(), "{} was deleted", recording.display());
+        }
     }
 }

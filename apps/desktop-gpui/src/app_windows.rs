@@ -6812,7 +6812,7 @@ pub fn apply_preset_for_automation(
     cx: &mut App,
 ) -> Result<(), String> {
     let Some(handle) = editor_window_handle(project, cx) else {
-        return crate::automation::write_preset(project, config);
+        return frameever_project::ProjectConfiguration::apply_saved_preset(project, config);
     };
     handle
         .update(cx, |editor, window, cx| {

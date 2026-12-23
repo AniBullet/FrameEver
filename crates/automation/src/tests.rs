@@ -5,9 +5,6 @@ use std::sync::Mutex;
 struct MockHost {
     caps: Vec<Capability>,
     actions_run: Mutex<Vec<String>>,
-    export_result: Result<(), String>,
-    delete_guard: Option<fn(Option<PrecedingAction<'_>>) -> Result<(), String>>,
-    preceding_seen: Mutex<Vec<Option<(String, bool)>>>,
 }
 
 impl MockHost {
@@ -15,9 +12,6 @@ impl MockHost {
         Self {
             caps,
             actions_run: Mutex::new(Vec::new()),
-            export_result: Ok(()),
-            delete_guard: None,
-            preceding_seen: Mutex::new(Vec::new()),
         }
     }
 
@@ -35,6 +29,10 @@ impl AutomationHost for MockHost {
         &self.caps
     }
 
+    fn exports_dir(&self) -> PathBuf {
+        PathBuf::from("exports")
+    }
+
     async fn copy_to_clipboard(
         &self,
         _ctx: &TriggerContext,
@@ -42,26 +40,6 @@ impl AutomationHost for MockHost {
     ) -> Result<(), String> {
         self.record(&format!("copy_to_clipboard:{source:?}"));
         Ok(())
-    }
-
-    async fn save_to_location(
-        &self,
-        _ctx: &TriggerContext,
-        dir: &str,
-        tmpl: Option<&str>,
-    ) -> Result<(), String> {
-        self.record(&format!("save_to_location:{dir}:{tmpl:?}"));
-        Ok(())
-    }
-
-    async fn export(
-        &self,
-        _ctx: &TriggerContext,
-        _profile: &ExportProfile,
-        _dest: &ExportDestination,
-    ) -> Result<(), String> {
-        self.record("export");
-        self.export_result.clone()
     }
 
     async fn reveal_in_file_manager(&self, _ctx: &TriggerContext) -> Result<(), String> {
@@ -110,20 +88,6 @@ impl AutomationHost for MockHost {
     async fn delete_local_files(&self, _ctx: &TriggerContext) -> Result<(), String> {
         self.record("delete_local_files");
         Ok(())
-    }
-
-    async fn verify_before_delete(
-        &self,
-        _ctx: &TriggerContext,
-        preceding: Option<PrecedingAction<'_>>,
-    ) -> Result<(), String> {
-        self.preceding_seen.lock().unwrap().push(
-            preceding.map(|preceding| (format!("{:?}", preceding.action), preceding.succeeded)),
-        );
-        match self.delete_guard {
-            Some(guard) => guard(preceding),
-            None => Ok(()),
-        }
     }
 }
 
@@ -612,31 +576,15 @@ fn cli_capabilities() -> Vec<Capability> {
     ]
 }
 
-#[tokio::test]
-async fn standalone_deletion_still_runs() {
-    let host = MockHost::new(vec![Capability::DeleteLocalFiles]);
-    let mut rule = screenshot_copy_rule();
-    rule.actions = vec![Action::DeleteLocalFiles];
-    let store = AutomationsStore {
-        version: 1,
-        rules: vec![rule],
-    };
-    let results = run(
-        &host,
-        &store,
-        &Trigger::ScreenshotTaken,
-        &TriggerContext::new(),
-    )
-    .await;
-    assert!(results[0].action_results[0].success);
-    assert_eq!(host.actions_run(), vec!["delete_local_files"]);
-}
-
 // Both surfaces share the same engine + store, so they must match the same rules and run the same
 // actions in the same order — the only difference being that surface-specific actions (clipboard on the
 // CLI) are skipped, never silently reordered or dropped.
 #[tokio::test]
 async fn desktop_and_cli_parity_on_screenshot_rule() {
+    let root = tempfile::tempdir().unwrap();
+    let image = root.path().join("capture.png");
+    std::fs::write(&image, b"pixels").unwrap();
+    let shots = root.path().join("shots");
     let rule = AutomationRule {
         id: "parity".to_string(),
         name: "Auto-handle screenshot".to_string(),
@@ -648,7 +596,7 @@ async fn desktop_and_cli_parity_on_screenshot_rule() {
         }],
         actions: vec![
             Action::SaveToLocation {
-                dir: "/tmp/shots".to_string(),
+                dir: shots.to_string_lossy().into_owned(),
                 filename_template: None,
             },
             Action::CopyToClipboard {
@@ -668,7 +616,9 @@ async fn desktop_and_cli_parity_on_screenshot_rule() {
         version: 1,
         rules: vec![rule],
     };
-    let ctx = TriggerContext::new().with_capture_target(CaptureTargetKind::Window);
+    let ctx = TriggerContext::new()
+        .with_capture_target(CaptureTargetKind::Window)
+        .with_image_path(image);
 
     // Both surfaces evaluate to the same matched rule + ordered actions (engine is host-independent).
     let matched = evaluate(&store, &Trigger::ScreenshotTaken, &ctx);
@@ -681,7 +631,6 @@ async fn desktop_and_cli_parity_on_screenshot_rule() {
     assert_eq!(
         desktop.actions_run(),
         vec![
-            "save_to_location:/tmp/shots:None".to_string(),
             "copy_to_clipboard:Raw".to_string(),
             "run_command:true".to_string(),
         ]
@@ -694,13 +643,9 @@ async fn desktop_and_cli_parity_on_screenshot_rule() {
     assert!(cli_results[0].action_results[0].success);
     assert!(!cli_results[0].action_results[1].success);
     assert!(cli_results[0].action_results[2].success);
-    assert_eq!(
-        cli.actions_run(),
-        vec![
-            "save_to_location:/tmp/shots:None".to_string(),
-            "run_command:true".to_string(),
-        ]
-    );
+    assert_eq!(cli.actions_run(), vec!["run_command:true".to_string(),]);
+    assert!(shots.join("capture.png").is_file());
+    assert!(shots.join("capture_2.png").is_file());
 }
 
 #[tokio::test]
@@ -853,91 +798,79 @@ fn a_rule_holding_screenshot_mode_loads_as_studio() {
     );
 }
 
-fn export_then_delete_store() -> AutomationsStore {
-    let mut store = AutomationsStore {
-        version: 1,
-        rules: vec![studio_export_rule()],
+const EVERY_CAPABILITY_SET: [fn() -> Vec<Capability>; 2] = [desktop_capabilities, cli_capabilities];
+
+async fn deletes_after(ctx: &TriggerContext, before: Option<Action>) -> Vec<bool> {
+    let mut deleted = Vec::new();
+    for capabilities in EVERY_CAPABILITY_SET {
+        let mut rule = studio_export_rule();
+        rule.conditions.clear();
+        rule.actions = before
+            .clone()
+            .into_iter()
+            .chain([Action::DeleteLocalFiles])
+            .collect();
+        let store = AutomationsStore {
+            version: 1,
+            rules: vec![rule],
+        };
+        let host = MockHost::new(capabilities());
+        let results = run(&host, &store, &Trigger::StudioRecordingFinished, ctx).await;
+        let ran = host
+            .actions_run()
+            .contains(&"delete_local_files".to_string());
+        let reported = results[0].action_results.last().unwrap();
+        assert_eq!(reported.success, ran);
+        assert_eq!(reported.error.is_none(), ran);
+        deleted.push(ran);
+    }
+    deleted
+}
+
+#[tokio::test]
+async fn both_programs_delete_a_recording_only_after_a_checked_copy_of_it() {
+    let root = tempfile::tempdir().unwrap();
+    let video = root.path().join("Quick take.mp4");
+    std::fs::write(&video, b"recorded").unwrap();
+    let save = |dir: &std::path::Path| Action::SaveToLocation {
+        dir: dir.to_string_lossy().into_owned(),
+        filename_template: None,
     };
-    store.rules[0].conditions.clear();
-    store.rules[0].actions.push(Action::DeleteLocalFiles);
-    store
-}
+    let published = TriggerContext::for_recording(&video, AutomationRecordingMode::Instant);
+    let project = root.path().join("Studio.ever");
+    std::fs::create_dir(&project).unwrap();
+    let studio = TriggerContext::for_recording(&project, AutomationRecordingMode::Studio);
+    let shared = root.path().join("shared");
 
-fn require_successful_export(preceding: Option<PrecedingAction<'_>>) -> Result<(), String> {
-    match preceding {
-        Some(PrecedingAction {
-            action: Action::Export { .. },
-            succeeded: true,
-        }) => Ok(()),
-        _ => Err("refused".to_string()),
-    }
-}
-
-#[tokio::test]
-async fn delete_guard_sees_the_action_right_before_it_and_its_outcome() {
-    for export_succeeds in [true, false] {
-        let mut host = MockHost::new(desktop_capabilities());
-        if !export_succeeds {
-            host.export_result = Err("encoder failed".to_string());
-        }
-        let result = run(
-            &host,
-            &export_then_delete_store(),
-            &Trigger::StudioRecordingFinished,
-            &TriggerContext::new(),
-        )
-        .await;
-        let seen = host.preceding_seen.lock().unwrap().clone();
-        assert_eq!(seen.len(), 1);
-        let (action, succeeded) = seen[0].clone().unwrap();
-        assert!(action.starts_with("Export"), "{action}");
-        assert_eq!(succeeded, export_succeeds);
-        assert_eq!(result[0].action_results[0].success, export_succeeds);
-    }
-}
-
-#[tokio::test]
-async fn delete_guard_refusal_keeps_files_and_reports_the_reason() {
-    let mut host = MockHost::new(desktop_capabilities());
-    host.export_result = Err("encoder failed".to_string());
-    host.delete_guard = Some(require_successful_export);
-    let result = run(
-        &host,
-        &export_then_delete_store(),
-        &Trigger::StudioRecordingFinished,
-        &TriggerContext::new(),
-    )
-    .await;
-    assert_eq!(host.actions_run(), vec!["export"]);
-    let delete = &result[0].action_results[1];
-    assert!(!delete.success);
-    assert_eq!(delete.error.as_deref(), Some("refused"));
-
-    let mut host = MockHost::new(desktop_capabilities());
-    host.delete_guard = Some(require_successful_export);
-    let mut store = export_then_delete_store();
-    store.rules[0].actions.remove(0);
-    let result = run(
-        &host,
-        &store,
-        &Trigger::StudioRecordingFinished,
-        &TriggerContext::new(),
-    )
-    .await;
-    assert!(host.actions_run().is_empty());
-    assert_eq!(*host.preceding_seen.lock().unwrap(), vec![None]);
-    assert!(!result[0].action_results[0].success);
-
-    let mut host = MockHost::new(desktop_capabilities());
-    host.delete_guard = Some(require_successful_export);
-    run(
-        &host,
-        &export_then_delete_store(),
-        &Trigger::StudioRecordingFinished,
-        &TriggerContext::new(),
-    )
-    .await;
-    assert_eq!(host.actions_run(), vec!["export", "delete_local_files"]);
+    assert_eq!(
+        deletes_after(&published, Some(save(&shared))).await,
+        [true, true]
+    );
+    assert_eq!(
+        std::fs::read(shared.join("Quick take_2.mp4")).unwrap(),
+        b"recorded"
+    );
+    assert_eq!(
+        deletes_after(&published, Some(save(root.path()))).await,
+        [false, false]
+    );
+    assert_eq!(
+        deletes_after(&studio, Some(save(&shared))).await,
+        [false, false]
+    );
+    let relative = Action::SaveToLocation {
+        dir: "relative".to_string(),
+        filename_template: None,
+    };
+    assert_eq!(
+        deletes_after(&published, Some(relative)).await,
+        [false, false]
+    );
+    assert_eq!(
+        deletes_after(&published, Some(Action::SkipEditor)).await,
+        [false, false]
+    );
+    assert_eq!(deletes_after(&published, None).await, [false, false]);
 }
 
 #[test]

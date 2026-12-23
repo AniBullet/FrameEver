@@ -3424,6 +3424,30 @@ impl ProjectConfiguration {
         config
     }
 
+    pub fn with_saved_preset(&self, preset: &serde_json::Value) -> serde_json::Result<Self> {
+        let mut next: Self = serde_json::from_value(preset.clone())?;
+        if preset.get("cursor").is_none() {
+            next.cursor = self.cursor.clone();
+        }
+        Ok(self.with_preset(next))
+    }
+
+    pub fn apply_saved_preset(
+        project_path: &Path,
+        preset: &serde_json::Value,
+    ) -> Result<(), String> {
+        let current = match Self::load(project_path) {
+            Ok(current) => current,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(format!("Failed to load project config: {error}")),
+        };
+        current
+            .with_saved_preset(preset)
+            .map_err(|error| format!("The preset could not be read: {error}"))?
+            .write(project_path)
+            .map_err(|error| format!("Failed to write project config: {error}"))
+    }
+
     pub fn with_preset(&self, mut preset: Self) -> Self {
         let settings = preset.captions.take().map(|captions| captions.settings);
         preset.captions = match (self.captions.clone(), settings) {
@@ -3905,6 +3929,24 @@ fn keep_unreadable_config(config_path: &Path, contents: &[u8]) {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn a_saved_preset_without_a_cursor_keeps_the_cursor_of_the_project() {
+        let project = tempfile::tempdir().unwrap();
+        let mut current = ProjectConfiguration::default();
+        current.cursor.size = 173;
+        current.write(project.path()).unwrap();
+
+        ProjectConfiguration::apply_saved_preset(
+            project.path(),
+            &serde_json::json!({ "aspectRatio": "square" }),
+        )
+        .unwrap();
+
+        let saved = ProjectConfiguration::load(project.path()).unwrap();
+        assert_eq!(saved.cursor.size, 173);
+        assert!(matches!(saved.aspect_ratio, Some(AspectRatio::Square)));
+    }
 
     #[test]
     fn older_captions_keep_their_classic_look_and_new_ones_start_soft() {

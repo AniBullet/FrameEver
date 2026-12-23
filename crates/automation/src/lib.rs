@@ -1,10 +1,12 @@
+mod files;
 mod support;
 mod types;
 
+pub use files::{action_name, can_delete, existing_recording};
 pub use support::*;
 pub use types::*;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 #[derive(Debug)]
@@ -28,6 +30,19 @@ impl TriggerContext {
             recording_mode: None,
             duration_secs: None,
             window_title: None,
+        }
+    }
+
+    pub fn for_recording(recording: &Path, mode: AutomationRecordingMode) -> Self {
+        let ctx = Self::new()
+            .with_project_path(recording.to_path_buf())
+            .with_recording_mode(mode);
+        if mode == AutomationRecordingMode::Instant
+            && frameever_utils::instant_file::has_video_extension(recording)
+        {
+            ctx.with_output_path(recording.to_path_buf())
+        } else {
+            ctx
         }
     }
 
@@ -153,24 +168,12 @@ fn evaluate_condition(condition: &Condition, ctx: &TriggerContext) -> bool {
 pub trait AutomationHost: Send + Sync {
     fn capabilities(&self) -> &[Capability];
 
+    fn exports_dir(&self) -> PathBuf;
+
     fn copy_to_clipboard(
         &self,
         ctx: &TriggerContext,
         source: &ClipboardSource,
-    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
-
-    fn save_to_location(
-        &self,
-        ctx: &TriggerContext,
-        dir: &str,
-        filename_template: Option<&str>,
-    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
-
-    fn export(
-        &self,
-        ctx: &TriggerContext,
-        profile: &ExportProfile,
-        destination: &ExportDestination,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
 
     fn reveal_in_file_manager(
@@ -220,20 +223,6 @@ pub trait AutomationHost: Send + Sync {
         &self,
         ctx: &TriggerContext,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
-
-    fn verify_before_delete(
-        &self,
-        _ctx: &TriggerContext,
-        _preceding: Option<PrecedingAction<'_>>,
-    ) -> impl std::future::Future<Output = Result<(), String>> + Send {
-        std::future::ready(Ok(()))
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct PrecedingAction<'a> {
-    pub action: &'a Action,
-    pub succeeded: bool,
 }
 
 pub struct RunResult {
@@ -273,7 +262,8 @@ pub async fn run<H: AutomationHost>(
 
     for (rule_id, actions) in matched {
         info!(rule_id = %rule_id, trigger = ?trigger, "Running automation rule");
-        let mut action_results = Vec::new();
+        let mut action_results: Vec<ActionResult> = Vec::new();
+        let mut files = files::RecordingFiles::new(ctx);
         for action in &actions {
             if let Some(cap) = action.required_capability()
                 && !caps.contains(&cap)
@@ -292,21 +282,7 @@ pub async fn run<H: AutomationHost>(
                 continue;
             }
 
-            let result = if matches!(action, Action::DeleteLocalFiles) {
-                let preceding =
-                    action_results
-                        .last()
-                        .map(|previous: &ActionResult| PrecedingAction {
-                            action: &previous.action,
-                            succeeded: previous.success,
-                        });
-                match host.verify_before_delete(ctx, preceding).await {
-                    Ok(()) => execute_action(host, action, ctx).await,
-                    Err(error) => Err(error),
-                }
-            } else {
-                execute_action(host, action, ctx).await
-            };
+            let result = execute_action(host, action, ctx, &mut files, action_results.last()).await;
             let (success, error) = match result {
                 Ok(()) => (true, None),
                 Err(e) => {
@@ -339,20 +315,23 @@ async fn execute_action<H: AutomationHost>(
     host: &H,
     action: &Action,
     ctx: &TriggerContext,
+    files: &mut files::RecordingFiles<'_>,
+    preceding: Option<&ActionResult>,
 ) -> Result<(), String> {
     match action {
         Action::CopyToClipboard { source } => host.copy_to_clipboard(ctx, source).await,
         Action::SaveToLocation {
             dir,
             filename_template,
-        } => {
-            host.save_to_location(ctx, dir, filename_template.as_deref())
-                .await
-        }
+        } => files.save(dir, filename_template.as_deref()).await,
         Action::Export {
             profile,
             destination,
-        } => host.export(ctx, profile, destination).await,
+        } => {
+            files
+                .export(profile, destination, &host.exports_dir())
+                .await
+        }
         Action::RevealInFileManager => host.reveal_in_file_manager(ctx).await,
         Action::OpenFile => host.open_file(ctx).await,
         Action::RunCommand {
@@ -373,7 +352,10 @@ async fn execute_action<H: AutomationHost>(
         Action::OpenEditor => host.open_editor(ctx).await,
         Action::SkipEditor => Ok(()),
         Action::ApplyPreset { name } => host.apply_preset(ctx, name).await,
-        Action::DeleteLocalFiles => host.delete_local_files(ctx).await,
+        Action::DeleteLocalFiles => {
+            files.check_delete(preceding)?;
+            host.delete_local_files(ctx).await
+        }
     }
 }
 

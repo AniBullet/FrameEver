@@ -855,7 +855,7 @@ export function crateTestArgs(crate, filter, { ignored, optimized }) {
 			: []),
 		"-p",
 		crate,
-		"--lib",
+		...(crate === "frameever" ? ["--bin", "frameever"] : ["--lib"]),
 		...filter,
 		...(ignored ? ["--", "--ignored", "--nocapture"] : []),
 	];
@@ -925,10 +925,14 @@ function test({ flags, positional }) {
 			{ env: withFfmpeg() },
 		);
 		run("cargo", ["test", "-p", "frameever-utils", "--lib"]);
+		run("cargo", ["test", "-p", "frameever-project", "--lib"]);
 		run("cargo", ["test", "-p", "frameever-converter"]);
 		run("cargo", ["test", "-p", CONVERTER_APP], { cwd: gpuiDir });
 		if (isWindows)
 			run("cargo", ["test", "-p", INSTALLER_APP], { cwd: gpuiDir });
+		run("cargo", ["test", "-p", "frameever-automation", "--lib"], {
+			env: withFfmpeg(),
+		});
 		run("cargo", ["test", "-p", "frameever-export", "--lib"], {
 			env: withFfmpeg(),
 		});
@@ -957,6 +961,7 @@ function test({ flags, positional }) {
 
 const ROOT_CRATES = [
 	"frameever",
+	"frameever-automation",
 	"frameever-export",
 	"frameever-enc-ffmpeg",
 	"frameever-utils",

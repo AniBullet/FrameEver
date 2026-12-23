@@ -2722,7 +2722,10 @@ name = "frameever-automation"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "ffmpeg-next",
+ "frameever-export",
  "frameever-project",
+ "frameever-utils",
  "serde",
  "serde_json",
  "specta",
@@ -2730,6 +2733,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
  "workspace-hack",
 ]
 
