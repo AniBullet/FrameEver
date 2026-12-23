@@ -335,6 +335,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                     .await
             } else {
                 let frame_accounting = screen_capture.frame_accounting();
+                let smooth = screen_capture.plan().smooth_encoding;
                 let zero_copy_device = screen_capture.d3d_device.clone();
                 OutputPipeline::builder(fragments_dir)
                     .with_video::<screen_capture::VideoSource>(screen_capture)
@@ -355,7 +356,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                         offload_segment_bookkeeping: true,
                         frame_accounting: Some(frame_accounting),
                         zero_copy_device: Some(zero_copy_device),
-                        smooth: crate::capture_engine::smooth(),
+                        smooth,
                     })
                     .await
             }
@@ -393,6 +394,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
         segment_tx: Option<std::sync::mpsc::Sender<SegmentCompletedEvent>>,
         overlays: FrameOverlays,
     ) -> anyhow::Result<OutputPipeline> {
+        let smooth = screen_capture.plan().smooth_encoding;
         let zero_copy_device = screen_capture.d3d_device.clone();
         OutputPipeline::builder(segments_dir)
             .with_video::<screen_capture::VideoSource>(screen_capture)
@@ -413,7 +415,7 @@ impl MakeCapturePipeline for screen_capture::Direct3DCapture {
                 offload_segment_bookkeeping: false,
                 frame_accounting: None,
                 zero_copy_device: Some(zero_copy_device),
-                smooth: crate::capture_engine::smooth(),
+                smooth,
             })
             .await
     }
@@ -622,8 +624,9 @@ mod display_notch_tests {
 }
 
 #[cfg(windows)]
-pub fn create_d3d_device()
--> windows::core::Result<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+pub fn create_d3d_device(
+    engine: crate::capture_engine::CaptureEngine,
+) -> windows::core::Result<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
     use windows::Win32::Graphics::{
         Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN},
         Direct3D11::{D3D11_CREATE_DEVICE_FLAG, ID3D11Device},
@@ -651,7 +654,7 @@ pub fn create_d3d_device()
             );
         } else {
             let device = device.unwrap();
-            crate::gpu_priority::raise(&device);
+            crate::gpu_priority::raise_for(engine, &device);
             return Ok(device);
         }
     }
@@ -719,6 +722,6 @@ pub fn create_d3d_device()
     }
 
     let device = device.unwrap();
-    crate::gpu_priority::raise(&device);
+    crate::gpu_priority::raise_for(engine, &device);
     Ok(device)
 }

@@ -31,10 +31,6 @@ pub fn priority_class(hardware_scheduling: bool) -> D3DKMT_SCHEDULINGPRIORITYCLA
 
 pub const MAXIMUM_FRAME_LATENCY: u32 = 16;
 
-pub fn raise(device: &ID3D11Device) {
-    raise_for(crate::capture_engine::current(), device);
-}
-
 pub fn raise_for(engine: crate::capture_engine::CaptureEngine, device: &ID3D11Device) {
     if engine == crate::capture_engine::CaptureEngine::Classic {
         return;
@@ -108,10 +104,18 @@ mod tests {
 
     #[test]
     fn a_raised_device_queues_sixteen_frames_like_obs_so_a_saturated_gpu_does_not_block_each_frame()
-     {
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let latency =
-            unsafe { device.cast::<IDXGIDevice1>().unwrap().GetMaximumFrameLatency() }.unwrap();
+    {
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
+        let latency = unsafe {
+            device
+                .cast::<IDXGIDevice1>()
+                .unwrap()
+                .GetMaximumFrameLatency()
+        }
+        .unwrap();
         assert_eq!(latency, MAXIMUM_FRAME_LATENCY);
     }
 
@@ -138,8 +142,13 @@ mod tests {
         .unwrap();
         let device = device.unwrap();
         raise_for(crate::capture_engine::CaptureEngine::Classic, &device);
-        let latency =
-            unsafe { device.cast::<IDXGIDevice1>().unwrap().GetMaximumFrameLatency() }.unwrap();
+        let latency = unsafe {
+            device
+                .cast::<IDXGIDevice1>()
+                .unwrap()
+                .GetMaximumFrameLatency()
+        }
+        .unwrap();
         assert_ne!(latency, MAXIMUM_FRAME_LATENCY);
     }
 
@@ -154,7 +163,10 @@ mod tests {
 
     #[test]
     fn raising_the_capture_device_keeps_it_usable() {
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let context = unsafe { device.GetImmediateContext() }.unwrap();
         unsafe { context.Flush() };
     }

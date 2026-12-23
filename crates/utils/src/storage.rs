@@ -185,18 +185,23 @@ pub fn settings_file() -> PathBuf {
 }
 
 pub const RECORD_INPUT_KEY: &str = "captureKeyboardEvents";
+const CLASSIC_CAPTURE_KEY: &str = "classicCapture";
 
 pub fn records_input(settings_file: &Path) -> bool {
-    std::fs::read(settings_file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|document| {
-            document
-                .get("general_settings")?
-                .get(RECORD_INPUT_KEY)?
-                .as_bool()
-        })
-        .unwrap_or(true)
+    general_switch(settings_file, RECORD_INPUT_KEY).unwrap_or(true)
+}
+
+pub fn classic_capture(settings_file: &Path) -> bool {
+    general_switch(settings_file, CLASSIC_CAPTURE_KEY).unwrap_or(false)
+}
+
+fn general_switch(settings_file: &Path, key: &str) -> Option<bool> {
+    let bytes = std::fs::read(settings_file).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("general_settings")?
+        .get(key)?
+        .as_bool()
 }
 
 pub fn storage_override() -> Option<PathBuf> {

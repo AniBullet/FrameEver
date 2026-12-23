@@ -551,7 +551,10 @@ mod tests {
 
         ffmpeg::init().unwrap();
         let (width, height) = (320, 240);
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let encoder_preferences = crate::capture_pipeline::EncoderPreferences::new();
         encoder_preferences.force_software_only();
         let dir = tempfile::tempdir().unwrap();
@@ -747,6 +750,7 @@ pub struct WindowsCameraMuxerConfig {
     pub fragmented: bool,
     pub frag_duration_us: i64,
     pub encoder_preferences: crate::capture_pipeline::EncoderPreferences,
+    pub capture_engine: crate::capture_engine::CaptureEngine,
     pub expected_pixel_format: Option<ffmpeg::format::Pixel>,
 }
 
@@ -757,6 +761,7 @@ impl Default for WindowsCameraMuxerConfig {
             fragmented: false,
             frag_duration_us: 2_000_000,
             encoder_preferences: crate::capture_pipeline::EncoderPreferences::new(),
+            capture_engine: Default::default(),
             expected_pixel_format: None,
         }
     }
@@ -842,11 +847,12 @@ impl Muxer for WindowsCameraMuxer {
             let output = output.clone();
             let pause_flag = pause_flag.clone();
             let encoder_preferences = config.encoder_preferences;
+            let capture_engine = config.capture_engine;
 
             tasks.spawn_thread("windows-camera-encoder", move || {
                 frameever_mediafoundation_utils::thread_init();
 
-                let d3d_device = match crate::capture_pipeline::create_d3d_device() {
+                let d3d_device = match crate::capture_pipeline::create_d3d_device(capture_engine) {
                     Ok(device) => device,
                     Err(e) => {
                         let _ = ready_tx.send(Err(anyhow!("Failed to create D3D device: {e}")));

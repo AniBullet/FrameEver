@@ -2,6 +2,8 @@ pub mod benchmark;
 pub mod camera_placement;
 pub mod capture_engine;
 mod capture_pipeline;
+#[cfg(windows)]
+mod capture_plan;
 pub mod click_highlight;
 pub mod cursor;
 pub mod defaults;
@@ -12,10 +14,10 @@ pub mod frame_overlays;
 pub mod gamepad;
 #[cfg(windows)]
 mod gpu_priority;
-#[cfg(windows)]
-pub mod keep_composing;
 pub mod input_reader;
 pub mod instant_recording;
+#[cfg(windows)]
+pub mod keep_composing;
 pub mod live_input_display;
 pub mod memory_profiling;
 pub mod mouse_hub;
@@ -98,6 +100,7 @@ pub fn window_only_target(
 #[derive(Clone)]
 pub struct RecordingBaseInputs {
     pub capture_target: ScreenCaptureTarget,
+    pub capture_engine: capture_engine::CaptureEngine,
     pub window_only: bool,
     pub capture_system_audio: bool,
     pub mic_feed: Option<Arc<MicrophoneFeedLock>>,

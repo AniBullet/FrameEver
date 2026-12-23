@@ -1586,9 +1586,10 @@ async fn start_recording(
         tracing::warn!(%error, "Could not mark the Instant recording for publishing");
     }
 
+    let defaults = app_defaults(&frameever_utils::storage::settings_file());
     match mode {
         RecordMode::Studio => {
-            let builder = studio_defaults(&frameever_utils::storage::settings_file())
+            let builder = defaults
                 .apply_to_studio_builder(studio_builder, params.fps)
                 .with_video_bitrate(params.video_bitrate.map(video_bitrate_bps))
                 .with_video_encoder(params.video_encoder.into());
@@ -1608,9 +1609,8 @@ async fn start_recording(
             let project_lock = project_lock
                 .ok_or_else(|| "Instant recording project ownership is unavailable".to_string())?;
             let mut builder = instant_builder;
-            builder = builder.with_max_output_size(
-                frameever_recording::RecordingDefaults::default().instant_mode_max_resolution,
-            );
+            builder = builder.with_max_output_size(defaults.instant_mode_max_resolution);
+            builder = builder.with_capture_engine(defaults.capture_engine);
             if let Some(fps) = params.fps {
                 builder = builder.with_max_fps(fps);
             }
@@ -2255,9 +2255,12 @@ fn emit_record_event(format: OutputFormat, event: &RecordEvent<'_>) -> Result<()
     }
 }
 
-fn studio_defaults(settings_file: &Path) -> frameever_recording::RecordingDefaults {
+fn app_defaults(settings_file: &Path) -> frameever_recording::RecordingDefaults {
     frameever_recording::RecordingDefaults {
         capture_keyboard_events: frameever_utils::storage::records_input(settings_file),
+        capture_engine: frameever_recording::capture_engine::CaptureEngine::from_classic_setting(
+            frameever_utils::storage::classic_capture(settings_file),
+        ),
         ..Default::default()
     }
 }
@@ -2728,7 +2731,7 @@ mod tests {
     fn a_studio_recording_follows_the_apps_record_input_switch() {
         let directory = tempfile::tempdir().unwrap();
         let settings = directory.path().join("store");
-        assert!(studio_defaults(&settings).capture_keyboard_events);
+        assert!(app_defaults(&settings).capture_keyboard_events);
 
         std::fs::write(
             &settings,
@@ -2736,7 +2739,7 @@ mod tests {
         )
         .unwrap();
 
-        let defaults = studio_defaults(&settings);
+        let defaults = app_defaults(&settings);
         assert!(!defaults.capture_keyboard_events);
         assert_eq!(
             frameever_recording::RecordingDefaults {
@@ -2745,6 +2748,28 @@ mod tests {
             },
             frameever_recording::RecordingDefaults::default()
         );
+    }
+
+    #[test]
+    fn a_recording_uses_the_capture_engine_chosen_in_the_app() {
+        use frameever_recording::capture_engine::CaptureEngine;
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("store");
+        assert_eq!(
+            app_defaults(&settings).capture_engine,
+            CaptureEngine::Smooth
+        );
+        for (classic, engine) in [
+            (true, CaptureEngine::Classic),
+            (false, CaptureEngine::Smooth),
+        ] {
+            std::fs::write(
+                &settings,
+                format!(r#"{{"general_settings":{{"classicCapture":{classic}}}}}"#),
+            )
+            .unwrap();
+            assert_eq!(app_defaults(&settings).capture_engine, engine);
+        }
     }
 
     #[test]

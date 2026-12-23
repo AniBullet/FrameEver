@@ -38,6 +38,8 @@ mod win_camera_conform;
 pub use win_camera_conform::*;
 
 #[cfg(windows)]
+mod screen_encode_session;
+#[cfg(windows)]
 mod win_fragmented_m4s;
 #[cfg(windows)]
 pub use win_fragmented_m4s::*;

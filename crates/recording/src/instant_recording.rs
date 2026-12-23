@@ -593,6 +593,7 @@ impl Actor {
 }
 
 pub struct ActorBuilder {
+    capture_engine: crate::capture_engine::CaptureEngine,
     output_path: PathBuf,
     capture_target: ScreenCaptureTarget,
     system_audio: bool,
@@ -619,6 +620,7 @@ impl ActorBuilder {
             max_output_size: None,
             max_fps: crate::defaults::DEFAULT_INSTANT_MODE_FPS,
             window_only: false,
+            capture_engine: Default::default(),
             click_highlight: false,
             input_display: None,
             #[cfg(target_os = "macos")]
@@ -636,6 +638,14 @@ impl ActorBuilder {
 
     pub fn with_system_audio(mut self, system_audio: bool) -> Self {
         self.system_audio = system_audio;
+        self
+    }
+
+    pub fn with_capture_engine(
+        mut self,
+        capture_engine: crate::capture_engine::CaptureEngine,
+    ) -> Self {
+        self.capture_engine = capture_engine;
         self
     }
 
@@ -692,6 +702,7 @@ impl ActorBuilder {
             RecordingBaseInputs {
                 capture_target: self.capture_target,
                 window_only: self.window_only,
+                capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
                 camera_feed: self.camera_feed,
@@ -871,6 +882,7 @@ async fn build_instant_recording_actor(
                 .build::<output_pipeline::WindowsCameraMuxer>(
                     output_pipeline::WindowsCameraMuxerConfig {
                         encoder_preferences: crate::capture_pipeline::EncoderPreferences::default(),
+                        capture_engine: inputs.capture_engine,
                         ..Default::default()
                     },
                 )
@@ -892,7 +904,7 @@ async fn build_instant_recording_actor(
         }
         _ => {
             #[cfg(windows)]
-            let d3d_device = crate::capture_pipeline::create_d3d_device()?;
+            let d3d_device = crate::capture_pipeline::create_d3d_device(inputs.capture_engine)?;
 
             let (display, crop_bounds) = target_to_display_and_crop(&inputs.capture_target)
                 .context("target_display_crop")?;
@@ -945,6 +957,8 @@ async fn build_instant_recording_actor(
                 ),
                 #[cfg(windows)]
                 d3d_device,
+                #[cfg(windows)]
+                inputs.capture_engine,
                 #[cfg(target_os = "macos")]
                 inputs
                     .shareable_content

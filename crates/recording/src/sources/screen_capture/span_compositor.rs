@@ -235,7 +235,8 @@ mod tests {
     use std::time::Instant;
 
     fn device() -> ID3D11Device {
-        crate::capture_pipeline::create_d3d_device().expect("a D3D11 device")
+        crate::capture_pipeline::create_d3d_device(crate::capture_engine::CaptureEngine::Smooth)
+            .expect("a D3D11 device")
     }
 
     fn solid(device: &ID3D11Device, width: u32, height: u32, rgba: [u8; 4]) -> ID3D11Texture2D {

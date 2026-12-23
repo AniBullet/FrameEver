@@ -2138,6 +2138,7 @@ impl Actor {
 }
 
 pub struct ActorBuilder {
+    capture_engine: crate::capture_engine::CaptureEngine,
     output_path: PathBuf,
     capture_target: screen_capture::ScreenCaptureTarget,
     system_audio: bool,
@@ -2161,6 +2162,7 @@ pub struct ActorBuilder {
 impl ActorBuilder {
     pub fn new(output: PathBuf, capture_target: screen_capture::ScreenCaptureTarget) -> Self {
         Self {
+            capture_engine: Default::default(),
             output_path: output,
             capture_target,
             system_audio: false,
@@ -2184,6 +2186,14 @@ impl ActorBuilder {
 
     pub fn with_system_audio(mut self, system_audio: bool) -> Self {
         self.system_audio = system_audio;
+        self
+    }
+
+    pub fn with_capture_engine(
+        mut self,
+        capture_engine: crate::capture_engine::CaptureEngine,
+    ) -> Self {
+        self.capture_engine = capture_engine;
         self
     }
 
@@ -2281,6 +2291,7 @@ impl ActorBuilder {
             RecordingBaseInputs {
                 capture_target: self.capture_target,
                 window_only: self.window_only,
+                capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
                 camera_feed: if audio_only { None } else { self.camera_feed },
@@ -3345,7 +3356,7 @@ async fn create_segment_pipeline(
     #[cfg(windows)] screen_frames: &screen_capture::frame_accounting::ScreenFrameLedger,
 ) -> anyhow::Result<Pipeline> {
     #[cfg(windows)]
-    let d3d_device = crate::capture_pipeline::create_d3d_device()
+    let d3d_device = crate::capture_pipeline::create_d3d_device(base_inputs.capture_engine)
         .context("D3D11 device creation failed - this may happen in VMs, RDP sessions, or systems without GPU drivers")?;
 
     let dir = ensure_dir(&segments_dir.join(format!("segment-{index}")))?;
@@ -3424,6 +3435,7 @@ async fn create_segment_pipeline(
             .with_start_gate(start_gate.clone())
             .build::<WindowsCameraMuxer>(WindowsCameraMuxerConfig {
                 encoder_preferences: encoder_preferences.clone(),
+                capture_engine: base_inputs.capture_engine,
                 ..Default::default()
             })
             .instrument(error_span!("screen-out"))
@@ -3453,6 +3465,8 @@ async fn create_segment_pipeline(
             crate::window_only_target(&capture_target, base_inputs.window_only),
             #[cfg(windows)]
             d3d_device,
+            #[cfg(windows)]
+            base_inputs.capture_engine,
             #[cfg(target_os = "macos")]
             base_inputs
                 .shareable_content
@@ -3560,6 +3574,7 @@ async fn create_segment_pipeline(
                 .with_start_gate(start_gate.clone())
                 .build::<WindowsCameraMuxer>(WindowsCameraMuxerConfig {
                     encoder_preferences: encoder_preferences.clone(),
+                    capture_engine: base_inputs.capture_engine,
                     ..Default::default()
                 })
                 .instrument(error_span!("camera-out"))
@@ -4151,6 +4166,7 @@ mod tests {
                     RecordingBaseInputs {
                         capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                         window_only: false,
+                        capture_engine: Default::default(),
                         capture_system_audio: false,
                         mic_feed: None,
                         camera_feed: None,
@@ -4266,6 +4282,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,
@@ -4475,6 +4492,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,
@@ -4971,6 +4989,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,
@@ -5022,6 +5041,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,
@@ -5137,6 +5157,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: Some(Arc::new(camera.lock().await.unwrap())),
@@ -5176,6 +5197,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: Some(Arc::new(first.lock().await.unwrap())),
@@ -5260,6 +5282,7 @@ mod tests {
                 RecordingBaseInputs {
                     capture_target: target.clone(),
                     window_only: false,
+                    capture_engine: Default::default(),
                     capture_system_audio: false,
                     mic_feed: None,
                     camera_feed: None,
@@ -7386,6 +7409,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,
@@ -7630,6 +7654,7 @@ mod windows_cancel_tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
                 camera_feed: None,

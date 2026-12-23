@@ -3,7 +3,6 @@ use super::core::{
     combine_finish_errors, wait_for_blocking_thread_finish,
 };
 use super::frame_pacing::{FramePacer, Paced};
-use super::win::reference_video_frame;
 use crate::{
     AudioFrame, AudioMuxer, Muxer, SharedPauseState, TaskPool, VideoMuxer,
     frame_overlays::FrameOverlays,
@@ -32,10 +31,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tracing::*;
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-};
+
+use super::screen_encode_session::{ScreenEncodeSession, ScreenEncodeSessionParts};
 
 const DEFAULT_MUXER_BUFFER_SIZE: usize = 240;
 
@@ -46,7 +43,7 @@ fn get_muxer_buffer_size() -> usize {
         .unwrap_or(DEFAULT_MUXER_BUFFER_SIZE)
 }
 
-struct FrameDropTracker {
+pub(super) struct FrameDropTracker {
     drops_in_window: u32,
     frames_in_window: u32,
     total_drops: u64,
@@ -57,7 +54,7 @@ struct FrameDropTracker {
 }
 
 impl FrameDropTracker {
-    fn new(health_tx: SharedHealthSender, source: &'static str) -> Self {
+    pub(super) fn new(health_tx: SharedHealthSender, source: &'static str) -> Self {
         Self {
             drops_in_window: 0,
             frames_in_window: 0,
@@ -115,7 +112,7 @@ impl FrameDropTracker {
     }
 }
 
-fn report_encode_result(
+pub(super) fn report_encode_result(
     encoder: &mut SegmentedVideoEncoder,
     result: Result<(), QueueFrameError>,
     failures: &Cell<u64>,
@@ -139,7 +136,7 @@ fn report_encode_result(
     encoded
 }
 
-fn report_replaced_encoder(
+pub(super) fn report_replaced_encoder(
     encoder: &mut SegmentedVideoEncoder,
     health_tx: &SharedHealthSender,
     track: &'static str,
@@ -221,6 +218,7 @@ fn log_frame_totals(accounting: &ScreenFrameAccounting, path: &std::path::Path) 
     );
 }
 
+const QUEUED_FRAMES_LIMIT: Duration = Duration::from_millis(500);
 const ENCODER_FINISH_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default)]
@@ -608,7 +606,6 @@ impl WindowsFragmentedM4SMuxer {
         let smooth = self.smooth;
         let encoder_replaced = self.encoder_replaced.clone();
         let mut baker = std::mem::take(&mut self.overlays).baker();
-        let mut layer_painter: Option<(ID3D11Device, scap_direct3d::LayerPainter)> = None;
         if let Some(baker) = &mut baker {
             baker.expect_frames_of((video_config.width, video_config.height));
         }
@@ -624,92 +621,20 @@ impl WindowsFragmentedM4SMuxer {
                 let mut pacer = FramePacer::new(video_config.fps()).stopping_at(stop_cut);
                 if smooth {
                     pacer = pacer.on_fixed_clock();
-                    info!(fps = video_config.fps(), "Sending frames to the encoder on a fixed clock");
+                    info!(
+                        fps = video_config.fps(),
+                        "Sending frames to the encoder on a fixed clock"
+                    );
                 }
-                let mut last_ffmpeg_frame: Option<ffmpeg::frame::Video> = None;
-                let mut latest_frame: Option<screen_capture::ScreenFrame> = None;
-                let mut canvas: Option<Canvas> = None;
-                let mut first_timestamp: Option<Duration> = None;
-
-                let mut slow_convert_count = 0u32;
-                let mut slow_encode_count = 0u32;
-                let mut total_frames = 0u64;
-                let mut duplicated_frames = 0u64;
+                let mut session = ScreenEncodeSession::new(ScreenEncodeSessionParts {
+                    encoder: encoder_clone,
+                    video_config,
+                    overlays: baker,
+                    accounting: frame_accounting,
+                    encoder_replaced,
+                    health_tx: health_tx.clone(),
+                });
                 let mut disk_monitor = DiskSpaceMonitor::new();
-                let mut disk_exhausted = false;
-                const SLOW_THRESHOLD_MS: u128 = 5;
-                let encode_failures = Cell::new(0u64);
-                let encode_drops = RefCell::new(FrameDropTracker::new(
-                    health_tx.clone(),
-                    "encoder:windows-fragmented",
-                ));
-
-                let normalize_timestamp =
-                    |ts: Duration, first: &mut Option<Duration>| -> Duration {
-                        if let Some(first_ts) = *first {
-                            ts.checked_sub(first_ts).unwrap_or(Duration::ZERO)
-                        } else {
-                            *first = Some(ts);
-                            Duration::ZERO
-                        }
-                    };
-
-                let encode_frame_fn = |ffmpeg_frame: ffmpeg::frame::Video,
-                                       timestamp: Duration,
-                                       repeat: bool,
-                                       slow_encode_count: &mut u32,
-                                       total_frames: &mut u64,
-                                       encoder: &Arc<Mutex<SegmentedVideoEncoder>>|
-                 -> anyhow::Result<()> {
-                    let encode_start = std::time::Instant::now();
-
-                    let encoded = match encoder.lock() {
-                        Ok(mut enc) => {
-                            let result = enc.queue_frame(ffmpeg_frame, timestamp);
-                            let encoded = report_encode_result(
-                                &mut enc,
-                                result,
-                                &encode_failures,
-                                &encode_drops,
-                                &health_tx,
-                                "screen",
-                                Some(&encoder_replaced),
-                            );
-                            if let Some(accounting) = &frame_accounting {
-                                accounting.record_encoded(
-                                    repeat,
-                                    encoded,
-                                    Some(enc.packets_written()),
-                                );
-                            }
-                            encoded
-                        }
-                        Err(_) => {
-                            return Err(anyhow!(
-                                "Encoder mutex poisoned - all subsequent frames would be lost"
-                            ));
-                        }
-                    };
-
-                    let encode_elapsed_ms = encode_start.elapsed().as_millis();
-
-                    if encode_elapsed_ms > SLOW_THRESHOLD_MS {
-                        *slow_encode_count += 1;
-                        if *slow_encode_count <= 5 || slow_encode_count.is_multiple_of(100) {
-                            debug!(
-                                elapsed_ms = encode_elapsed_ms,
-                                count = *slow_encode_count,
-                                "encoder.queue_frame exceeded {}ms threshold",
-                                SLOW_THRESHOLD_MS
-                            );
-                        }
-                    }
-
-                    if encoded {
-                        *total_frames += 1;
-                    }
-                    Ok(())
-                };
 
                 loop {
                     if matches!(
@@ -717,303 +642,22 @@ impl WindowsFragmentedM4SMuxer {
                         super::core::DiskSpacePollResult::Exhausted { .. }
                             | super::core::DiskSpacePollResult::Stopped
                     ) {
-                        disk_exhausted = true;
-                    }
-                    if disk_exhausted {
                         break;
                     }
-
-                    let convert_start = std::time::Instant::now();
-
                     let paced = pacer.next(&video_rx, &pause_flag);
-                    for _ in 0..pacer.take_dropped() {
-                        if let Some(accounting) = &frame_accounting {
-                            accounting.record_encoded(false, false, None);
-                        }
-                    }
-                    let native = encoder_clone
-                        .lock()
-                        .is_ok_and(|encoder| encoder.is_native_nvenc());
-                    if native {
-                        let (timestamp, repeat) = match paced {
-                            Paced::Frame(frame, ts) => {
-                                latest_frame = Some(frame);
-                                (ts, false)
-                            }
-                            Paced::Repeat(ts) => (ts, true),
-                            Paced::End => break,
-                        };
-                        let Some(frame) = &latest_frame else {
-                            continue;
-                        };
-                        let now = std::time::Instant::now();
-                        let canvas = match Canvas::draw(&mut canvas, frame) {
-                            Ok(canvas) => canvas,
-                            Err(error) => {
-                                warn!(%error, "Could not copy the captured frame onto the canvas");
-                                continue;
-                            }
-                        };
-                        if let Some(baker) = baker.as_mut() {
-                            paint_overlays_on_gpu(
-                                baker,
-                                &mut layer_painter,
-                                &canvas.texture,
-                                canvas.size,
-                                now,
-                            );
-                        }
-                        let normalized_ts = normalize_timestamp(timestamp, &mut first_timestamp);
-                        let encode_start = std::time::Instant::now();
-                        let Ok(mut enc) = encoder_clone.lock() else {
-                            return Err(anyhow!(
-                                "Encoder mutex poisoned - all subsequent frames would be lost"
-                            ));
-                        };
-                        let result = enc.queue_texture(&canvas.texture, normalized_ts);
-                        if !enc.is_native_nvenc() {
-                            report_replaced_encoder(
-                                &mut enc,
-                                &health_tx,
-                                "screen",
-                                Some(&encoder_replaced),
-                            );
-                            if let Some(accounting) = &frame_accounting {
-                                accounting.record_encoder_replaced(enc.packets_written());
-                            }
-                            drop(enc);
-                            let picture = frame.as_ffmpeg();
-                            latest_frame = None;
-                            match picture {
-                                Ok(mut picture) => {
-                                    if let Some(baker) = baker.as_mut() {
-                                        baker.captured(&mut picture, now);
-                                    }
-                                    last_ffmpeg_frame = Some(reference_video_frame(&picture));
-                                    encode_frame_fn(
-                                        picture,
-                                        normalized_ts,
-                                        repeat,
-                                        &mut slow_encode_count,
-                                        &mut total_frames,
-                                        &encoder_clone,
-                                    )?;
-                                }
-                                Err(error) => {
-                                    warn!(%error, "Could not read back the frame direct NVENC refused");
-                                    if let Some(accounting) = &frame_accounting {
-                                        accounting.record_encoded(repeat, false, None);
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        let fresh = matches!(
-                            result,
-                            Ok(frameever_enc_ffmpeg::nvenc::Queued::Encoded)
-                        );
-                        let encoded = report_encode_result(
-                            &mut enc,
-                            result.map(|_| ()),
-                            &encode_failures,
-                            &encode_drops,
-                            &health_tx,
-                            "screen",
-                            Some(&encoder_replaced),
-                        );
-                        if let Some(accounting) = &frame_accounting {
-                            accounting.record_encoded(
-                                repeat || !fresh,
-                                encoded,
-                                Some(enc.packets_written()),
-                            );
-                        }
-                        drop(enc);
-                        if repeat {
-                            duplicated_frames += 1;
-                        }
-                        if encoded {
-                            total_frames += 1;
-                        }
-                        let encode_ms = encode_start.elapsed().as_millis();
-                        if encode_ms > SLOW_THRESHOLD_MS {
-                            slow_encode_count += 1;
-                            if slow_encode_count <= 5 || slow_encode_count.is_multiple_of(100) {
-                                debug!(
-                                    elapsed_ms = encode_ms,
-                                    count = slow_encode_count,
-                                    "Rendering and handing one frame to NVENC was slow"
-                                );
-                            }
-                        }
-                        continue;
-                    }
-                    let (ffmpeg_frame, timestamp, repeat) = match paced
-                    {
-                        Paced::Frame(frame, ts) => {
-                            let gpu_start = std::time::Instant::now();
-                            let encodes_on_gpu = encoder_clone
-                                .lock()
-                                .is_ok_and(|encoder| encoder.is_d3d11_hw_input());
-                            let painted_on_gpu = baker.as_mut().is_none_or(|baker| {
-                                encodes_on_gpu
-                                    && paint_overlays_on_gpu(
-                                        baker,
-                                        &mut layer_painter,
-                                        frame.texture(),
-                                        (frame.width(), frame.height()),
-                                        gpu_start,
-                                    )
-                            });
-                            let converted = encoder_frame(&encoder_clone, &frame, painted_on_gpu);
-                            let gpu_ms = gpu_start.elapsed().as_millis();
-                            if gpu_ms > 20 {
-                                debug!(gpu_ms, "Zero-copy conversion of one captured frame was slow");
-                            }
-                            match converted {
-                                Ok(mut f) => {
-                                    if let Some(baker) = baker.as_mut().filter(|_| !painted_on_gpu) {
-                                        baker.captured(&mut f, std::time::Instant::now());
-                                    }
-                                    last_ffmpeg_frame = Some(reference_video_frame(&f));
-                                    (Some(f), ts, false)
-                                }
-                                Err(e) => {
-                                    warn!("Failed to convert D3D11 frame: {e:?}");
-                                    if let Some(accounting) = &frame_accounting {
-                                        accounting.record_encoded(false, false, None);
-                                    }
-                                    duplicated_frames += 1;
-                                    (
-                                        last_ffmpeg_frame.as_ref().map(reference_video_frame),
-                                        ts,
-                                        true,
-                                    )
-                                }
-                            }
-                        }
-                        Paced::Repeat(ts) => {
-                            let Some(f) = &last_ffmpeg_frame else {
-                                continue;
-                            };
-                            duplicated_frames += 1;
-                            let repainted = baker
-                                .as_mut()
-                                .and_then(|baker| baker.repeated(f, std::time::Instant::now()));
-                            match repainted {
-                                Some(frame) => {
-                                    last_ffmpeg_frame = Some(reference_video_frame(&frame));
-                                    (Some(frame), ts, true)
-                                }
-                                None => (Some(reference_video_frame(f)), ts, true),
-                            }
-                        }
+                    session.skip(pacer.take_dropped());
+                    match paced {
+                        Paced::Frame(frame, timestamp) => session.show(frame, timestamp)?,
+                        Paced::Repeat(timestamp) => session.repeat(timestamp)?,
                         Paced::End => {
-                            let mut drained = 0u64;
-                            let drain_start = std::time::Instant::now();
-                            let drain_timeout = Duration::from_millis(500);
-
-                            loop {
-                                match video_rx.recv_timeout(Duration::from_millis(10)) {
-                                    Ok(Some((frame, ts))) => {
-                                        match encoder_frame(&encoder_clone, &frame, baker.is_none())
-                                        {
-                                            Ok(mut f) => {
-                                                if let Some(baker) = &mut baker {
-                                                    baker.captured(
-                                                        &mut f,
-                                                        std::time::Instant::now(),
-                                                    );
-                                                }
-                                                let normalized_ts =
-                                                    normalize_timestamp(ts, &mut first_timestamp);
-                                                if let Err(e) = encode_frame_fn(
-                                                    f,
-                                                    normalized_ts,
-                                                    false,
-                                                    &mut slow_encode_count,
-                                                    &mut total_frames,
-                                                    &encoder_clone,
-                                                ) {
-                                                    warn!("Failed to encode drained frame: {e}");
-                                                    break;
-                                                }
-                                                drained += 1;
-                                            }
-                                            Err(_) => {
-                                                if let Some(accounting) = &frame_accounting {
-                                                    accounting.record_encoded(false, false, None);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Ok(None) => break,
-                                    Err(RecvTimeoutError::Timeout) => {
-                                        if drain_start.elapsed() > drain_timeout {
-                                            break;
-                                        }
-                                    }
-                                    Err(RecvTimeoutError::Disconnected) => break,
-                                }
-                            }
-
-                            if drained > 0 {
-                                debug!(drained = drained, "Drained remaining frames before exit");
+                            if session.takes_queued_frames_at_the_end() {
+                                drain_queued_frames(&video_rx, &mut session);
                             }
                             break;
                         }
-                    };
-
-                    let convert_elapsed_ms = convert_start.elapsed().as_millis();
-
-                    let Some(ffmpeg_frame) = ffmpeg_frame else {
-                        continue;
-                    };
-
-                    if convert_elapsed_ms > SLOW_THRESHOLD_MS {
-                        slow_convert_count += 1;
-                        if slow_convert_count <= 5 || slow_convert_count.is_multiple_of(100) {
-                            debug!(
-                                elapsed_ms = convert_elapsed_ms,
-                                count = slow_convert_count,
-                                "D3D11 frame conversion exceeded {}ms threshold",
-                                SLOW_THRESHOLD_MS
-                            );
-                        }
                     }
-
-                    let normalized_ts = normalize_timestamp(timestamp, &mut first_timestamp);
-                    if let Err(e) = encode_frame_fn(
-                        ffmpeg_frame,
-                        normalized_ts,
-                        repeat,
-                        &mut slow_encode_count,
-                        &mut total_frames,
-                        &encoder_clone,
-                    ) {
-                        error!("Encoder mutex poisoned - encoder thread likely panicked, stopping");
-                        return Err(e);
-                    }
-                    read_back_once_off_d3d11(&mut last_ffmpeg_frame, &encoder_clone, &video_config);
                 }
-
-                if total_frames > 0 {
-                    debug!(
-                        total_frames = total_frames,
-                        duplicated_frames = duplicated_frames,
-                        slow_converts = slow_convert_count,
-                        slow_encodes = slow_encode_count,
-                        slow_convert_pct = format!(
-                            "{:.1}%",
-                            100.0 * slow_convert_count as f64 / total_frames as f64
-                        ),
-                        slow_encode_pct = format!(
-                            "{:.1}%",
-                            100.0 * slow_encode_count as f64 / total_frames as f64
-                        ),
-                        "Windows M4S encoder timing summary (using SegmentedVideoEncoder)"
-                    );
-                }
+                session.log_summary();
 
                 Ok(())
             })?;
@@ -1039,170 +683,32 @@ impl WindowsFragmentedM4SMuxer {
     }
 }
 
-fn paint_overlays_on_gpu(
-    baker: &mut crate::frame_overlays::FrameBaker,
-    painter: &mut Option<(ID3D11Device, scap_direct3d::LayerPainter)>,
-    texture: &ID3D11Texture2D,
-    size: (u32, u32),
-    now: std::time::Instant,
-) -> bool {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    unsafe { texture.GetDesc(&mut desc) };
-    if (desc.Width, desc.Height) != size || desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32 == 0
-    {
-        return false;
-    }
-    let Ok(device) = (unsafe { texture.GetDevice() }) else {
-        return false;
-    };
-    if painter.as_ref().is_none_or(|(owner, _)| *owner != device) {
-        *painter = scap_direct3d::LayerPainter::new(&device)
-            .map(|painter| (device, painter))
-            .inspect_err(|error| warn!(%error, "Overlays cannot be drawn on the GPU"))
-            .ok();
-    }
-    let Some((_, painter)) = painter else {
-        return false;
-    };
-    let clicks = baker.click_layers(now, size);
-    let input = baker
-        .input_layer(size)
-        .map(|(origin, extent, picture)| (origin, extent, picture.to_vec()));
-    input.iter().chain(clicks.iter()).enumerate().all(
-        |(slot, ((left, top), (width, height), picture))| {
-            painter
-                .paint(
-                    texture,
-                    size,
-                    slot,
-                    (*left as u32, *top as u32),
-                    (*width as u32, *height as u32),
-                    picture,
-                )
-                .inspect_err(|error| warn!(%error, "Drawing overlays on the GPU failed"))
-                .is_ok()
-        },
-    )
-}
-
-struct Canvas {
-    texture: ID3D11Texture2D,
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
-    size: (u32, u32),
-}
-
-impl Canvas {
-    fn draw<'a>(
-        canvas: &'a mut Option<Canvas>,
-        frame: &screen_capture::ScreenFrame,
-    ) -> windows::core::Result<&'a Canvas> {
-        let source = frame.texture();
-        let size = (frame.width(), frame.height());
-        let device = unsafe { source.GetDevice() }?;
-        if canvas
-            .as_ref()
-            .is_none_or(|canvas| canvas.size != size || canvas.device != device)
-        {
-            let mut desc = D3D11_TEXTURE2D_DESC::default();
-            unsafe { source.GetDesc(&mut desc) };
-            desc.Width = size.0;
-            desc.Height = size.1;
-            desc.MipLevels = 1;
-            desc.ArraySize = 1;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.BindFlags = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
-            desc.CPUAccessFlags = 0;
-            desc.MiscFlags = 0;
-            let mut texture = None;
-            unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
-            let texture = texture.ok_or_else(windows::core::Error::from_thread)?;
-            scap_direct3d::keep_resident(&texture);
-            *canvas = Some(Canvas {
-                texture,
-                context: unsafe { device.GetImmediateContext() }?,
-                device,
-                size,
-            });
-        }
-        let canvas = canvas
-            .as_ref()
-            .ok_or_else(windows::core::Error::from_thread)?;
-        unsafe {
-            canvas.context.CopySubresourceRegion(
-                &canvas.texture,
-                0,
-                0,
-                0,
-                0,
-                source,
-                0,
-                Some(&D3D11_BOX {
-                    left: 0,
-                    top: 0,
-                    front: 0,
-                    right: size.0,
-                    bottom: size.1,
-                    back: 1,
-                }),
-            );
-        }
-        Ok(canvas)
-    }
-}
-
-fn encoder_frame(
-    encoder: &Mutex<SegmentedVideoEncoder>,
-    frame: &screen_capture::ScreenFrame,
-    pixels_untouched: bool,
-) -> anyhow::Result<ffmpeg::frame::Video> {
-    let started = std::time::Instant::now();
-    let mut encoder = encoder
-        .lock()
-        .map_err(|_| anyhow!("Encoder mutex poisoned"))?;
-    let lock_ms = started.elapsed().as_millis();
-    if pixels_untouched && encoder.is_d3d11_hw_input() {
-        let texture = frame.texture();
-        let fence_ms = started.elapsed().as_millis() - lock_ms;
-        if lock_ms + fence_ms > 20 {
-            debug!(lock_ms, fence_ms, "Waited before converting one frame");
-        }
-        match encoder.d3d11_frame(texture, frame.width(), frame.height()) {
-            Ok(hw_frame) => return Ok(hw_frame),
-            Err(error) => {
-                warn!(%error, "Leaving the zero-copy D3D11 path for the readback path");
-                encoder.leave_d3d11_input()?;
+fn drain_queued_frames(
+    video_rx: &std::sync::mpsc::Receiver<Option<(screen_capture::ScreenFrame, Duration)>>,
+    session: &mut ScreenEncodeSession,
+) {
+    let mut drained = 0u64;
+    let started = Instant::now();
+    loop {
+        match video_rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(Some((frame, timestamp))) => {
+                if let Err(error) = session.show_queued(frame, timestamp) {
+                    warn!("Failed to encode drained frame: {error}");
+                    break;
+                }
+                drained += 1;
+            }
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                if started.elapsed() > QUEUED_FRAMES_LIMIT {
+                    break;
+                }
             }
         }
     }
-    drop(encoder);
-    Ok(frame.as_ffmpeg()?)
-}
-
-fn read_back_once_off_d3d11(
-    last: &mut Option<ffmpeg::frame::Video>,
-    encoder: &Mutex<SegmentedVideoEncoder>,
-    video_config: &VideoInfo,
-) {
-    let Some(frame) = last
-        .as_ref()
-        .filter(|frame| frame.format() == ffmpeg::format::Pixel::D3D11)
-    else {
-        return;
-    };
-    if !encoder
-        .lock()
-        .is_ok_and(|encoder| !encoder.is_d3d11_hw_input())
-    {
-        return;
+    if drained > 0 {
+        debug!(drained, "Drained remaining frames before exit");
     }
-    *last = frameever_enc_ffmpeg::d3d11_hw::download(
-        frame,
-        video_config.pixel_format,
-        (video_config.width, video_config.height),
-    )
-    .inspect_err(|error| warn!(%error, "Could not read back the last zero-copy frame"))
-    .ok();
 }
 
 fn hand_to_encoder<T>(
@@ -1765,9 +1271,10 @@ impl AudioMuxer for WindowsFragmentedM4SCameraMuxer {
 mod tests {
     use super::{
         EncoderFinishWait, FinishableEncoderState, ScreenFrameAccounting, SharedHealthSender,
-        finish_segmented_encoder_impl, hand_to_encoder, reference_video_frame,
+        finish_segmented_encoder_impl, hand_to_encoder,
     };
     use crate::frame_overlays::FrameOverlays;
+    use crate::output_pipeline::reference_video_frame;
     use std::{sync::mpsc::sync_channel, thread::JoinHandle, time::Duration};
 
     #[test]
@@ -2052,8 +1559,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_smooth_engine_shows_new_frames_after_the_capture_device_is_rebuilt() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let rebuilt = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
+        let rebuilt = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
 
         let recorded = record_frames_from(
             &device,
@@ -2092,8 +1605,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn overlays_do_not_leave_old_pixels_behind_after_the_encoder_is_replaced() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let rebuilt = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
+        let rebuilt = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let display = crate::live_input_display::LiveInputDisplay::new(
             crate::live_input_display::InstantInputDisplay {
                 shown: true,
@@ -2129,8 +1648,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn studio_frames_reach_the_file_whether_or_not_they_share_the_encoder_device() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
-        let other_device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
+        let other_device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
 
         let same = record_solid_frames(&device, &device, None).await;
         assert!(
@@ -2148,7 +1673,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_smooth_engine_writes_a_steady_thirty_frames_a_second_from_a_source_sending_ten() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let written =
             record_solid_frames_every(&device, &device, None, 100, true, FrameOverlays::default())
                 .await;
@@ -2161,7 +1689,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_smooth_engine_keeps_its_pace_with_the_input_display_drawn_on_the_gpu() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let display = crate::live_input_display::LiveInputDisplay::new(
             crate::live_input_display::InstantInputDisplay {
                 shown: true,
@@ -2192,7 +1723,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn studio_frames_the_gpu_cannot_convert_reach_the_file_through_the_readback_path() {
         ffmpeg::init().unwrap();
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
 
         let written = record_solid_frames(&device, &device, Some((320, 180))).await;
 

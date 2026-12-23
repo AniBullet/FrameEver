@@ -29,6 +29,7 @@ pub struct RecordingDefaults {
     pub studio_video_bitrate: Option<u32>,
     pub out_of_process_muxer: bool,
     pub instant_mode_max_resolution: u32,
+    pub capture_engine: crate::capture_engine::CaptureEngine,
 }
 
 impl Default for RecordingDefaults {
@@ -42,6 +43,7 @@ impl Default for RecordingDefaults {
             studio_video_bitrate: None,
             out_of_process_muxer: DEFAULT_OUT_OF_PROCESS_MUXER,
             instant_mode_max_resolution: DEFAULT_INSTANT_MODE_MAX_RESOLUTION,
+            capture_engine: Default::default(),
         }
     }
 }
@@ -64,13 +66,16 @@ impl RecordingDefaults {
             .with_max_fps(self.studio_max_fps(override_fps))
             .with_quality(self.studio_recording_quality)
             .with_video_bitrate(self.studio_video_bitrate)
+            .with_capture_engine(self.capture_engine)
     }
 
     pub fn apply_to_instant_builder(
         self,
         builder: instant_recording::ActorBuilder,
     ) -> instant_recording::ActorBuilder {
-        builder.with_max_fps(self.max_fps)
+        builder
+            .with_max_fps(self.max_fps)
+            .with_capture_engine(self.capture_engine)
     }
 }
 

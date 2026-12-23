@@ -1,3 +1,4 @@
+use crate::capture_plan::{CaptureApi, CapturePlan, GraphicsCaptureSupport, PlannedTarget};
 use crate::{
     AudioFrame, SetupCtx, output_pipeline,
     screen_capture::{
@@ -478,35 +479,33 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 ))
             }),
         };
-        let mut settings = scap_direct3d::Settings {
+        let plan = CapturePlan::new(
+            self.config.engine,
+            if window_id.is_some() {
+                PlannedTarget::Window
+            } else if self.config.span.is_some() {
+                PlannedTarget::AreaAcrossDisplays
+            } else {
+                PlannedTarget::Display {
+                    refresh_hz: Display::from_id(&self.config.display)
+                        .map(|display| display.refresh_rate()),
+                }
+            },
+            self.config.fps,
+            self.config.show_cursor,
+            GraphicsCaptureSupport::detect(),
+        );
+        info!(?plan, "Planned the screen capture");
+        let settings = scap_direct3d::Settings {
             pixel_format: Direct3DCapture::PIXEL_FORMAT,
             crop,
-            own_capture_device: crate::capture_engine::smooth() && window_id.is_none(),
+            own_capture_device: plan.own_capture_device,
+            is_border_required: plan.border_required,
+            is_cursor_capture_enabled: plan.cursor_captured,
+            min_update_interval: plan.min_update_interval,
+            fps: Some(self.config.fps),
             ..Default::default()
         };
-
-        if let Ok(true) = scap_direct3d::Settings::can_is_border_required() {
-            settings.is_border_required = Some(false);
-        }
-
-        if let Ok(true) = scap_direct3d::Settings::can_is_cursor_capture_enabled() {
-            settings.is_cursor_capture_enabled = Some(self.config.show_cursor);
-        }
-
-        if let Ok(true) = scap_direct3d::Settings::can_min_update_interval() {
-            let single_display = window_id.is_none() && self.config.span.is_none();
-            settings.min_update_interval = Some(match Display::from_id(&self.config.display) {
-                Some(display) if single_display => {
-                    wgc_min_update_interval(self.config.fps, display.refresh_rate())
-                }
-                _ if crate::capture_engine::smooth() => {
-                    Duration::from_secs_f64(0.5 / f64::from(self.config.fps.max(1)))
-                }
-                _ => EVERY_COMPOSITOR_UPDATE,
-            });
-        }
-
-        settings.fps = Some(self.config.fps);
 
         // Store the display ID instead of GraphicsCaptureItem to avoid COM threading issues
         // The GraphicsCaptureItem will be created on the capture thread
@@ -517,6 +516,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 span: self.config.span.clone().filter(|_| window_id.is_none()),
                 window_id,
                 settings,
+                plan,
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
             },
@@ -537,11 +537,16 @@ pub struct VideoSourceConfig {
     window_id: Option<WindowId>,
     span: Option<SpanLayout<DisplayId>>,
     settings: scap_direct3d::Settings,
+    plan: CapturePlan,
     pub d3d_device: ID3D11Device,
     frame_accounting: Arc<ScreenFrameAccounting>,
 }
 
 impl VideoSourceConfig {
+    pub(crate) fn plan(&self) -> &CapturePlan {
+        &self.plan
+    }
+
     pub fn frame_accounting(&self) -> Arc<ScreenFrameAccounting> {
         self.frame_accounting.clone()
     }
@@ -586,20 +591,6 @@ enum VideoControl {
     RecreateDevice,
 }
 
-const EVERY_COMPOSITOR_UPDATE: Duration = Duration::from_millis(1);
-
-fn wgc_min_update_interval(fps: u32, refresh_hz: f64) -> Duration {
-    let fps = f64::from(fps.max(1));
-    if !refresh_hz.is_finite() || refresh_hz < fps * 0.98 {
-        return EVERY_COMPOSITOR_UPDATE;
-    }
-    let ratio = refresh_hz / fps;
-    let whole = ratio.round();
-    if (ratio - whole).abs() > 0.02 * whole || whole < 2.0 {
-        return EVERY_COMPOSITOR_UPDATE;
-    }
-    Duration::from_secs_f64((whole - 0.5) / refresh_hz)
-}
 const MAX_CAPTURE_RESTARTS: u32 = 3;
 const RESTART_DELAY: Duration = Duration::from_secs(1);
 
@@ -663,6 +654,7 @@ struct CreateCapturerParams<'a> {
     window_id: Option<&'a WindowId>,
     span: Option<&'a SpanLayout<DisplayId>>,
     settings: &'a scap_direct3d::Settings,
+    plan: &'a CapturePlan,
     d3d_device: &'a ID3D11Device,
     video_tx: &'a mpsc::Sender<VideoFrame>,
     video_frame_counter: &'a Arc<AtomicU32>,
@@ -1012,7 +1004,7 @@ fn create_d3d_capturers(
             .into_iter()
             .map(Capture::Graphics)
             .collect()),
-        None if params.window_id.is_none() && crate::capture_engine::smooth() => {
+        None if params.plan.apis.contains(&CaptureApi::DesktopDuplication) => {
             let capture = display_capture(
                 create_duplication_capturer(params, error_tx).map(Capture::Duplication),
                 || create_d3d_capturer(params, error_tx, None).map(Capture::Graphics),
@@ -1217,6 +1209,7 @@ impl output_pipeline::VideoSource for VideoSource {
             window_id,
             span,
             settings,
+            plan,
             d3d_device,
             frame_accounting,
         }: Self::Config,
@@ -1280,6 +1273,7 @@ impl output_pipeline::VideoSource for VideoSource {
                             window_id: window_id.as_ref(),
                             span: span.as_ref(),
                             settings: &settings,
+                            plan: &plan,
                             d3d_device: $device,
                             video_tx: &video_tx,
                             video_frame_counter: &video_frame_counter,
@@ -1378,9 +1372,14 @@ impl output_pipeline::VideoSource for VideoSource {
                 let drop_guard = cancel_token.drop_guard();
 
                 trace!("Starting D3D capturer");
-                let _composing = Display::from_id(&display_id)
+                let _composing = plan
+                    .keep_composing
+                    .then(|| Display::from_id(&display_id))
+                    .flatten()
                     .and_then(|display| display.raw_handle().physical_position())
-                    .and_then(|at| crate::keep_composing::KeepComposing::for_engine(crate::capture_engine::current(), (at.x() as i32, at.y() as i32)));
+                    .and_then(|at| {
+                        crate::keep_composing::KeepComposing::at((at.x() as i32, at.y() as i32))
+                    });
                 let start_result = start_capturers(&mut capturers);
                 if let Err(ref e) = start_result {
                     error!("Failed to start D3D capturer: {}", e);
@@ -1402,7 +1401,7 @@ impl output_pipeline::VideoSource for VideoSource {
                         Ok(VideoControl::RecreateDevice) => {
                             warn!("Recreating D3D device after device-lost");
                             drop(stop_capturers(&mut capturers));
-                            match crate::capture_pipeline::create_d3d_device() {
+                            match crate::capture_pipeline::create_d3d_device(plan.engine) {
                                 Ok(new_device) => {
                                     info!("Recreated D3D device after device-lost");
                                     d3d_device = new_device;
@@ -2111,7 +2110,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
 
 #[cfg(test)]
 mod update_interval_tests {
-    use super::*;
+    use crate::capture_plan::wgc_min_update_interval;
 
     const EARLY_OR_LATE: f64 = 0.000_2;
 
@@ -2424,13 +2423,15 @@ mod area_source_tests {
 
     #[tokio::test]
     async fn an_area_always_records_the_display_never_a_single_window_under_it() {
-        assert!(crate::capture_engine::smooth());
         unsafe {
             ::windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(
                 ::windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             );
         }
-        let device = crate::capture_pipeline::create_d3d_device().unwrap();
+        let device = crate::capture_pipeline::create_d3d_device(
+            crate::capture_engine::CaptureEngine::Smooth,
+        )
+        .unwrap();
         let display = Display::primary();
         let size = display.physical_size().unwrap();
         for column in 1..8 {
@@ -2452,6 +2453,7 @@ mod area_source_tests {
                     false,
                     None,
                     device.clone(),
+                    crate::capture_engine::CaptureEngine::Smooth,
                 )
                 .await
                 .unwrap();

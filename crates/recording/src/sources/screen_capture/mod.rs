@@ -338,6 +338,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> Clone for ScreenCaptureConfig<TCapture
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    #[cfg(windows)]
+    engine: crate::capture_engine::CaptureEngine,
     display: DisplayId,
     #[cfg(any(windows, target_os = "macos"))]
     window: Option<WindowId>,
@@ -554,6 +556,7 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
         system_audio: bool,
         #[cfg(any(windows, target_os = "macos"))] window: Option<WindowId>,
         #[cfg(windows)] d3d_device: ::windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        #[cfg(windows)] engine: crate::capture_engine::CaptureEngine,
         #[cfg(target_os = "macos")] shareable_content: SendableShareableContent,
         #[cfg(target_os = "macos")] excluded_windows: Vec<WindowId>,
     ) -> Result<Self, ScreenCaptureInitError> {
@@ -630,6 +633,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
                 crop_bounds,
                 fps,
                 show_cursor,
+                #[cfg(windows)]
+                engine,
                 #[cfg(windows)]
                 span: span.map(|span| span.map_displays(|display| display.id())),
             },
@@ -1181,9 +1186,13 @@ mod tests {
                     LogicalPosition::new(logical(-202 - display.x), logical(73 - display.y)),
                     LogicalSize::new(logical(604), logical(404)),
                 ),
-                LogicalSize::new(f64::from(display.width) / scale, f64::from(display.height) / scale),
+                LogicalSize::new(
+                    f64::from(display.width) / scale,
+                    f64::from(display.height) / scale,
+                ),
                 PhysicalSize::new(f64::from(display.width), f64::from(display.height)),
-            ).unwrap();
+            )
+            .unwrap();
             let mut desktop = pixel_rect(crop);
             desktop.x += display.x;
             desktop.y += display.y;

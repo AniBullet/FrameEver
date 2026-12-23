@@ -1117,7 +1117,6 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
         return prepare_instant_output(project_path).await;
     }
 
-    let fps = settings.fps();
     let force_ffmpeg_decoder = settings.force_ffmpeg_decoder();
     let config = export_project_config(&project_path, &meta);
     let exporter = settings
