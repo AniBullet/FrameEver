@@ -9,14 +9,9 @@ use frameever_automation::{
 use frameever_recording::screen_capture::ScreenCaptureTarget;
 use serde_json::Value;
 
-const DESKTOP_BUNDLE_IDS: [&str; 1] = [frameever_utils::brand::APP_ID];
-
 pub(crate) fn load_desktop_store_value() -> Option<Value> {
-    let data_dir = dirs::data_dir()?;
-    DESKTOP_BUNDLE_IDS.into_iter().find_map(|id| {
-        let bytes = std::fs::read(data_dir.join(id).join("store")).ok()?;
-        serde_json::from_slice::<Value>(&bytes).ok()
-    })
+    let store = std::fs::read(frameever_utils::storage::app_data_dir().join("store")).ok()?;
+    serde_json::from_slice(&store).ok()
 }
 
 pub fn load_store() -> Option<AutomationsStore> {

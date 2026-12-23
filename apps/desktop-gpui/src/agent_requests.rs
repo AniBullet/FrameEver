@@ -9,10 +9,7 @@ use std::{
 };
 
 use frameever_project::ProjectConfiguration;
-use frameever_utils::{
-    app_request::{AppRequest, JobCode, JobReport, JobState},
-    storage::ProjectKind,
-};
+use frameever_utils::app_request::{AppRequest, JobCode, JobReport, JobState};
 use gpui::{App, AsyncApp};
 use serde_json::Value;
 
@@ -145,17 +142,17 @@ async fn run(id: u64, request: AppRequest, cx: &mut AsyncApp) -> Outcome {
     match request {
         AppRequest::Rename { project, name } => {
             tracing::info!("the command line asked to rename a recording");
-            ready_to_change(&project, true, cx)?;
+            ready_to_change(&project, cx)?;
             blocking(cx, move || rename(&project, &name)).await
         }
         AppRequest::Delete { project } => {
             tracing::info!("the command line asked to delete a recording");
-            ready_to_change(&project, true, cx)?;
+            ready_to_change(&project, cx)?;
             refuse_open_in_editor(&project, cx)?;
             let executor = cx.background_executor().clone();
             let deleting = executor.clone();
             executor
-                .spawn(async move { library::recycle_project_retrying(&project, &deleting).await })
+                .spawn(async move { library::recycle_anywhere_retrying(&project, &deleting).await })
                 .await
                 .map(|_| Finished::default())
                 .map_err(|error| refuse(JobCode::InUse, error))
@@ -178,17 +175,16 @@ async fn run(id: u64, request: AppRequest, cx: &mut AsyncApp) -> Outcome {
             project,
             language,
             model,
-            download_model,
         } => {
             tracing::info!("the command line asked for captions");
-            ready_to_change(&project, false, cx)?;
+            ready_to_change(&project, cx)?;
             refuse_open_in_editor(&project, cx)?;
             if library::instant_file::is_loose(&project) {
                 return Err(failed(
                     "This is a video file. Run `frameever recordings import` on it, then create captions for the project",
                 ));
             }
-            create_captions(id, project, language, model, download_model, cx).await
+            create_captions(id, project, language, model, cx).await
         }
         AppRequest::Job { .. } | AppRequest::EditorOpen { .. } => {
             Err(failed("This request is answered at once"))
@@ -203,22 +199,18 @@ async fn blocking(cx: &mut AsyncApp, work: impl FnOnce() -> Outcome + Send + 'st
         .map_err(failed)?
 }
 
-fn ready_to_change(project: &Path, in_library: bool, cx: &mut AsyncApp) -> Result<(), Refusal> {
+fn ready_to_change(project: &Path, cx: &mut AsyncApp) -> Result<(), Refusal> {
     if !project.exists() {
         return Err(refuse(
             JobCode::NotFound,
             format!("{} does not exist", project.display()),
         ));
     }
-    if in_library {
-        let mut dirs = library::known_recordings_dirs();
-        dirs.extend(library::storage().known_dirs(ProjectKind::Screenshot));
-        if !is_library_item(project, &dirs) {
-            return Err(refuse(
-                JobCode::NotFound,
-                "This is not a recording in the FrameEver library",
-            ));
-        }
+    if !is_recording(project) {
+        return Err(refuse(
+            JobCode::NotFound,
+            "This is not a FrameEver recording or a video file",
+        ));
     }
     let recording = cx.update(|cx| {
         crate::session::RecordingSession::active_project_dir_in(cx)
@@ -254,27 +246,19 @@ fn same_place(a: &Path, b: &Path) -> bool {
     resolved(a) == resolved(b)
 }
 
-fn is_library_item(path: &Path, dirs: &[PathBuf]) -> bool {
+fn is_recording(path: &Path) -> bool {
     const META: &str = "recording-meta.json";
     let path = resolved(path);
-    let Some(root) = dirs
-        .iter()
-        .map(|dir| resolved(dir))
-        .find(|dir| path != *dir && path.starts_with(dir))
-    else {
-        return false;
-    };
-    let whole = if path.is_dir() {
-        path.join(META).is_file()
-    } else {
-        library::instant_file::is_loose(&path)
-    };
-    whole
-        && path
-            .ancestors()
-            .skip(1)
-            .take_while(|parent| *parent != root)
-            .all(|parent| !parent.join(META).exists())
+    let inside_a_project = path
+        .ancestors()
+        .skip(1)
+        .any(|parent| parent.join(META).is_file());
+    !inside_a_project
+        && if path.is_dir() {
+            path.join(META).is_file()
+        } else {
+            library::instant_file::is_loose(&path)
+        }
 }
 
 fn rename(project: &Path, name: &str) -> Outcome {
@@ -335,7 +319,6 @@ async fn create_captions(
     project: PathBuf,
     language: Option<String>,
     model: Option<String>,
-    download_model: bool,
     cx: &mut AsyncApp,
 ) -> Outcome {
     let language = language
@@ -372,14 +355,6 @@ async fn create_captions(
         transcription::model_files_present,
     )?;
     if !transcription::model_files_present(&model) {
-        if !download_model {
-            return Err(refuse(
-                JobCode::ModelMissing,
-                format!(
-                    "The {model} caption model is not downloaded. Add --download-model to download it"
-                ),
-            ));
-        }
         download(id, &model, cx).await?;
     }
 
@@ -506,29 +481,27 @@ mod tests {
     }
 
     #[test]
-    fn only_whole_recordings_inside_the_library_can_be_changed() {
+    fn a_whole_recording_can_be_changed_wherever_it_is_saved() {
         let root = tempfile::tempdir().unwrap();
-        let library = root.path().join("Recordings");
-        let project = library.join("Folder").join("Take.ever");
-        std::fs::create_dir_all(project.join("content")).unwrap();
+        let project = root.path().join("Take.ever");
+        let content = project.join("content");
+        std::fs::create_dir_all(&content).unwrap();
         std::fs::write(project.join("recording-meta.json"), b"{}").unwrap();
-        std::fs::write(project.join("content").join("display.mp4"), b"v").unwrap();
-        std::fs::write(library.join("Quick.mp4"), b"v").unwrap();
-        std::fs::write(library.join("notes.txt"), b"v").unwrap();
-        std::fs::write(root.path().join("outside.mp4"), b"v").unwrap();
-        let dirs = [library.clone()];
+        std::fs::write(content.join("display.mp4"), b"v").unwrap();
+        let video = root.path().join("Quick.mp4");
+        std::fs::write(&video, b"v").unwrap();
+        let notes = root.path().join("notes.txt");
+        std::fs::write(&notes, b"v").unwrap();
 
-        assert!(is_library_item(&project, &dirs));
-        assert!(is_library_item(&library.join("Quick.mp4"), &dirs));
-        for refused in [
-            library.clone(),
-            library.join("Folder"),
-            library.join("notes.txt"),
-            project.join("content"),
-            project.join("content").join("display.mp4"),
-            root.path().join("outside.mp4"),
+        assert!(is_recording(&project));
+        assert!(is_recording(&video));
+        for other in [
+            root.path().to_path_buf(),
+            notes,
+            content.clone(),
+            content.join("display.mp4"),
         ] {
-            assert!(!is_library_item(&refused, &dirs), "{}", refused.display());
+            assert!(!is_recording(&other), "{}", other.display());
         }
     }
 

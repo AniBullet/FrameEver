@@ -4,6 +4,7 @@ mod area;
 mod automation;
 mod captions;
 mod compress;
+mod content_protection;
 mod detached;
 mod doctor;
 mod export;

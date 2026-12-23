@@ -102,7 +102,7 @@ pub fn screens() -> Vec<ScreenTarget> {
         .collect()
 }
 
-pub const TITLE_HELP: &str = "Only list windows whose title contains this text, and show their titles. Without it, titles are left out";
+pub const TITLE_HELP: &str = "Only list windows whose title contains this text, and show their titles. Without it, titles are left out while content protection is on in FrameEver";
 
 fn title_matches(name: &str, title: &str) -> bool {
     name.to_lowercase().contains(&title.trim().to_lowercase())
@@ -116,6 +116,7 @@ pub fn windows(title: Option<&str>) -> Result<Vec<WindowTarget>, String> {
 }
 
 fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
+    let show_titles = title.is_some() || !crate::content_protection::is_on();
     frameever_recording::screen_capture::list_windows()
         .into_iter()
         .enumerate()
@@ -126,7 +127,7 @@ fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
             WindowTarget {
                 index,
                 id: window.id,
-                name: title.is_some().then_some(window.name),
+                name: show_titles.then_some(window.name),
                 owner_name: window.owner_name,
                 fps: window.refresh_rate,
                 bundle_identifier: window.bundle_identifier,

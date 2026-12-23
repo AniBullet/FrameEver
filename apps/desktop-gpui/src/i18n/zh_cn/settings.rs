@@ -316,6 +316,11 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "安装 frameever skill，agent 就能使用 frameever。",
     ),
     ("AI agent skill", "AI agent skill"),
+    ("Content protection", "内容保护"),
+    (
+        "Agents don't get caption text, typed keys or window titles.",
+        "AI agent 看不到字幕文字、按键内容和窗口标题。",
+    ),
     ("Common folder", "通用目录"),
     ("Add folder...", "添加文件夹…"),
     ("{count} agents", "{count} 个 agent"),

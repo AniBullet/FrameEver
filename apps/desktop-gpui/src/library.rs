@@ -1298,6 +1298,13 @@ pub fn recycle_project_in(dirs: &[PathBuf], path: &Path) -> Result<Option<Delete
 }
 
 pub fn recycle_project(path: &Path) -> Result<Option<Deleted>, String> {
+    recycle_project_also_from(&[], path)
+}
+
+fn recycle_project_also_from(
+    extra_dirs: &[PathBuf],
+    path: &Path,
+) -> Result<Option<Deleted>, String> {
     if instant_file::is_loose(path) {
         let deleted = instant_file::recycle_files(path)?;
         crate::automation::recording_deleted(path.to_path_buf());
@@ -1305,6 +1312,7 @@ pub fn recycle_project(path: &Path) -> Result<Option<Deleted>, String> {
     }
     let mut dirs = known_recordings_dirs();
     dirs.extend(storage().known_dirs(ProjectKind::Screenshot));
+    dirs.extend_from_slice(extra_dirs);
     let screenshot = is_screenshot_project(path);
     let deleted = recycle_project_in(&dirs, path)?;
     if let Some(Deleted::Project(project)) = &deleted
@@ -1322,9 +1330,25 @@ pub async fn recycle_project_retrying(
     path: &Path,
     executor: &gpui::BackgroundExecutor,
 ) -> Result<Option<Deleted>, String> {
+    recycle_retrying(&[], path, executor).await
+}
+
+pub async fn recycle_anywhere_retrying(
+    path: &Path,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<Option<Deleted>, String> {
+    let beside: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().collect();
+    recycle_retrying(&beside, path, executor).await
+}
+
+async fn recycle_retrying(
+    extra_dirs: &[PathBuf],
+    path: &Path,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<Option<Deleted>, String> {
     let mut attempt = 0;
     loop {
-        match recycle_project(path) {
+        match recycle_project_also_from(extra_dirs, path) {
             Err(_) if attempt < RECYCLE_RETRIES => {
                 attempt += 1;
                 executor.timer(RECYCLE_RETRY_DELAY).await;

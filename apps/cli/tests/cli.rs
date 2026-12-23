@@ -6,7 +6,12 @@ use std::{
 use serde_json::Value;
 
 fn frameever() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_frameever"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_frameever"));
+    command.env(
+        "FRAMEEVER_GPUI_APP_DATA_DIR",
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-app-data"),
+    );
+    command
 }
 
 fn run(args: &[&str]) -> Output {
@@ -1840,6 +1845,49 @@ fn captions_are_written_to_a_file_and_only_counted_in_the_output() {
         dir.path().join("out.txt").to_str().unwrap(),
     ]);
     assert!(!refused.status.success());
+}
+
+#[test]
+fn turning_content_protection_off_shows_caption_text_and_window_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("spoken.ever");
+    write_project_with_captions(&project);
+    let path = project.to_str().unwrap();
+    let app_data = dir.path().join("app-data");
+    std::fs::create_dir(&app_data).unwrap();
+    std::fs::write(
+        app_data.join("store"),
+        r#"{"general_settings":{"agentContentProtection":false}}"#,
+    )
+    .unwrap();
+    let open = |args: &[&str]| {
+        frameever()
+            .args(args)
+            .env("FRAMEEVER_GPUI_APP_DATA_DIR", &app_data)
+            .output()
+            .unwrap()
+    };
+
+    let config = open(&["project", "config", "get", path]);
+    assert_eq!(
+        parse_json(&config)["captions"]["segments"][0]["text"],
+        SPOKEN
+    );
+    assert!(stdout(&open(&["project", "inspect", path, "--json"])).contains(SPOKEN));
+    for window in parse_json(&open(&["targets", "windows", "--json"]))
+        .as_array()
+        .unwrap()
+    {
+        assert!(window["name"].is_string());
+    }
+    assert_eq!(
+        parse_json(&open(&["guide", "--json"]))["contentProtection"],
+        false
+    );
+    assert_eq!(
+        parse_json(&run(&["guide", "--json"]))["contentProtection"],
+        true
+    );
 }
 
 #[test]

@@ -63,12 +63,14 @@ fn withhold_content(config: &mut serde_json::Value) {
     }
 }
 
-fn config_without_content(
+fn config_to_show(
     config: &frameever_project::ProjectConfiguration,
 ) -> Result<serde_json::Value, String> {
     let mut value = serde_json::to_value(config)
         .map_err(|e| format!("Failed to serialize project config: {e}"))?;
-    withhold_content(&mut value);
+    if crate::content_protection::is_on() {
+        withhold_content(&mut value);
+    }
     Ok(value)
 }
 
@@ -207,14 +209,14 @@ fn is_video_file(path: &Path) -> bool {
 
 pub fn config_get(project_path: PathBuf) -> Result<(), String> {
     if is_video_file(&project_path) {
-        return crate::write_json(&config_without_content(&default_config()?)?);
+        return crate::write_json(&config_to_show(&default_config()?)?);
     }
     refuse_interrupted_cleanup(&project_path)?;
     let config = match load_config(&project_path)? {
         Some(config) => config,
         None => default_config()?,
     };
-    crate::write_json(&config_without_content(&config)?)
+    crate::write_json(&config_to_show(&config)?)
 }
 
 pub(crate) fn open_to_edit(project_path: &Path) -> Result<Option<ProjectLock>, String> {
@@ -409,7 +411,7 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
         .map(|timeline| timeline.duration())
         .or_else(|| (!clips.is_empty()).then(|| clips.iter().map(|clip| clip.duration_secs).sum()))
         .or_else(|| video_seconds(&output_path));
-    let config = config_without_content(&config)?;
+    let config = config_to_show(&config)?;
 
     match format {
         OutputFormat::Text => {

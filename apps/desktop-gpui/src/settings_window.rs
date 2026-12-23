@@ -2242,6 +2242,20 @@ impl SettingsWindow {
                 )
                 .aria_label(tr(row.label()))
                 .into_any_element(),
+            Row::AgentContentProtection => self
+                .toggle(
+                    "agent-content-protection",
+                    settings.agent_content_protection,
+                    cx,
+                    |this, cx| {
+                        this.settings.agent_content_protection =
+                            !this.settings.agent_content_protection;
+                        let value = this.settings.agent_content_protection;
+                        this.write_bool("agentContentProtection", value, cx);
+                    },
+                )
+                .aria_label(tr(row.label()))
+                .into_any_element(),
             Row::ClassicCapture => self
                 .toggle(
                     "classic-capture",

@@ -11,6 +11,7 @@ struct Guide {
     binary: &'static str,
     version: &'static str,
     description: &'static str,
+    content_protection: bool,
     output_convention: OutputConvention,
     env: Vec<EnvVar>,
     exit_codes: Vec<ExitCode>,
@@ -84,7 +85,7 @@ const fn cmd(
     }
 }
 
-const APP_JOB_NOTE: &str = "FrameEver does this and is started in the background when it is not running. `error` codes: `notFound`, `inUse` (still recording, saving or busy), `openInEditor` (the person has the project open; nothing was changed), `modelMissing`, `noSpeech`, `unreachable` (FrameEver did not start or answer), `failed`.";
+const APP_JOB_NOTE: &str = "FrameEver does this and is started in the background when it is not running. `error` codes: `notFound`, `inUse` (still recording, saving or busy), `openInEditor` (the person has the project open; nothing was changed), `noSpeech`, `unreachable` (FrameEver did not start or answer), `failed`.";
 
 fn build() -> Guide {
     Guide {
@@ -93,6 +94,7 @@ fn build() -> Guide {
         version: env!("CARGO_PKG_VERSION"),
         description: "FrameEver screen recording, driven from the command line. Add --json to any command \
                       for machine-readable output.",
+        content_protection: crate::content_protection::is_on(),
         output_convention: OutputConvention {
             json_flag: "--json (global) or a command's --format json",
             stdout: "Authoritative result. JSON when --json/--format json is set.",
@@ -146,7 +148,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "targets",
-                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot. Window titles are left out; `--title <text>` lists only the windows whose title contains that text, with their titles.",
+                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot. Window titles are left out while contentProtection is true; `--title <text>` lists only the windows whose title contains that text, with their titles.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -262,7 +264,7 @@ fn build() -> Guide {
                 notes: Some(APP_JOB_NOTE),
                 ..cmd(
                     "recordings rename",
-                    "Rename a recording in the library. `done` carries its path, which changes for a video file.",
+                    "Rename a recording. `done` carries its path, which changes for a video file.",
                     OutputMode::Ndjson,
                     &["done", "error"],
                 )
@@ -271,7 +273,7 @@ fn build() -> Guide {
                 notes: Some(APP_JOB_NOTE),
                 ..cmd(
                     "recordings delete",
-                    "Move a recording in the library to the Recycle Bin, where the person can restore it. Windows only.",
+                    "Move a recording to the Recycle Bin, where the person can restore it. Windows only.",
                     OutputMode::Ndjson,
                     &["done", "error"],
                 )
@@ -289,7 +291,7 @@ fn build() -> Guide {
                 notes: Some(APP_JOB_NOTE),
                 ..cmd(
                     "captions create",
-                    "Transcribe a Studio project on this computer and turn its captions on, replacing the generated ones it had. `done` carries path and the number of captions, never their text. `error` code `modelMissing` means the caption model must be downloaded first: ask the person, then add --download-model.",
+                    "Transcribe a Studio project on this computer and turn its captions on, replacing the generated ones it had. `done` carries path and the number of captions, never their text. A missing caption model is downloaded first (466 MB to 2.4 GB), which `progress` reports as `downloadingModel`.",
                     OutputMode::Ndjson,
                     &["progress", "done", "error"],
                 )
@@ -308,7 +310,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "project inspect",
-                "Print project metadata + editor config. `clips` lists each recorded clip with its durationSecs; `durationSecs` is the length after the edit. `meta` is RecordingMeta (snake_case passthrough). The input record, typed text and caption text are never returned.",
+                "Print project metadata + editor config. `clips` lists each recorded clip with its durationSecs; `durationSecs` is the length after the edit. `meta` is RecordingMeta (snake_case passthrough). The input record is never returned; typed text and caption text only when contentProtection is false.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -320,7 +322,7 @@ fn build() -> Guide {
             ),
             CommandDoc {
                 notes: Some(
-                    "Keyboard and caption segments are returned without their text; `set` and `patch` keep the text of segments whose id the project already has. `patch --patch-json` is a JSON merge patch: objects merge, arrays and values replace, null resets a field. To trim or cut, patch `timeline.segments` with one entry per kept piece: {recordingSegment: clip index, start, end, timescale: 1}, in seconds of that clip. `set` and `patch` fail while the project is open in the editor.",
+                    "While contentProtection is true, keyboard and caption segments are returned without their text. `set` and `patch` keep the text of segments whose id the project already has. `patch --patch-json` is a JSON merge patch: objects merge, arrays and values replace, null resets a field. To trim or cut, patch `timeline.segments` with one entry per kept piece: {recordingSegment: clip index, start, end, timescale: 1}, in seconds of that clip. `set` and `patch` fail while the project is open in the editor.",
                 ),
                 ..cmd(
                     "project config get|set|patch",
@@ -367,6 +369,7 @@ fn build() -> Guide {
             ),
         ],
         notes: vec![
+            "contentProtection is the person's choice in Settings > Advanced > AI agent skill, on by default. While it is true, results leave out caption text, typed text and window titles.",
             "Wrapper JSON keys are camelCase. Shapes the desktop app also uses (RecordingMeta, \
              ProjectConfiguration, export NDJSON) preserve their original field casing.",
             "`frameever completions <shell>` prints a shell completion script.",

@@ -24,7 +24,7 @@ const APP_BINARY: &str = frameever_utils::app_name!();
 
 #[derive(Args)]
 pub struct Rename {
-    #[arg(help = "A '.ever' recording, a screenshot project or a video file in the library")]
+    #[arg(help = "A '.ever' recording, a screenshot project or a video file")]
     path: PathBuf,
     #[arg(help = "The new name")]
     name: String,
@@ -34,7 +34,7 @@ pub struct Rename {
 
 #[derive(Args)]
 pub struct Delete {
-    #[arg(help = "A '.ever' recording, a screenshot project or a video file in the library")]
+    #[arg(help = "A '.ever' recording, a screenshot project or a video file")]
     path: PathBuf,
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,

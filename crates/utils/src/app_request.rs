@@ -31,7 +31,6 @@ pub enum AppRequest {
         project: PathBuf,
         language: Option<String>,
         model: Option<String>,
-        download_model: bool,
     },
     Job {
         id: u64,
@@ -52,7 +51,6 @@ pub enum JobCode {
     NotFound,
     InUse,
     OpenInEditor,
-    ModelMissing,
     NoSpeech,
     Unreachable,
     Failed,
@@ -138,7 +136,6 @@ mod tests {
             project: PathBuf::from("C:\\录制\\a b.ever"),
             language: Some("zh".into()),
             model: None,
-            download_model: true,
         };
         let body = serde_json::to_vec(&request).unwrap();
         let mut framed = (body.len() as u32).to_be_bytes().to_vec();

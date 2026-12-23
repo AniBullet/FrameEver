@@ -32,14 +32,9 @@ struct Create {
     #[arg(
         long,
         value_parser = ["best", "best-max", "small", "medium"],
-        help = "Caption model: best and best-max for European languages, small and medium for all. Defaults to one that suits the language"
+        help = "Caption model: best and best-max for European languages, small and medium for all. Defaults to one that suits the language, and is downloaded first when it is missing"
     )]
     model: Option<String>,
-    #[arg(
-        long,
-        help = "Download the model first when it is missing (small 466 MB, best 870 MB, medium 1.5 GB, best-max 2.4 GB)"
-    )]
-    download_model: bool,
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
 }
@@ -67,7 +62,6 @@ impl CaptionsArgs {
                         project,
                         language: args.language,
                         model: args.model,
-                        download_model: args.download_model,
                     });
                 crate::app::run_job(request, "Captions created", format)
             }

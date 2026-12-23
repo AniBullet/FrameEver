@@ -33,7 +33,7 @@ frameever project validate <path.ever> --json
 
 - Record a screen or window only when the user asked for it. It captures their display.
 - Choose the source with `--screen`, `--window` or `--camera`, add `--mic` or `--system-audio`, or use `--audio` for sound only.
-- `targets` leaves out window titles. When an app has several windows, add `--title <words the user gave>`.
+- When an app has several windows and `targets` shows no titles, add `--title <words the user gave>`.
 - For a break in a detached recording, run `frameever record pause --id <recordingId> --json`, then the same with `resume`.
 - For part of a screen, add `--area <x,y,width,height>` to `--screen`, in the units of that screen's `logicalSize`.
 - A recording is complete only when `recordingMetaExists` is `true`. Exit codes 3 and 4 mean it stopped early and what was captured is saved.
@@ -51,8 +51,8 @@ frameever captions export <path.ever> --output out.srt --json
 
 - `inspect` gives the length of each clip and the current configuration. Patch only what should change; an array replaces the whole array.
 - Cut first, then create captions, so they match the edit.
-- `error` code `modelMissing`: ask the user before adding `--download-model`, it downloads 466 MB or more.
-- `error` code `openInEditor`: ask the user to close the project in FrameEver. Never close it for them.
+- The first `captions create` may download a caption model, which takes a few minutes.
+- `error` code `openInEditor`: the user has the project open. Ask them to close it, then retry.
 - To edit a video, audio or image file, run `frameever recordings import <file> --json` and edit the project it returns.
 
 ## Use a recording
@@ -66,8 +66,8 @@ frameever screenshot --screen <id> --path shot.png --json
 
 - `export --format mp3` or `wav` writes the sound of a project alone.
 - `compress` makes a smaller copy of an Instant recording beside the original.
-- `frameever recordings rename <path> <name>` renames one. `frameever recordings delete <path>` moves it to the Recycle Bin: only for recordings the user named.
-- `frameever open <path.ever>` shows a recording on the user's screen. Use it only when they ask to see or edit one. `frameever open --settings <page>` opens a settings page.
+- `frameever recordings rename <path> <name>` renames one. `frameever recordings delete <path>` moves it to the Recycle Bin.
+- `frameever open <path.ever>` shows a recording in the app. `frameever open --settings <page>` opens a settings page.
 
 ## Update FrameEver
 
@@ -76,11 +76,13 @@ frameever update --check --json
 frameever update --json
 ```
 
-- `update` downloads, installs and restarts FrameEver by itself. Run it only when the user asked to update, and never tell them to click.
+- `update` downloads, installs and restarts FrameEver by itself. The user does not have to click anything.
 - After `installing`, wait a minute without running `frameever`, then confirm with `frameever version --json`.
-- `error` code `busy` means a recording or export is running. Wait for it, never stop it to update.
+- `error` code `busy` means a recording or export is running. Retry when it ends.
 
 ## Limits
 
-- Results hold paths, ids, status and device names. Never open, play or send a recording, screenshot or transcript unless the user asks.
+- `contentProtection` in `frameever guide --json` is the user's choice in FrameEver.
+  - `true`: results leave out caption text, typed keys and window titles. Do not open or read a recording, screenshot or subtitle file unless the user asks.
+  - `false`: they are included, and you may read those files when the task needs it.
 - Everything stays on this machine.

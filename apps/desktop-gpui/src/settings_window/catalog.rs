@@ -69,6 +69,7 @@ pub enum Row {
     Agents,
     Muxer,
     ClassicCapture,
+    AgentContentProtection,
     Diagnostic,
     Logs,
     Version,
@@ -322,7 +323,7 @@ const ADVANCED: &[Group] = &[
     },
     Group {
         title: n!("AI agent skill"),
-        rows: &[Row::Agents],
+        rows: &[Row::Agents, Row::AgentContentProtection],
     },
     Group {
         title: n!("Reliability"),
@@ -537,6 +538,7 @@ impl Row {
             Row::Rules => n!("Rules"),
             Row::Cli => n!("frameever command"),
             Row::Agents => n!("AI agents"),
+            Row::AgentContentProtection => n!("Content protection"),
             Row::Muxer => n!("Out-of-process muxer"),
             Row::ClassicCapture => n!("Classic capture"),
             Row::Diagnostic => n!("Diagnostic report"),
@@ -592,6 +594,9 @@ impl Row {
             Row::KeepCompressed => n!("Deletes the original to save space."),
             Row::Cli => n!("For terminals, scripts and AI agents."),
             Row::Agents => n!("Installs the FrameEver skill so agents can use frameever."),
+            Row::AgentContentProtection => {
+                n!("Agents don't get caption text, typed keys or window titles.")
+            }
             Row::Muxer => n!("Writes video in a separate process so a crash loses less."),
             Row::ClassicCapture => n!("Records the way earlier versions did."),
             Row::Diagnostic => n!("A short test that flashes and beeps. Stays on this PC."),
@@ -793,6 +798,7 @@ mod tests {
                 &[
                     "frameever command",
                     "AI agents",
+                    "Content protection",
                     "Out-of-process muxer",
                     "Classic capture",
                     "Diagnostic report",
@@ -1015,6 +1021,7 @@ mod tests {
             "autoCompressDeleteOriginal" => Row::KeepCompressed,
             "outOfProcessMuxer" => Row::Muxer,
             "classicCapture" => Row::ClassicCapture,
+            "agentContentProtection" => Row::AgentContentProtection,
             "updateDownloadPolicy" => Row::UpdateDownloads,
             "updateChannel" => Row::UpdateChannel,
             "editorPreviewQuality"
