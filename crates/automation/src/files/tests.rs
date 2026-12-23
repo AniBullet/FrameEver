@@ -633,3 +633,19 @@ async fn a_copy_under_the_compressed_name_does_not_allow_the_delete() {
         .unwrap_err();
     assert!(error.contains("deleted together"), "{error}");
 }
+
+#[test]
+fn a_reserved_name_is_released_when_the_export_was_saved_under_another() {
+    let folder = tempfile::tempdir().unwrap();
+    let reserved = folder.path().join("Name.mp4");
+    let saved = folder.path().join("Name (1).mp4");
+    std::fs::write(&reserved, b"").unwrap();
+    std::fs::write(&saved, b"video").unwrap();
+
+    ReservedOutput(Some(reserved.clone())).keep_if_written(&saved);
+    assert!(!reserved.exists());
+    assert!(saved.exists());
+
+    ReservedOutput(Some(saved.clone())).keep_if_written(&saved);
+    assert!(saved.exists());
+}

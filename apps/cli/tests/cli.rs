@@ -626,7 +626,7 @@ fn export_rejects_duplicate_output() {
 }
 
 #[test]
-#[ignore = "requires ffmpeg and a wgpu adapter"]
+#[ignore = "requires a wgpu adapter"]
 fn export_succeeds_when_project_config_is_missing() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("recording.ever");
@@ -664,7 +664,7 @@ fn export_succeeds_when_project_config_is_missing() {
 }
 
 #[test]
-#[ignore = "requires ffmpeg and a wgpu adapter"]
+#[ignore = "requires a wgpu adapter"]
 fn export_succeeds_when_project_config_is_corrupted() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("recording.ever");
@@ -1543,28 +1543,11 @@ fn setting_the_config_it_got_keeps_the_typed_text_in_the_project() {
 
 fn write_test_media(path: &Path) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let made = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=640x360:rate=30:duration=1",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-        ])
-        .arg(path)
-        .output()
-        .expect("ffmpeg from target/ffmpeg/bin is on PATH");
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    std::fs::write(
+        path,
+        include_bytes!("../../desktop-gpui/tests/fixtures/test-no-audio.mp4"),
+    )
+    .unwrap();
 }
 
 fn write_single_segment_meta(project: &Path) {

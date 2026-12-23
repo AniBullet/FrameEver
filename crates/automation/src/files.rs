@@ -112,6 +112,12 @@ impl ReservedOutput {
     fn keep(mut self) {
         self.0 = None;
     }
+
+    fn keep_if_written(self, output: &Path) {
+        if self.0.as_deref() == Some(output) {
+            self.keep();
+        }
+    }
 }
 
 impl Drop for ReservedOutput {
@@ -278,7 +284,7 @@ async fn render(
         }
     }
     .map_err(|error| format!("Export failed: {error}"))?;
-    reservation.keep();
+    reservation.keep_if_written(&output);
     tracing::info!(output = %output.display(), "automation: export complete");
     Ok(output)
 }
