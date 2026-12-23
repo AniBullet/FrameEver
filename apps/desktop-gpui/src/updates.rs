@@ -12,6 +12,8 @@ use crate::{
 };
 
 mod offer;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod requests;
 
 pub(crate) use offer::{Indicator, SettingsDot, UpdateFailure, UpdateMemory, UpdateStatus};
 use offer::{Notice, WhatsNewLaunch, indicator, notice, offered, settings_dot};
@@ -287,6 +289,10 @@ pub(crate) fn check_manually(cx: &mut App) {
         return;
     }
     open_panel(cx);
+    request_check(cx);
+}
+
+fn request_check(cx: &mut App) {
     if !matches!(
         status(cx),
         UpdateStatus::Idle

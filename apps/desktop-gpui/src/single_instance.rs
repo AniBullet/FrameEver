@@ -24,6 +24,8 @@ enum ForwardedRequest {
     Reopen,
     #[cfg(any(windows, target_os = "macos"))]
     Control(crate::instance_control::Control),
+    #[cfg(any(windows, target_os = "macos"))]
+    Update(frameever_utils::update_request::UpdateRequest),
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -741,6 +743,15 @@ fn start_deep_link_forwarding(path: &Path) -> std::io::Result<()> {
                                     tracing::warn!(%error, "could not answer the installer");
                                 }
                             }
+                            Ok(ForwardedRequest::Update(request)) => {
+                                if let Some(report) = crate::updates::requests::answer(request) {
+                                    let result = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)))
+                                        .and_then(|()| Ok(serde_json::to_writer(&mut stream, &report)?));
+                                    if let Err(error) = result {
+                                        tracing::warn!(%error, "could not answer the command line");
+                                    }
+                                }
+                            }
                             Err(error) => {
                                 tracing::warn!(%error, "rejected a forwarded FrameEver deep link");
                             }
@@ -916,6 +927,10 @@ fn read_forwarded_request(
     #[cfg(any(windows, target_os = "macos"))]
     if let Some(control) = crate::instance_control::Control::from_size(size) {
         return Ok(ForwardedRequest::Control(control));
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(request) = frameever_utils::update_request::UpdateRequest::from_code(size) {
+        return Ok(ForwardedRequest::Update(request));
     }
     let size = size as usize;
     #[cfg(any(windows, target_os = "macos"))]
@@ -1123,7 +1138,9 @@ mod tests {
         let authenticated = match read_forwarded_request(&mut payload.as_slice(), secret).unwrap() {
             ForwardedRequest::DeepLink(url) => url,
             #[cfg(any(windows, target_os = "macos"))]
-            ForwardedRequest::Reopen | ForwardedRequest::Control(_) => {
+            ForwardedRequest::Reopen
+            | ForwardedRequest::Control(_)
+            | ForwardedRequest::Update(_) => {
                 panic!("A project action must remain a deep link")
             }
         };
@@ -1226,6 +1243,32 @@ mod tests {
                 std::io::ErrorKind::PermissionDenied
             );
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_command_line_asks_for_updates_only_with_the_owner_secret() {
+        use frameever_utils::update_request::{ENDPOINT_FILE_NAME, UpdateRequest};
+        let secret = 0x0123_4567_89ab_cdef_u64;
+        for request in UpdateRequest::ALL {
+            let mut payload = secret.to_be_bytes().to_vec();
+            payload.extend_from_slice(&request.code().to_be_bytes());
+            assert_eq!(
+                read_forwarded_request(&mut payload.as_slice(), secret).unwrap(),
+                ForwardedRequest::Update(request)
+            );
+            assert_eq!(
+                read_forwarded_request(&mut payload.as_slice(), secret + 1)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        assert_eq!(
+            Path::new(crate::instance_control::PIDFILE_NAME)
+                .with_extension(crate::instance_control::ENDPOINT_EXTENSION),
+            Path::new(ENDPOINT_FILE_NAME)
+        );
     }
 
     #[test]

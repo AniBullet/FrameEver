@@ -7,7 +7,7 @@ use frameever_export::{
 };
 use serde::Serialize;
 
-use crate::{OutputFormat, resolve_format, write_json};
+use crate::{OutputFormat, resolve_format, write_json_line};
 
 #[derive(Args)]
 pub struct Compress {
@@ -40,6 +40,13 @@ enum Event {
         project: PathBuf,
         reason: &'static str,
     },
+    Failed {
+        project: PathBuf,
+        error: String,
+    },
+    Error {
+        error: String,
+    },
 }
 
 impl Compress {
@@ -52,7 +59,13 @@ impl Compress {
             }) {
                 Ok(event) => emit(format, &event)?,
                 Err(error) => {
-                    eprintln!("{}: {error}", project.display());
+                    emit(
+                        format,
+                        &Event::Failed {
+                            project: project.clone(),
+                            error,
+                        },
+                    )?;
                     failed.push(project.display().to_string());
                 }
             }
@@ -60,7 +73,16 @@ impl Compress {
         if failed.is_empty() {
             Ok(())
         } else {
-            Err(format!("Could not compress {}", failed.join(", ")))
+            let error = format!("Could not compress {}", failed.join(", "));
+            if format == OutputFormat::Json {
+                emit(
+                    format,
+                    &Event::Error {
+                        error: error.clone(),
+                    },
+                )?;
+            }
+            Err(error)
         }
     }
 }
@@ -181,7 +203,7 @@ fn compress_one(
 
 fn emit(format: OutputFormat, event: &Event) -> Result<(), String> {
     match format {
-        OutputFormat::Json => write_json(event),
+        OutputFormat::Json => write_json_line(event),
         OutputFormat::Text => {
             match event {
                 Event::Progress { project, percent } => {
@@ -204,6 +226,8 @@ fn emit(format: OutputFormat, event: &Event) -> Result<(), String> {
                 Event::Skipped { project, .. } => {
                     println!("{}: already has a compressed version", project.display());
                 }
+                Event::Failed { project, error } => eprintln!("{}: {error}", project.display()),
+                Event::Error { .. } => {}
             }
             Ok(())
         }

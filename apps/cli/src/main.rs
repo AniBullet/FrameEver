@@ -1,10 +1,13 @@
 mod agents;
+mod area;
 mod automation;
 mod compress;
+mod detached;
 mod doctor;
 mod export;
 mod file_identity;
 mod guide;
+mod open;
 mod project;
 mod record;
 mod recordings;
@@ -177,8 +180,12 @@ enum Commands {
     Screenshot(screenshot::Screenshot),
     /// List recordings discovered in the desktop library (or a custom directory)
     Recordings(RecordingsArgs),
-    /// Ask the desktop app to check for, verify and install an update
-    Update(FormatArgs),
+    #[command(about = "Open a recording in FrameEver for the person to look at or edit")]
+    Open(open::Open),
+    #[command(
+        about = "Update FrameEver: check, download, verify and install, then restart the app"
+    )]
+    Update(update::Update),
     /// Install or remove the FrameEver skill for an AI agent
     Agents(agents::AgentsArgs),
     /// List available capture targets and devices
@@ -567,10 +574,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         },
         Commands::Screenshot(s) => s.run(json).await,
         Commands::Recordings(args) => args.run(json),
-        Commands::Update(args) => {
-            let format = resolve_format(json, args.format);
-            finish_json(format, update::run(format))
-        }
+        Commands::Open(args) => args.run(json),
+        Commands::Update(args) => args.run(json),
         Commands::Agents(args) => args.run(json),
         Commands::Targets(args) => args.run(json),
         Commands::Doctor(args) => doctor::run_doctor(resolve_format(json, args.format)).await,

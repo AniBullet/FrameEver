@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::{OutputFormat, write_json};
 
-const GUIDE_SCHEMA_VERSION: u32 = 4;
+const GUIDE_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +97,7 @@ fn build() -> Guide {
             stderr: "Human-readable logs and the final `error: <message>` line on failure.",
             errors: "Failures exit non-zero. In JSON mode a final object/event carries an \"error\" \
                      string field. clap usage/parse errors exit 2.",
-            streaming: "record and export emit newline-delimited JSON (NDJSON) events on stdout.",
+            streaming: "record, export, compress and update emit newline-delimited JSON (NDJSON) events on stdout.",
         },
         env: vec![
             EnvVar {
@@ -155,7 +155,7 @@ fn build() -> Guide {
                 ),
                 ..cmd(
                     "record start",
-                    "Start a recording. Foreground emits `started` then `stopped` (success requires recordingMetaExists:true); see notes for `--detach` and low disk space.",
+                    "Start a recording of a --screen, one --area of it, a --window, a --camera or --audio. Foreground emits `started` then `stopped` (success requires recordingMetaExists:true); see notes for `--detach` and low disk space.",
                     OutputMode::Ndjson,
                     &["started", "storage", "stopped", "error"],
                 )
@@ -193,22 +193,39 @@ fn build() -> Guide {
             ),
             cmd(
                 "compress",
-                "Make a smaller HEVC copy of each Instant recording given, beside its original, as the library's Compress does. --keep-only-compressed removes the original afterwards. JSON streams progress, then compressed {project, savedBytes, savedPercent, keptOriginal} or skipped {project, reason} per recording.",
+                "Make a smaller HEVC copy of each Instant recording given, beside its original, as the library's Compress does. --keep-only-compressed removes the original afterwards. JSON streams progress, then compressed {project, savedBytes, savedPercent, keptOriginal}, skipped {project, reason} or failed {project, error} per recording, and a last error when any failed.",
                 OutputMode::Ndjson,
-                &["progress", "compressed", "skipped"],
+                &["progress", "compressed", "skipped", "failed", "error"],
             ),
             cmd(
                 "screenshot",
-                "Capture a still of a screen/window. JSON emits {path,width,height}.",
+                "Capture a still of a screen/window, or with --area of one part of a screen. JSON emits {path,width,height}.",
                 OutputMode::SingleJson,
                 &[],
             ),
             cmd(
-                "update",
-                "Ask the desktop app to check GitHub Releases for a signed update and install it.",
+                "open",
+                "Open a .ever recording, a screenshot project or a video file on the person's screen, in FrameEver or their video player. JSON emits {requested, path} once the request is handed over.",
                 OutputMode::SingleJson,
                 &[],
             ),
+            CommandDoc {
+                notes: Some(
+                    "Nobody has to click anything. FrameEver is started in the background when it is not running. It downloads and verifies the signed release from GitHub, installs it, closes and opens again. The command ends at `installing`, because the installer replaces this command too: do not run `frameever` for about a minute, then compare `frameever version` with `version` from the event. `error` codes: `busy` (a recording, export, import or transcription is running; nothing was interrupted, run it again afterwards), `unsaved` (an open editor could not save), `unreachable` (FrameEver did not start or answer), `failed` (no network, or the download or install failed). `--check` ends at `available` or `upToDate` and does not install.",
+                ),
+                ..cmd(
+                    "update",
+                    "Update FrameEver to the newest release from start to finish. Ends with `installing` {currentVersion, version} or `upToDate` {currentVersion}.",
+                    OutputMode::Ndjson,
+                    &[
+                        "downloading",
+                        "available",
+                        "upToDate",
+                        "installing",
+                        "error",
+                    ],
+                )
+            },
             cmd(
                 "agents install",
                 "Install the FrameEver skill into a skills folder: --target <agents|claude|antigravity|agent id> or --folder <path>. --dry-run previews; --yes skips the prompt.",

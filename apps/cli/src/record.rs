@@ -136,6 +136,10 @@ impl RecordParams {
             args.push("--screen".to_string());
             args.push(id.to_string());
         }
+        if let Some(area) = &self.target.area {
+            args.push("--area".to_string());
+            args.push(area.to_string());
+        }
         if let Some(id) = &self.target.window {
             args.push("--window".to_string());
             args.push(id.to_string());
@@ -733,24 +737,7 @@ async fn run_detached(params: RecordParams, format: OutputFormat) -> Result<(), 
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
 
-    // Detach from the parent so closing the parent's shell/pipeline does not signal the recording
-    // worker. On unix this means a new process group; on Windows, no console + a new process group so
-    // a Ctrl-C / console-close in the launching terminal does not reach the worker.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-
-    let child = command
-        .spawn()
+    let child = crate::detached::spawn(&mut command)
         .map_err(|e| format!("Could not start the recording worker: {e}"))?;
     let pid = child.id();
 
@@ -1878,7 +1865,7 @@ fn resolve_target(params: &RecordParams) -> Result<ScreenCaptureTarget, String> 
         (Some(id), _) => frameever_recording::screen_capture::list_displays()
             .into_iter()
             .find(|s| &s.0.id == id)
-            .map(|(s, _)| ScreenCaptureTarget::Display { id: s.id })
+            .map(|(s, _)| crate::area::on_screen(s.id, params.target.area))
             .ok_or_else(|| {
                 let available: Vec<String> = frameever_recording::screen_capture::list_displays()
                     .into_iter()
@@ -1888,7 +1875,7 @@ fn resolve_target(params: &RecordParams) -> Result<ScreenCaptureTarget, String> 
                     "Screen with id '{id}' not found. Available screen ids: {available:?} \
                      (see `frameever targets screens`)"
                 )
-            }),
+            })?,
         (_, Some(id)) => frameever_recording::screen_capture::list_windows()
             .into_iter()
             .find(|s| &s.0.id == id)
@@ -1956,6 +1943,8 @@ struct RecordTargets {
     /// ID of the screen to capture
     #[arg(long, group = "target")]
     screen: Option<DisplayId>,
+    #[arg(long, requires = "screen", conflicts_with_all = ["window", "audio"], allow_hyphen_values = true, value_name = "X,Y,WIDTH,HEIGHT", help = crate::area::HELP)]
+    area: Option<crate::area::Area>,
     /// ID of the window to capture
     #[arg(long, group = "target")]
     window: Option<WindowId>,
@@ -2107,6 +2096,7 @@ mod tests {
     fn camera_only_params(mode: RecordMode, path: PathBuf, mic: Option<String>) -> RecordParams {
         RecordParams {
             target: RecordTargets {
+                area: None,
                 screen: None,
                 window: None,
                 audio: false,
@@ -2126,6 +2116,7 @@ mod tests {
     fn screen_params(mode: RecordMode, video_bitrate: Option<f64>) -> RecordParams {
         RecordParams {
             target: RecordTargets {
+                area: None,
                 screen: Some("1".parse().unwrap()),
                 window: None,
                 audio: false,
@@ -2145,6 +2136,7 @@ mod tests {
         };
         let audio_only = RecordParams {
             target: RecordTargets {
+                area: None,
                 screen: None,
                 window: None,
                 audio: true,
@@ -2637,6 +2629,17 @@ mod tests {
         let mut argv = vec!["record"];
         argv.extend_from_slice(args);
         <Record as clap::Parser>::try_parse_from(argv).map(|record| record.params)
+    }
+
+    #[test]
+    fn an_area_needs_its_screen_and_reaches_the_detached_worker() {
+        assert!(parse_record(&["--area", "0,0,640,480"]).is_err());
+        assert!(parse_record(&["--window", "1", "--area", "0,0,640,480"]).is_err());
+        let params = parse_record(&["--screen", "1", "--area", "8,0,640,480"]).unwrap();
+        let worker = params.to_cli_args();
+        let worker = parse_record(&worker.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+        assert_eq!(worker.target.area, params.target.area);
+        assert!(worker.target.area.is_some());
     }
 
     #[test]

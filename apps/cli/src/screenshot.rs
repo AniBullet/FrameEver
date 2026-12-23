@@ -12,6 +12,8 @@ pub struct Screenshot {
     /// ID of the screen to capture (see `frameever targets screens`)
     #[arg(long, group = "target")]
     screen: Option<DisplayId>,
+    #[arg(long, requires = "screen", conflicts_with = "window", allow_hyphen_values = true, value_name = "X,Y,WIDTH,HEIGHT", help = crate::area::HELP)]
+    area: Option<crate::area::Area>,
     /// ID of the window to capture (see `frameever targets windows`)
     #[arg(long, group = "target")]
     window: Option<WindowId>,
@@ -47,7 +49,7 @@ impl Screenshot {
 
     async fn run_inner(self, format: OutputFormat) -> Result<(), String> {
         let target = match (self.screen, self.window) {
-            (Some(id), _) => resolve_screen(&id)?,
+            (Some(id), _) => resolve_screen(&id, self.area)?,
             (_, Some(id)) => resolve_window(&id)?,
             _ => {
                 return Err(
@@ -83,18 +85,21 @@ impl Screenshot {
     }
 }
 
-fn resolve_screen(id: &DisplayId) -> Result<ScreenCaptureTarget, String> {
+fn resolve_screen(
+    id: &DisplayId,
+    area: Option<crate::area::Area>,
+) -> Result<ScreenCaptureTarget, String> {
     frameever_recording::screen_capture::list_displays()
         .into_iter()
         .find(|s| &s.0.id == id)
-        .map(|(s, _)| ScreenCaptureTarget::Display { id: s.id })
+        .map(|(s, _)| crate::area::on_screen(s.id, area))
         .ok_or_else(|| {
             let available: Vec<String> = frameever_recording::screen_capture::list_displays()
                 .into_iter()
                 .map(|(s, _)| s.id.to_string())
                 .collect();
             format!("Screen with id '{id}' not found. Available screen ids: {available:?}")
-        })
+        })?
 }
 
 fn resolve_window(id: &WindowId) -> Result<ScreenCaptureTarget, String> {

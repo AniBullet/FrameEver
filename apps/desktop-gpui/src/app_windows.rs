@@ -594,6 +594,8 @@ pub fn init(main: WindowHandle<MainWindow>, session: Entity<RecordingSession>, c
     crate::deeplink::init(cx);
     #[cfg(any(windows, target_os = "macos"))]
     crate::installer_control::init(cx);
+    #[cfg(any(windows, target_os = "macos"))]
+    crate::updates::requests::init(cx);
 }
 
 fn open_preparing_studio_editor(session: &Entity<RecordingSession>, cx: &mut App) {

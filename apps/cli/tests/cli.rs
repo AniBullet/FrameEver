@@ -73,6 +73,7 @@ fn help_succeeds_and_lists_commands() {
         "screenshot",
         "recordings",
         "update",
+        "open",
         "agents",
         "targets",
         "doctor",
@@ -119,6 +120,7 @@ fn subcommand_help_succeeds() {
         "screenshot",
         "recordings",
         "update",
+        "open",
         "agents",
         "targets",
         "doctor",
@@ -886,7 +888,7 @@ fn guide_json_is_parseable_and_self_describing() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let json = parse_json(&output);
     assert_eq!(json["binary"], "frameever");
-    assert_eq!(json["schemaVersion"], 4);
+    assert_eq!(json["schemaVersion"], 5);
     assert!(json["commands"].is_array());
     assert!(json["env"].is_array());
     assert!(json["outputConvention"].is_object());
@@ -1584,4 +1586,130 @@ fn write_named_meta(project: &Path, name: &str) {
         serde_json::to_vec_pretty(&meta).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn compress_failures_are_reported_as_json_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("gone.mp4");
+    let output = run(&["compress", missing.to_str().unwrap(), "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let events: Vec<Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["type"], "failed");
+    assert_eq!(events[1]["type"], "error");
+    assert!(events[1]["error"].is_string());
+}
+
+#[test]
+fn open_refuses_a_path_that_does_not_exist() {
+    let output = run(&["open", "missing-recording.ever", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(parse_json(&output)["error"].is_string());
+}
+
+fn desktop_stand_in(states: Vec<Value>) -> (tempfile::TempDir, std::thread::JoinHandle<Vec<u32>>) {
+    use std::io::{Read, Write};
+
+    let secret = 0x0123_4567_89ab_cdef_u64;
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    std::fs::write(
+        dir.path()
+            .join(frameever_utils::update_request::ENDPOINT_FILE_NAME),
+        format!(
+            "{}:{}:{secret:016x}",
+            std::process::id(),
+            listener.local_addr().unwrap().port()
+        ),
+    )
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        states
+            .into_iter()
+            .map(|state| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0_u8; 12];
+                stream.read_exact(&mut request).unwrap();
+                assert_eq!(request[..8], secret.to_be_bytes());
+                stream.write_all(state.to_string().as_bytes()).unwrap();
+                u32::from_be_bytes(request[8..].try_into().unwrap())
+            })
+            .collect()
+    });
+    (dir, server)
+}
+
+fn update_state(state: &str, error: Option<&str>) -> Value {
+    serde_json::json!({
+        "currentVersion": "1.0.0", "state": state, "version": "1.1.0",
+        "percent": 50, "busy": false, "error": error,
+    })
+}
+
+#[test]
+fn update_drives_the_app_from_check_to_install_and_leaves_when_it_quits() {
+    use frameever_utils::update_request::UpdateRequest;
+
+    let (dir, server) = desktop_stand_in(vec![
+        update_state("checking", None),
+        update_state("available", None),
+        update_state("downloading", None),
+        update_state("downloading", None),
+        update_state("ready", None),
+        update_state("installing", None),
+    ]);
+    let shared = Path::new(env!("CARGO_BIN_EXE_frameever"));
+    let own = shared.with_file_name(format!(
+        "frameever-update-test-{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::copy(shared, &own).unwrap();
+    let output = Command::new(&own)
+        .args(["update", "--json"])
+        .env("FRAMEEVER_GPUI_APP_DATA_DIR", dir.path())
+        .output();
+    std::fs::remove_file(&own).unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let kinds: Vec<Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect();
+    assert_eq!(kinds[0]["type"], "downloading");
+    assert_eq!(kinds[1]["type"], "installing");
+    assert_eq!(kinds[1]["currentVersion"], "1.0.0");
+    assert_eq!(kinds[1]["version"], "1.1.0");
+    assert_eq!(
+        server.join().unwrap(),
+        [
+            UpdateRequest::Check,
+            UpdateRequest::Status,
+            UpdateRequest::Download,
+            UpdateRequest::Status,
+            UpdateRequest::Status,
+            UpdateRequest::Install,
+        ]
+        .map(UpdateRequest::code)
+    );
+}
+
+#[test]
+fn update_check_reports_a_failure_with_its_code() {
+    let (dir, server) = desktop_stand_in(vec![update_state("failed", Some("offline"))]);
+    let output = frameever()
+        .args(["update", "--check", "--json"])
+        .env("FRAMEEVER_GPUI_APP_DATA_DIR", dir.path())
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let event = parse_json(&output);
+    assert_eq!(event["type"], "error");
+    assert_eq!(event["code"], "failed");
+    assert_eq!(event["error"], "offline");
 }
