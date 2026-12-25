@@ -119,11 +119,11 @@ pub const DARK: Brand = Brand {
         ok(0.24, 0.006, NEUTRAL_HUE),
         ok(0.25, 0.006, NEUTRAL_HUE),
         ok(0.265, 0.006, NEUTRAL_HUE),
-        ok(0.29, 0.006, NEUTRAL_HUE),
+        ok(0.35, 0.006, NEUTRAL_HUE),
         ok(0.53, 0.006, NEUTRAL_HUE),
         ok(0.6, 0.006, NEUTRAL_HUE),
         ok(0.66, 0.007, NEUTRAL_HUE),
-        ok(0.72, 0.008, NEUTRAL_HUE),
+        ok(0.74, 0.008, NEUTRAL_HUE),
         ok(0.94, 0.003, NEUTRAL_HUE),
     ],
     klein: [
@@ -188,11 +188,11 @@ pub const LIGHT: Brand = Brand {
         ok(0.94, 0.004, NEUTRAL_HUE),
         ok(0.925, 0.004, NEUTRAL_HUE),
         ok(0.905, 0.005, NEUTRAL_HUE),
-        ok(0.875, 0.005, NEUTRAL_HUE),
+        ok(0.86, 0.005, NEUTRAL_HUE),
         ok(0.6, 0.007, NEUTRAL_HUE),
         ok(0.56, 0.007, NEUTRAL_HUE),
         ok(0.52, 0.008, NEUTRAL_HUE),
-        ok(0.49, 0.01, NEUTRAL_HUE),
+        ok(0.46, 0.01, NEUTRAL_HUE),
         ok(0.205, 0.006, NEUTRAL_HUE),
     ],
     klein: [
@@ -319,7 +319,7 @@ color_layer! {
     primary_foreground: b.fixed.white, b.fixed.white;
     link: b.k(11), b.k(9);
     ring: b.k(11), b.k(9);
-    selection: b.n(7), b.n(6);
+    selection: b.n(7), b.n(7);
     selection_foreground: b.n(12), b.n(12);
     border: b.n(6), b.n(6);
     border_strong: b.n(8), b.n(8);
@@ -749,6 +749,33 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_selected_item_stands_out_from_what_is_around_it() {
+        const PAIRS: [(&str, f64); 6] = [
+            ("background", 1.4),
+            ("card", 1.35),
+            ("popover", 1.35),
+            ("sidebar", 1.35),
+            ("secondary", 1.25),
+            ("accent", 1.2),
+        ];
+        let mut weak = Vec::new();
+        for appearance in BOTH {
+            for (around, least) in PAIRS {
+                let ratio = contrast(
+                    semantic(appearance, "selection"),
+                    semantic(appearance, around),
+                );
+                if ratio < least {
+                    weak.push(format!(
+                        "{appearance:?} selection on {around} is {ratio:.2}:1"
+                    ));
+                }
+            }
+        }
+        assert!(weak.is_empty(), "{weak:#?}");
     }
 
     #[test]

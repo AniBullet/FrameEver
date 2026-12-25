@@ -603,7 +603,7 @@ impl Theme {
     pub fn settings_hover(&self) -> Hsla {
         match self.material {
             Some(material) => material.hover.into(),
-            None => self.secondary.into(),
+            None => self.accent.into(),
         }
     }
 

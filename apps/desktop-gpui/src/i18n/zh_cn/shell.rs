@@ -700,6 +700,12 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Center on screen", "移到屏幕中央"),
     ("App sound only", "只录程序声音"),
     (
+        "Windows record their app's sound only",
+        "录窗口时只录该程序的声音",
+    ),
+    ("Windows record all sounds", "录窗口时录全部声音"),
+    ("App only", "仅程序"),
+    (
         "The window is still being resized. Try starting again.",
         "窗口还在调整大小，请稍后再试一次。",
     ),

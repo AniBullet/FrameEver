@@ -42,6 +42,7 @@ A shared style goes into `design.css`; a token goes into `tokens.json`.
 
 - Every capability the surface has upstream keeps a place, cloud and account features aside. The page ends with a "Where everything went" table that names the place of each one; implementation tickets check against it.
 - The surface holds controls and state, not the manual (`docs/copy-style.md`, "Progressive disclosure"). What a hint would say goes into a tooltip, a popover or that table.
+- One look per state, on every surface: hover is `accent`, the selected item is `selection` with `selection_foreground`, a control that is on is `primary`. Two states never share a fill with each other or with the surface under them; the token, segmented control and menu tests check it.
 - Icons: only names listed in `apps/desktop-gpui/assets/icons/sources.json`. Draw them at 14, 16 or 20 px, 12 px for a filled glyph, and 24 px or larger for an empty state. A 15 px icon sits off the grid and looks soft beside a 16 px one. A design that needs a new glyph names it in the ticket and uses a listed icon until the feature lands.
 - A page shows the states a press can reach; what it cannot show (drags, hover-only controls, shortcuts) is written in its tables.
 

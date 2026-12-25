@@ -9,6 +9,7 @@
 mod recording_options;
 pub mod shell;
 pub(crate) mod surfaces;
+mod window_sound;
 
 use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
 use gpui::{
@@ -221,10 +222,6 @@ fn glass_hover(theme: Theme) -> Hsla {
 
 fn glass_press(theme: Theme) -> Hsla {
     glass_tint(theme, 0.1, 0.11)
-}
-
-fn glass_selected(theme: Theme) -> Hsla {
-    glass_tint(theme, 0.08, 0.1)
 }
 
 fn capture_hover_fill(theme: Theme, selected: bool) -> Hsla {
@@ -811,6 +808,7 @@ pub struct MainWindow {
     recording_options_save_failed: bool,
     recording_options_presets: recording_options::OwnPresets,
     recording_options_menu: Option<ui::MenuState>,
+    window_sound_menu: Option<ui::MenuState>,
     recording_options_trigger: FocusHandle,
     recording_options_focus: FocusHandle,
     mode_hover: ModeHoverState,
@@ -1107,6 +1105,7 @@ impl MainWindow {
             recording_options_save_failed: false,
             recording_options_presets: Default::default(),
             recording_options_menu: None,
+            window_sound_menu: None,
             recording_options_trigger: cx.focus_handle().tab_stop(true).tab_index(0),
             recording_options_focus: cx.focus_handle(),
             mode_hover: ModeHoverState::default(),
@@ -2942,6 +2941,7 @@ impl Render for MainWindow {
             .children(self.render_mode_hover(cx))
             .children(self.render_recording_options(cx))
             .children(self.render_recording_options_menu(cx))
+            .children(self.render_window_sound_menu(cx))
             .when(
                 // The controls bar owns the live-recording UI; this overlay is
                 // the fallback for when the bar window failed to open.
@@ -2967,7 +2967,9 @@ impl Render for MainWindow {
             })
             .children(self.palette.view())
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.recording_options_menu_key(&event.keystroke.key, cx) {
+                if this.recording_options_menu_key(&event.keystroke.key, cx)
+                    || this.window_sound_menu_key(&event.keystroke.key, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -3099,12 +3101,7 @@ impl MainWindow {
             .items_center()
             .justify_center()
             .p(px(14.))
-            .bg(gpui::hsla(
-                0.,
-                0.,
-                0.,
-                if theme.is_dark() { 0.55 } else { 0.32 },
-            ))
+            .bg(theme.overlay)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| on_dismiss(this, cx)))
             .child(
@@ -5029,7 +5026,7 @@ impl MainWindow {
             .w_full()
             .rounded(px(10.))
             .cursor_pointer()
-            .when(selected, |this| this.bg(glass_selected(theme)))
+            .when(selected, |this| this.bg(theme.selection))
             .when(!selected, |this| {
                 this.hover(move |style| style.bg(glass_hover(theme)))
                     .active(move |style| style.bg(glass_press(theme)))
@@ -5392,11 +5389,14 @@ impl MainWindow {
                     .child(div().min_w_0().truncate().child(value)),
             )
             .map(|this| match (menu, pill) {
-                (None, pill) => this.child(ui::Toggle::settings(
-                    &theme,
-                    SharedString::from(format!("{id}-switch")),
-                    pill == PillState::On,
-                )),
+                (None, pill) => {
+                    this.children(self.render_window_sound(cx))
+                        .child(ui::Toggle::settings(
+                            &theme,
+                            SharedString::from(format!("{id}-switch")),
+                            pill == PillState::On,
+                        ))
+                }
                 (Some(_), PillState::On | PillState::Off) => this.child(
                     svg()
                         .path("icons/chevron-down.svg")

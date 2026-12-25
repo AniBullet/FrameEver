@@ -596,6 +596,24 @@ mod tests {
     }
 
     #[test]
+    fn the_row_under_the_pointer_differs_from_the_menu() {
+        for appearance in [
+            crate::theme::Appearance::Dark,
+            crate::theme::Appearance::Light,
+        ] {
+            let theme = Theme::new(appearance);
+            let state = MenuState::new(gpui::point(px(0.), px(0.)), &[]);
+            for menu in [
+                Menu::settings(&theme, "settings", Vec::new(), &state),
+                Menu::plain(&theme, "plain", Vec::new(), &state),
+                Menu::editor(&theme, "editor", Vec::new(), &state),
+            ] {
+                assert_ne!(menu.hover, menu.bg, "{:?}", menu.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_select_menu_uses_the_trigger_bounds_and_current_value() {
         let bounds = Bounds::new(point(px(100.), px(80.)), gpui::size(px(160.), px(36.)));
         let menu = MenuState::anchored(bounds, &items(Some(2)));

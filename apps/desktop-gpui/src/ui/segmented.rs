@@ -138,7 +138,7 @@ impl SegmentedControl {
             item_height: Some(px(crate::theme::CONTROL_HEIGHT - 6.)),
             item_gap: px(4.),
             icon_size: px(14.),
-            selected_bg: Some(theme.secondary.into()),
+            selected_bg: Some(theme.selection.into()),
             selected_text: theme.settings_text(),
             idle_text: theme.settings_muted(),
             hover_bg: Some(theme.settings_hover()),
@@ -157,7 +157,7 @@ impl SegmentedControl {
             item_padding_x: px(10.),
             item_padding_y: px(0.),
             item_height: Some(px(crate::theme::CONTROL_HEIGHT - 6.)),
-            selected_bg: Some(theme.secondary.into()),
+            selected_bg: Some(theme.selection.into()),
             selected_text: Hsla::from(editor.text_1),
             idle_text: Hsla::from(editor.text_2),
             hover_bg: Some(Hsla::from(editor.ctl_hover)),
@@ -175,7 +175,8 @@ impl SegmentedControl {
             container_border: Some(gpui::Hsla::from(theme.secondary)),
             item_padding_x: px(6.),
             item_padding_y: px(6.),
-            selected_bg: Some(gpui::Hsla::from(theme.border)),
+            selected_bg: Some(theme.selection.into()),
+            hover_bg: Some(theme.accent.into()),
             stretch: true,
             ..Self::base(theme, id, options)
         }
@@ -320,6 +321,27 @@ impl RenderOnce for SegmentedControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chosen_segment_and_the_hovered_one_differ_from_the_trough() {
+        for appearance in [
+            crate::theme::Appearance::Dark,
+            crate::theme::Appearance::Light,
+        ] {
+            let theme = Theme::new(appearance);
+            for control in [
+                SegmentedControl::settings(&theme, "settings", Vec::new()),
+                SegmentedControl::editor(&theme, "editor", Vec::new()),
+                SegmentedControl::icons(&theme, "icons", Vec::new()),
+            ] {
+                let selection = Some(Hsla::from(theme.selection));
+                assert_eq!(control.selected_bg, selection, "{:?}", control.id);
+                assert_ne!(control.selected_bg, control.container_bg);
+                assert_ne!(control.hover_bg, control.container_bg);
+                assert_ne!(control.hover_bg, control.selected_bg);
+            }
+        }
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Quality {

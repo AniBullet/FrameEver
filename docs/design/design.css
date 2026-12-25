@@ -458,7 +458,7 @@ td.dim {
 }
 
 .seg button.on {
-	background: var(--secondary);
+	background: var(--selection);
 	color: var(--foreground);
 }
 

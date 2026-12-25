@@ -6,11 +6,11 @@
 	--neutral-4: oklch(0.24 0.006 266);
 	--neutral-5: oklch(0.25 0.006 266);
 	--neutral-6: oklch(0.265 0.006 266);
-	--neutral-7: oklch(0.29 0.006 266);
+	--neutral-7: oklch(0.35 0.006 266);
 	--neutral-8: oklch(0.53 0.006 266);
 	--neutral-9: oklch(0.6 0.006 266);
 	--neutral-10: oklch(0.66 0.007 266);
-	--neutral-11: oklch(0.72 0.008 266);
+	--neutral-11: oklch(0.74 0.008 266);
 	--neutral-12: oklch(0.94 0.003 266);
 	--klein-1: oklch(0.18 0.03 266.4);
 	--klein-2: oklch(0.205 0.05 266.4);
@@ -162,11 +162,11 @@
 	--neutral-4: oklch(0.94 0.004 266);
 	--neutral-5: oklch(0.925 0.004 266);
 	--neutral-6: oklch(0.905 0.005 266);
-	--neutral-7: oklch(0.875 0.005 266);
+	--neutral-7: oklch(0.86 0.005 266);
 	--neutral-8: oklch(0.6 0.007 266);
 	--neutral-9: oklch(0.56 0.007 266);
 	--neutral-10: oklch(0.52 0.008 266);
-	--neutral-11: oklch(0.49 0.01 266);
+	--neutral-11: oklch(0.46 0.01 266);
 	--neutral-12: oklch(0.205 0.006 266);
 	--klein-1: oklch(0.99 0.004 266.4);
 	--klein-2: oklch(0.975 0.011 266.4);
@@ -232,7 +232,7 @@
 	--primary-foreground: var(--white);
 	--link: var(--klein-9);
 	--ring: var(--klein-9);
-	--selection: var(--neutral-6);
+	--selection: var(--neutral-7);
 	--selection-foreground: var(--neutral-12);
 	--border: var(--neutral-6);
 	--border-strong: var(--neutral-8);

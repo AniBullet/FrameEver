@@ -2197,6 +2197,16 @@ async fn start_attempt(
     })
 }
 
+pub fn records_app_sound() -> bool {
+    #[cfg(windows)]
+    {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(frameever_recording::sources::screen_capture::records_app_sound)
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 pub fn records_window_alone(
     config: &StartConfig,
     settings: &crate::store::GeneralSettings,

@@ -336,16 +336,8 @@ pub struct TargetSelect {
     arranged: HashMap<String, ArrangedWindow>,
     pub focus_window: bool,
     pub focus_center: bool,
-    pub window_audio_only: bool,
     pub span: Option<SpanArea>,
     _poll: Option<gpui::Task<()>>,
-}
-
-#[derive(Clone, Copy)]
-enum WindowSwitch {
-    Alone,
-    Center,
-    AppSound,
 }
 
 #[derive(Clone)]
@@ -419,7 +411,6 @@ impl TargetSelect {
             arranged: HashMap::new(),
             focus_window: saved_focus(),
             focus_center: crate::store::GeneralSettings::load().focus_center,
-            window_audio_only: crate::store::GeneralSettings::load().window_audio_only,
             span: None,
             _poll: None,
         });
@@ -447,9 +438,7 @@ impl TargetSelect {
         if self.mode.is_none() && mode.is_some() {
             crate::foreign_window::put_back_all(self.take_arranged(), cx.background_executor());
             self.focus_window = saved_focus();
-            let saved = crate::store::GeneralSettings::load();
-            self.focus_center = saved.focus_center;
-            self.window_audio_only = saved.window_audio_only;
+            self.focus_center = crate::store::GeneralSettings::load().focus_center;
         }
         if self.mode == mode {
             cx.notify();
@@ -3805,41 +3794,28 @@ impl OverlayWindow {
         entries
     }
 
-    fn window_menu_items(
-        &self,
-        window: AreaRect,
-        cx: &App,
-    ) -> (Vec<crate::ui::MenuItem>, Vec<WindowSwitch>) {
+    fn window_menu_items(&self, window: AreaRect, cx: &App) -> (Vec<crate::ui::MenuItem>, usize) {
         let mut items = Vec::new();
-        let mut switches = Vec::new();
         if FOCUS_SUPPORTED && crate::foreign_window::can_arrange() {
             let select = self.select.read(cx);
             items.push(crate::ui::MenuItem::new(
                 t!("Record only this window"),
                 select.focus_window,
             ));
-            switches.push(WindowSwitch::Alone);
             if select.focus_window {
                 items.push(crate::ui::MenuItem::new(
                     t!("Center on screen"),
                     select.focus_center,
                 ));
-                switches.push(WindowSwitch::Center);
             }
         }
-        if cfg!(windows) {
-            items.push(crate::ui::MenuItem::new(
-                t!("App sound only"),
-                self.select.read(cx).window_audio_only,
-            ));
-            switches.push(WindowSwitch::AppSound);
-        }
+        let focus_rows = items.len();
         items.extend(
             self.window_menu_entries(window)
                 .into_iter()
                 .map(|(label, checked, _)| crate::ui::MenuItem::new(label, checked)),
         );
-        (items, switches)
+        (items, focus_rows)
     }
 
     fn open_window_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -3882,25 +3858,21 @@ impl OverlayWindow {
             cx.notify();
             return;
         };
-        let (_, switches) = self.window_menu_items(window, cx);
-        if let Some(switch) = switches.get(index) {
+        let (_, focus_rows) = self.window_menu_items(window, cx);
+        if index < focus_rows {
             let select = self.select.read(cx);
-            let (focus, center, app_sound) = (
-                select.focus_window,
-                select.focus_center,
-                select.window_audio_only,
-            );
-            match switch {
-                WindowSwitch::Alone => self.set_focus(!focus, cx),
-                WindowSwitch::Center => self.set_focus_center(!center, cx),
-                WindowSwitch::AppSound => self.set_window_audio_only(!app_sound, cx),
+            let (focus, center) = (select.focus_window, select.focus_center);
+            if index == 0 {
+                self.set_focus(!focus, cx);
+            } else {
+                self.set_focus_center(!center, cx);
             }
             return;
         }
         let frame = self
             .window_menu_entries(window)
             .into_iter()
-            .nth(index - switches.len())
+            .nth(index - focus_rows)
             .map(|(_, _, frame)| frame);
         match frame {
             Some(frame) => self.arrange_active_window(Arrangement::Frame(frame), false, cx),
@@ -3939,21 +3911,6 @@ impl OverlayWindow {
         } else {
             self.put_active_window_back(cx);
         }
-    }
-
-    fn set_window_audio_only(&mut self, only: bool, cx: &mut Context<Self>) {
-        self.select.update(cx, |select, cx| {
-            select.window_audio_only = only;
-            cx.notify();
-        });
-        if !crate::store::set_store_setting(
-            crate::store::GENERAL_SETTINGS,
-            "windowAudioOnly",
-            serde_json::Value::Bool(only),
-        ) {
-            tracing::warn!("could not save the window sound choice");
-        }
-        cx.notify();
     }
 
     fn set_focus_center(&mut self, center: bool, cx: &mut Context<Self>) {

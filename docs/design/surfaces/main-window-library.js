@@ -622,7 +622,7 @@ class MainWindow {
 			<div class="targets">${targets.map(([id, ic, en, zh]) => `<button class="${target === id ? "on" : ""}" data-a="target" data-v="${id}">${id === "display" || id === "window" ? `<span class="choose">${icon("chevron-down", "sm")}</span>` : ""}${icon(ic, "lg")}${L(en, zh)}</button>`).join("")}<div class="stack">${screenlessTiles}</div></div>
 			<div class="device ${target === "audio" ? "off" : ""}">${icon("webcam")}<span class="grow">${L("Camera", "摄像头")}</span><em>${target === "audio" ? L("Not recorded", "不录制") : L("No camera", "无摄像头")}</em>${icon("chevron-down", "sm")}</div>
 			<div class="device">${icon("mic")}<span class="grow">${L("Microphone", "麦克风")}</span><em>${L("Default", "默认")}</em>${icon("chevron-down", "sm")}</div>
-			<div class="device">${icon("volume-2")}<span class="grow">${L("System audio", "系统声音")}</span><button class="switch on" data-a="toggle"></button></div>
+			<div class="device">${icon("volume-2")}<span class="grow">${L("System audio", "系统声音")}</span>${target === "audio" ? "" : `<button class="btn ghost sm" style="font-weight:400;color:var(--muted-foreground)" title="${pick("Windows record their app's sound only", "录窗口时只录该程序的声音")}">${L("App only", "仅程序")}${icon("chevron-down", "sm")}</button>`}<button class="switch on" data-a="toggle"></button></div>
 			<div class="start-row"><button class="btn primary tall" data-a="start">${FE.recordGlyph()}${startLabel}</button></div>
 		</div><div class="rec-foot">${foot}</div></div>`;
 	}

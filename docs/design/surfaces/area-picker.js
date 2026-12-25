@@ -68,7 +68,6 @@ const s = {
 	menu: null,
 	focusWin: false,
 	center: false,
-	appSound: true,
 	cam: -1,
 	mic: 0,
 };
@@ -338,7 +337,7 @@ const menuBody = (st) => {
 				"",
 			)}</div></div><hr>${menuRow("noop", 0, L("All recording settings", "全部录制设置"), false)}`;
 	if (id === "win")
-		return `<button class="pop-row" data-a="focus"><span class="grow">${L("Only this window", "只录这个窗口")}</span><span class="switch ${st.focusWin ? "on" : ""}"></span></button><button class="pop-row" data-a="center" ${st.focusWin ? "" : "disabled"}><span class="grow">${L("Center on screen", "移到屏幕中央")}</span><span class="switch ${st.center ? "on" : ""}"></span></button><button class="pop-row" data-a="app-sound"><span class="grow">${L("App sound only", "只录程序声音")}</span><span class="switch ${st.appSound ? "on" : ""}"></span></button><hr><div class="pop-sub">${L("Resize the window", "调整窗口大小")}</div>${["16:9", "4:3", "1:1", "9:16"].map((r) => menuRow("noop", r, r, false)).join("")}${sizes
+		return `<button class="pop-row" data-a="focus"><span class="grow">${L("Only this window", "只录这个窗口")}</span><span class="switch ${st.focusWin ? "on" : ""}"></span></button><button class="pop-row" data-a="center" ${st.focusWin ? "" : "disabled"}><span class="grow">${L("Center on screen", "移到屏幕中央")}</span><span class="switch ${st.center ? "on" : ""}"></span></button><hr><div class="pop-sub">${L("Resize the window", "调整窗口大小")}</div>${["16:9", "4:3", "1:1", "9:16"].map((r) => menuRow("noop", r, r, false)).join("")}${sizes
 			.slice(0, 2)
 			.map(([n, w, h]) => menuRow("noop", n, `${n} · ${w} × ${h}`, false))
 			.join("")}`;
@@ -806,7 +805,6 @@ const act = (a, v, el) => {
 	if (a === "countdown") s.countdown = Number(v);
 	if (a === "focus") s.focusWin = !s.focusWin;
 	if (a === "center") s.center = !s.center;
-	if (a === "app-sound") s.appSound = !s.appSound;
 	if (a === "snap") s.snap = !s.snap;
 	if (a === "ratio") {
 		s.ratio = ratios[Number(v)][2];
@@ -1285,14 +1283,6 @@ const copy = () => {
 				["Focus and Center on screen", "专注和移到屏幕中央"],
 				["Upstream only", "仅上游"],
 				["Port, in the window menu", "移植，放进窗口菜单"],
-			],
-			[
-				["App sound only", "只录程序声音"],
-				["New", "新增"],
-				[
-					"In the window menu, on by default, Windows only. The same setting as Settings › Recording",
-					"放进窗口菜单，默认开启，仅 Windows。与设置 › 录制里的是同一项",
-				],
 			],
 			[
 				["Draw, move and eight-way resize", "绘制、移动、八向调整"],

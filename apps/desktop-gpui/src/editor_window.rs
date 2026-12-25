@@ -11637,7 +11637,7 @@ impl EditorWindow {
                         .top_0()
                         .left_0()
                         .size_full()
-                        .bg(gpui::hsla(0., 0., 0., 0.5))
+                        .bg(self.theme.overlay)
                         .on_click(cx.listener(|this, _, _window, cx| {
                             this.preset_dialog = None;
                             cx.notify();
@@ -12243,11 +12243,7 @@ impl EditorWindow {
                 .rev()
                 .copied()
                 .collect();
-        let selected_bg = if theme.is_dark() {
-            gpui::hsla(0., 0., 1., 0.12)
-        } else {
-            Hsla::from(editor.card)
-        };
+        let selected_bg = Hsla::from(theme.selection);
         div()
             .id("preview-quality")
             .flex()
