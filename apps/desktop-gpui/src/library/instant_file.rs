@@ -89,6 +89,7 @@ pub fn entry(path: PathBuf) -> Entry {
         audio_only: false,
         id: Some(key(&path)),
         rebuilt: None,
+        app_icon: None,
         path,
     }
 }

@@ -80,6 +80,7 @@ pub struct FixedColors {
     pub track_zoom: Oklch,
     pub track_text: Oklch,
     pub track_audio: Oklch,
+    pub audio_wave: Oklch,
     pub track_input: Oklch,
     pub track_style: Oklch,
     pub track_mask: Oklch,
@@ -172,6 +173,7 @@ pub const DARK: Brand = Brand {
         track_zoom: TRACKS[0],
         track_text: TRACKS[1],
         track_audio: TRACKS[2],
+        audio_wave: ok(0.7, 0.13, 304.2),
         track_input: TRACKS[3],
         track_style: TRACKS[4],
         track_mask: TRACKS[5],
@@ -241,6 +243,7 @@ pub const LIGHT: Brand = Brand {
         track_zoom: TRACKS[0],
         track_text: TRACKS[1],
         track_audio: TRACKS[2],
+        audio_wave: TRACKS[2],
         track_input: TRACKS[3],
         track_style: TRACKS[4],
         track_mask: TRACKS[5],
@@ -345,6 +348,7 @@ color_layer! {
     track_zoom: b.fixed.track_zoom, b.fixed.track_zoom;
     track_text: b.fixed.track_text, b.fixed.track_text;
     track_audio: b.fixed.track_audio, b.fixed.track_audio;
+    audio_wave: b.fixed.audio_wave, b.fixed.audio_wave;
     track_input: b.fixed.track_input, b.fixed.track_input;
     track_style: b.fixed.track_style, b.fixed.track_style;
     track_mask: b.fixed.track_mask, b.fixed.track_mask;
@@ -504,6 +508,7 @@ pub(crate) mod tests {
                 ("track-zoom", fixed.track_zoom),
                 ("track-text", fixed.track_text),
                 ("track-audio", fixed.track_audio),
+                ("audio-wave", fixed.audio_wave),
                 ("track-input", fixed.track_input),
                 ("track-style", fixed.track_style),
                 ("track-mask", fixed.track_mask),
@@ -748,6 +753,17 @@ pub(crate) mod tests {
                     "{appearance:?} {hover} on {surface} is {ratio:.3}:1"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_sound_recording_is_readable_on_its_cover() {
+        for appearance in BOTH {
+            let ratio = contrast(
+                semantic(appearance, "audio_wave"),
+                semantic(appearance, "muted"),
+            );
+            assert!(ratio >= 3., "{appearance:?} is {ratio:.2}:1");
         }
     }
 

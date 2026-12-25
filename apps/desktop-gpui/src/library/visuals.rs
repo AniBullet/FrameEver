@@ -600,6 +600,7 @@ mod tests {
             audio_only: true,
             id: None,
             rebuilt: None,
+            app_icon: None,
         };
         assert!(Job::of(&studio).is_some());
         assert!(

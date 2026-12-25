@@ -13,7 +13,11 @@ use crate::{
 const CHOICES: [bool; 2] = [false, true];
 
 fn label(app_only: bool) -> &'static str {
-    if app_only { t!("App only") } else { t!("All") }
+    if app_only {
+        t!("Window sound")
+    } else {
+        t!("All sounds")
+    }
 }
 
 fn items(app_only: bool) -> Vec<ui::MenuItem> {
@@ -23,7 +27,7 @@ fn items(app_only: bool) -> Vec<ui::MenuItem> {
 }
 
 fn offered(system_audio: bool, target: Option<TargetType>) -> bool {
-    system_audio && !matches!(target, Some(TargetType::AudioOnly | TargetType::CameraOnly))
+    system_audio && !matches!(target, Some(TargetType::CameraOnly | TargetType::AudioOnly))
 }
 
 fn save(app_only: bool) -> bool {
@@ -36,16 +40,17 @@ fn save(app_only: bool) -> bool {
 
 impl MainWindow {
     pub(super) fn render_window_sound(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !crate::recording::records_app_sound() || !offered(self.system_audio, self.start_target)
+        if !crate::recording::records_app_sound()
+            || !offered(self.system_audio, self.target.or(self.start_target))
         {
             return None;
         }
         let app_only = GeneralSettings::load().window_audio_only;
         let theme = self.theme;
         let tooltip = if app_only {
-            t!("Windows record their app's sound only")
+            t!("Window recordings keep only that app's sound")
         } else {
-            t!("Windows record all sounds")
+            t!("Window recordings keep every sound")
         };
         let entity = cx.entity();
         Some(
@@ -157,11 +162,18 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_shows_only_when_a_window_recording_could_use_it() {
-        assert!(offered(true, None));
-        assert!(offered(true, Some(TargetType::Window)));
-        assert!(offered(true, Some(TargetType::Display)));
-        assert!(!offered(false, Some(TargetType::Window)));
-        assert!(!offered(true, Some(TargetType::AudioOnly)));
+    fn the_choice_is_there_before_any_window_is_picked() {
+        for target in [
+            None,
+            Some(TargetType::Display),
+            Some(TargetType::Window),
+            Some(TargetType::Area),
+        ] {
+            assert!(offered(true, target));
+            assert!(!offered(false, target));
+        }
+        for target in [TargetType::CameraOnly, TargetType::AudioOnly] {
+            assert!(!offered(true, Some(target)));
+        }
     }
 }

@@ -110,6 +110,7 @@ mod tests {
             audio_only: false,
             id: id.map(str::to_owned),
             rebuilt: None,
+            app_icon: None,
         }
     }
 

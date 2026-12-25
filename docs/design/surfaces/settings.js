@@ -331,7 +331,7 @@ const sections = [
 					{
 						k: "windowAudio",
 						en: "App sound only",
-						zh: "只录程序声音",
+						zh: "只录该程序的声音",
 						c: "switch",
 						was: ["New", "新增"],
 						kit: "switch · Windows only",

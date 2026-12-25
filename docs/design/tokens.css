@@ -49,6 +49,7 @@
 	--track-zoom: oklch(0.473 0.132 268.5);
 	--track-text: oklch(0.543 0.082 176.5);
 	--track-audio: oklch(0.471 0.125 304.2);
+	--audio-wave: oklch(0.7 0.13 304.2);
 	--track-input: oklch(0.546 0.103 73.5);
 	--track-style: oklch(0.51 0.116 350.4);
 	--track-mask: oklch(0.509 0.122 26.1);
@@ -205,6 +206,7 @@
 	--track-zoom: oklch(0.473 0.132 268.5);
 	--track-text: oklch(0.543 0.082 176.5);
 	--track-audio: oklch(0.471 0.125 304.2);
+	--audio-wave: oklch(0.471 0.125 304.2);
 	--track-input: oklch(0.546 0.103 73.5);
 	--track-style: oklch(0.51 0.116 350.4);
 	--track-mask: oklch(0.509 0.122 26.1);

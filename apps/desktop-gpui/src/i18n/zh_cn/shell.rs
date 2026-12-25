@@ -698,13 +698,17 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Locked", "已锁定"),
     ("Record only this window", "只录这个窗口"),
     ("Center on screen", "移到屏幕中央"),
-    ("App sound only", "只录程序声音"),
+    ("App sound only", "只录该程序的声音"),
     (
-        "Windows record their app's sound only",
-        "录窗口时只录该程序的声音",
+        "Window recordings keep only that app's sound",
+        "录窗口时，只录它的声音",
     ),
-    ("Windows record all sounds", "录窗口时录全部声音"),
-    ("App only", "仅程序"),
+    (
+        "Window recordings keep every sound",
+        "录窗口时，也录全部声音",
+    ),
+    ("Window sound", "窗口声音"),
+    ("All sounds", "全部声音"),
     (
         "The window is still being resized. Try starting again.",
         "窗口还在调整大小，请稍后再试一次。",

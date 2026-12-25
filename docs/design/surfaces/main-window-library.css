@@ -1571,7 +1571,7 @@ main > section .seg {
 }
 
 .art.wave .wave-bars {
-	fill: var(--muted-foreground);
+	fill: var(--audio-wave);
 }
 
 .corner.tl .i + .i {

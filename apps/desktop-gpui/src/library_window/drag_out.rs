@@ -149,6 +149,7 @@ mod tests {
             audio_only: false,
             id: None,
             rebuilt: None,
+            app_icon: None,
         };
         library.update_in(cx, |library, _, cx| {
             library.shown = true;

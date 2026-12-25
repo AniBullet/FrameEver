@@ -41,6 +41,7 @@ fn entry(name: &str, kind: MediaKind, day: u32) -> Entry {
         audio_only: false,
         id: None,
         rebuilt: None,
+        app_icon: None,
     }
 }
 

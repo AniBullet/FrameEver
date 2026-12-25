@@ -84,6 +84,7 @@ fn entry(path: PathBuf) -> Entry {
         audio_only,
         id: None,
         rebuilt: None,
+        app_icon: None,
         path,
     }
 }

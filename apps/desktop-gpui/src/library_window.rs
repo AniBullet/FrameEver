@@ -3089,13 +3089,17 @@ impl LibraryWindow {
                     } else {
                         theme.foreground
                     })
-                    .child(
-                        svg()
-                            .path(entry_icon(entry))
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .text_color(theme.muted_foreground),
-                    )
+                    .child(app_icon(entry, 16.).map_or_else(
+                        || {
+                            svg()
+                                .path(entry_icon(entry))
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .text_color(theme.muted_foreground)
+                                .into_any_element()
+                        },
+                        IntoElement::into_any_element,
+                    ))
                     .child(ui::file_name(
                         &theme,
                         "library-row-name",
@@ -3353,11 +3357,14 @@ impl LibraryWindow {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .w_full()
-                    .truncate()
                     .text_size(px(12.))
                     .text_color(theme.muted_foreground)
-                    .child(meta),
+                    .children(app_icon(entry, 14.))
+                    .child(div().min_w_0().truncate().child(meta)),
             )
             .into_any_element()
     }
@@ -3466,8 +3473,15 @@ fn wave_bars(theme: &Theme, wave: &library::visuals::Wave) -> gpui::Div {
                 .flex_1()
                 .rounded_full()
                 .h(gpui::relative(0.12 + 0.7 * f32::from(*bar) / 255.))
-                .bg(theme.muted_foreground)
+                .bg(theme.audio_wave)
         }))
+}
+
+fn app_icon(entry: &Entry, size: f32) -> Option<gpui::Img> {
+    entry
+        .app_icon
+        .clone()
+        .map(|path| img(path).size(px(size)).flex_shrink_0())
 }
 
 fn caption_band(theme: &Theme, excerpt: &str, size: f32) -> gpui::Div {

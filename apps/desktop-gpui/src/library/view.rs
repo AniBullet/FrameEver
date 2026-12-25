@@ -262,6 +262,7 @@ pub struct Entry {
     pub audio_only: bool,
     pub id: Option<String>,
     pub rebuilt: Option<PathBuf>,
+    pub app_icon: Option<PathBuf>,
 }
 
 impl Entry {
@@ -518,6 +519,7 @@ pub fn shows_new(
         audio_only: false,
         id: None,
         rebuilt: None,
+        app_icon: None,
     };
     in_all
         && state.tab.holds(kind)
@@ -828,6 +830,7 @@ mod tests {
             audio_only: false,
             id: None,
             rebuilt: None,
+            app_icon: None,
         }
     }
 

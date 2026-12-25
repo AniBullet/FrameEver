@@ -2292,6 +2292,7 @@ impl ActorBuilder {
             bail!("{AUDIO_ONLY_NEEDS_A_SOURCE}");
         }
         let recording_dir = self.output_path.clone();
+        let icon_target = self.capture_target.clone();
         let recording_lock = crate::recovery::RecordingLockHolder::default();
         let startup = spawn_studio_recording_actor(
             self.output_path,
@@ -2321,13 +2322,16 @@ impl ActorBuilder {
             recording_lock.clone(),
         );
         #[cfg(windows)]
-        {
+        let result = {
             let scope = crate::output_pipeline::PipelineBuildScope::new();
-            let result = crate::output_pipeline::finish_pipeline_startup(&scope, startup).await;
-            preserve_failed_startup(&recording_dir, result)
-        }
+            crate::output_pipeline::finish_pipeline_startup(&scope, startup).await
+        };
         #[cfg(not(windows))]
-        preserve_failed_startup(&recording_dir, startup.await)
+        let result = startup.await;
+        if result.is_ok() {
+            crate::app_icon::keep_in_background(icon_target, recording_dir.clone());
+        }
+        preserve_failed_startup(&recording_dir, result)
     }
 }
 

@@ -1083,6 +1083,7 @@ mod tests {
             audio_only,
             id: None,
             rebuilt: None,
+            app_icon: None,
         }
     }
 

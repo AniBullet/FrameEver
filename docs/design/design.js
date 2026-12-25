@@ -24,6 +24,7 @@ window.FE = (() => {
 		["compression", "Compression", "压缩", true],
 		["updates", "Updates", "更新", true],
 		["agents", "AI agents", "AI agent", true],
+		["color-options", "Colour options", "颜色方案", true],
 	];
 	const state = { ...defaults, at: "" };
 

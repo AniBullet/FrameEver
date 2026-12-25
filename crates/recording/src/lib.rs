@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod benchmark;
 pub mod camera_placement;
 pub mod capture_engine;
