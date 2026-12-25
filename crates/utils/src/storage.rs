@@ -186,6 +186,7 @@ pub fn settings_file() -> PathBuf {
 
 pub const RECORD_INPUT_KEY: &str = "captureKeyboardEvents";
 const CLASSIC_CAPTURE_KEY: &str = "classicCapture";
+pub const WINDOW_AUDIO_ONLY_KEY: &str = "windowAudioOnly";
 
 pub fn records_input(settings_file: &Path) -> bool {
     general_switch(settings_file, RECORD_INPUT_KEY).unwrap_or(true)
@@ -193,6 +194,47 @@ pub fn records_input(settings_file: &Path) -> bool {
 
 pub fn classic_capture(settings_file: &Path) -> bool {
     general_switch(settings_file, CLASSIC_CAPTURE_KEY).unwrap_or(false)
+}
+
+pub fn window_audio_only(settings_file: &Path) -> bool {
+    general_switch(settings_file, WINDOW_AUDIO_ONLY_KEY).unwrap_or(true)
+}
+
+pub fn change_settings<T>(
+    settings_file: &Path,
+    change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<T, String>,
+) -> Result<T, String> {
+    const REPLACE_ATTEMPTS: u32 = 10;
+    let mut store = match std::fs::read(settings_file) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => serde_json::Map::new(),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("The settings file could not be read: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(error) => return Err(format!("The settings file could not be read: {error}")),
+    };
+    let result = change(&mut store)?;
+    let failed = |error: std::io::Error| format!("The settings could not be saved: {error}");
+    let bytes =
+        serde_json::to_vec_pretty(&store).map_err(|error| failed(std::io::Error::other(error)))?;
+    if let Some(parent) = settings_file.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let temporary = settings_file.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&temporary, bytes).map_err(failed)?;
+    let mut attempt = 1;
+    loop {
+        match std::fs::rename(&temporary, settings_file) {
+            Ok(()) => return Ok(result),
+            Err(_) if attempt < REPLACE_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(failed(error));
+            }
+        }
+    }
 }
 
 fn general_switch(settings_file: &Path, key: &str) -> Option<bool> {
@@ -753,6 +795,35 @@ fn dedupe_existing_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_change_keeps_the_rest_and_never_replaces_an_unreadable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("store");
+        change_settings(&file, |store| {
+            store.insert("one".into(), 1.into());
+            Ok(())
+        })
+        .unwrap();
+        change_settings(&file, |store| {
+            store.insert("two".into(), 2.into());
+            Ok(())
+        })
+        .unwrap();
+        let refused: Result<(), String> = change_settings(&file, |store| {
+            store.clear();
+            Err("no".into())
+        });
+        assert!(refused.is_err());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::json!({ "one": 1, "two": 2 }));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        std::fs::write(&file, b"{ broken").unwrap();
+        assert!(change_settings(&file, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"{ broken");
+    }
 
     #[test]
     fn caption_models_live_in_our_own_local_data_folder() {

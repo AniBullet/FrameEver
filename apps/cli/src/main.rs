@@ -18,6 +18,7 @@ mod recordings;
 mod screenshot;
 mod selftest;
 mod session;
+mod settings;
 mod targets;
 mod update;
 
@@ -172,8 +173,10 @@ enum Commands {
     Export(Export),
     #[command(about = "Create captions for a Studio recording, or save them as a subtitle file")]
     Captions(captions::CaptionsArgs),
-    #[command(about = "List the editor presets saved in FrameEver")]
+    #[command(about = "List, save, rename, delete or choose the editor presets")]
     Presets(PresetsArgs),
+    #[command(about = "Read or change FrameEver's settings")]
+    Settings(settings::SettingsArgs),
     /// Render an export preview frame
     ExportPreview(ExportPreview),
     /// Inspect or validate a '.ever' project
@@ -206,8 +209,8 @@ enum Commands {
     Version(FormatArgs),
     /// Inspect or manage the `frameever` command on your PATH
     Desktop(DesktopArgs),
-    /// Print the machine-readable capability & JSON-schema manifest for agents
-    Guide(FormatArgs),
+    #[command(about = "Print how to do one kind of task, or the whole contract for scripts")]
+    Guide(GuideArgs),
     /// List the automation rules from FrameEver Settings
     Automations(AutomationsArgs),
     /// Generate shell completion scripts
@@ -249,6 +252,10 @@ enum RecordCommands {
     Start(RecordStart),
     /// Stop a detached recording started with `frameever record start --detach`
     Stop(record::RecordStopArgs),
+    #[command(about = "End a detached recording and move it to the Recycle Bin")]
+    Discard(record::RecordStopArgs),
+    #[command(about = "Add a chapter mark to a detached Studio recording at this moment")]
+    Mark(record::RecordMarkArgs),
     #[command(about = "Pause a detached recording")]
     Pause(record::RecordPauseArgs),
     #[command(about = "Continue a paused recording")]
@@ -309,6 +316,25 @@ struct PresetsArgs {
 enum PresetsCommands {
     #[command(about = "List the saved presets by name")]
     List(FormatArgs),
+    #[command(about = "Save the look of a project as a preset")]
+    Save(presets::SavePreset),
+    #[command(about = "Rename a preset")]
+    Rename(presets::RenamePreset),
+    #[command(about = "Delete a preset")]
+    Delete(presets::NamedPreset),
+    #[command(about = "Choose the preset new recordings start with")]
+    Default(presets::DefaultPreset),
+}
+
+#[derive(Args)]
+struct GuideArgs {
+    #[arg(
+        value_enum,
+        help = "The kind of task; leave it out for the whole contract"
+    )]
+    topic: Option<guide::Topic>,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
 }
 
 #[derive(Args)]
@@ -339,6 +365,10 @@ enum ProjectCommands {
     Config(ProjectConfigArgs),
     #[command(about = "Apply an editor preset saved in FrameEver to a project")]
     ApplyPreset(presets::ApplyPreset),
+    #[command(about = "Zoom in on the recorded clicks, replacing the project's zooms")]
+    AutoZoom(app::AutoZoom),
+    #[command(about = "Add music, a picture, a background picture or a camera picture")]
+    Add(app::AddMedia),
 }
 
 #[derive(Args)]
@@ -409,6 +439,8 @@ struct RecordingsListArgs {
     /// Directory to scan (defaults to every recordings folder the desktop app scans)
     #[arg(long)]
     dir: Option<PathBuf>,
+    #[arg(long, help = "List the screenshots instead of the recordings")]
+    screenshots: bool,
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
 }
@@ -603,15 +635,34 @@ async fn run(cli: Cli) -> Result<(), String> {
         Commands::Project(args) => args.run(json),
         Commands::Compress(args) => args.run(json),
         Commands::Captions(args) => args.run(json),
+        Commands::Settings(args) => args.run(json),
         Commands::Presets(args) => match args.command {
             PresetsCommands::List(args) => {
                 let format = resolve_format(json, args.format);
                 finish_json(format, presets::list(format))
             }
+            PresetsCommands::Save(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(format, args.run(format))
+            }
+            PresetsCommands::Rename(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(format, args.run(format))
+            }
+            PresetsCommands::Delete(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(format, args.delete(format))
+            }
+            PresetsCommands::Default(args) => {
+                let format = resolve_format(json, args.format);
+                finish_json(format, args.run(format))
+            }
         },
         Commands::Record(RecordArgs { command, args }) => match command {
             Some(RecordCommands::Start(args)) => args.run(json).await,
-            Some(RecordCommands::Stop(args)) => args.run(json).await,
+            Some(RecordCommands::Stop(args)) => args.run(false, json).await,
+            Some(RecordCommands::Discard(args)) => args.run(true, json).await,
+            Some(RecordCommands::Mark(args)) => args.run(json),
             Some(RecordCommands::Pause(args)) => args.run(true, json).await,
             Some(RecordCommands::Resume(args)) => args.run(false, json).await,
             Some(RecordCommands::Status(args)) => {
@@ -654,7 +705,13 @@ async fn run(cli: Cli) -> Result<(), String> {
         Commands::Desktop(args) => args.run(json),
         Commands::Guide(args) => {
             let format = resolve_format(json, args.format);
-            finish_json(format, guide::run(format))
+            finish_json(
+                format,
+                match args.topic {
+                    Some(topic) => guide::topic(topic, format),
+                    None => guide::run(format),
+                },
+            )
         }
         Commands::Automations(args) => match args.command {
             AutomationsCommands::List(a) => {
@@ -766,6 +823,8 @@ impl ProjectArgs {
                     )
                 }
             },
+            ProjectCommands::AutoZoom(args) => args.run(json),
+            ProjectCommands::Add(args) => args.run(json),
             ProjectCommands::ApplyPreset(args) => {
                 let format = resolve_format(json, args.format);
                 finish_json(
@@ -782,7 +841,12 @@ impl RecordingsArgs {
         match self.command {
             RecordingsCommands::List(args) => {
                 let format = resolve_format(json, args.format);
-                finish_json(format, recordings::list(args.dir, format))
+                let listed = if args.screenshots {
+                    recordings::list_screenshots(args.dir, format)
+                } else {
+                    recordings::list(args.dir, format)
+                };
+                finish_json(format, listed)
             }
             RecordingsCommands::Rename(args) => args.run(json),
             RecordingsCommands::Delete(args) => args.run(json),

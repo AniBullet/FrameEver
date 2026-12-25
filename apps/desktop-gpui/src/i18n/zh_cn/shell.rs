@@ -454,6 +454,10 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "Low storage. FrameEver will stop soon to save your recording.",
         "存储空间不足。帧刻即将停止录制以保存你的内容。",
     ),
+    (
+        "The window is minimized, so its picture is frozen. Open it again.",
+        "窗口已最小化，画面停住了。重新打开它。",
+    ),
     ("Paste or type your script…", "粘贴或输入文稿…"),
     ("{count} wpm", "{count} 词/分"),
     ("{count} chars/min", "{count} 字/分"),
@@ -694,6 +698,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
     ("Locked", "已锁定"),
     ("Record only this window", "只录这个窗口"),
     ("Center on screen", "移到屏幕中央"),
+    ("App sound only", "只录程序声音"),
     (
         "The window is still being resized. Try starting again.",
         "窗口还在调整大小，请稍后再试一次。",

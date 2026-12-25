@@ -50,7 +50,7 @@ impl Screenshot {
     async fn run_inner(self, format: OutputFormat) -> Result<(), String> {
         let target = match (self.screen, self.window) {
             (Some(id), _) => resolve_screen(&id, self.area)?,
-            (_, Some(id)) => resolve_window(&id)?,
+            (_, Some(id)) => crate::targets::window_to_capture(&id)?,
             _ => {
                 return Err(
                     "No target specified; pass --screen <id> or --window <id> (see `frameever targets`)"
@@ -100,14 +100,4 @@ fn resolve_screen(
                 .collect();
             format!("Screen with id '{id}' not found. Available screen ids: {available:?}")
         })?
-}
-
-fn resolve_window(id: &WindowId) -> Result<ScreenCaptureTarget, String> {
-    frameever_recording::screen_capture::list_windows()
-        .into_iter()
-        .find(|s| &s.0.id == id)
-        .map(|(s, _)| ScreenCaptureTarget::Window { id: s.id })
-        .ok_or_else(|| {
-            format!("Window with id '{id}' not found. Run `frameever targets windows` to list window ids")
-        })
 }

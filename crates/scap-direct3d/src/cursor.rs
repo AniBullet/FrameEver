@@ -4,12 +4,12 @@ use windows::{
         Direct3D11::{
             D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BLEND_DESC,
             D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA,
-            D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_NEVER,
+            D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_NEVER, D3D11_FILTER,
             D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC,
             D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE2D_DESC,
             D3D11_USAGE_DEFAULT, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer, ID3D11Device,
-            ID3D11DeviceContext, ID3D11PixelShader, ID3D11SamplerState,
-            ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
+            ID3D11DeviceContext, ID3D11PixelShader, ID3D11SamplerState, ID3D11ShaderResourceView,
+            ID3D11Texture2D, ID3D11VertexShader,
         },
         Dxgi::{
             Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
@@ -79,12 +79,40 @@ impl CursorPainter {
         Self::with_shader(device, c"ps_main", Some(D3D11_BLEND_SRC_ALPHA))
     }
 
+    pub(crate) fn opaque(
+        device: &ID3D11Device,
+        filter: D3D11_FILTER,
+        context: ID3D11DeviceContext,
+    ) -> windows::core::Result<Self> {
+        Self::build(device, c"ps_main", None, filter, context)
+    }
+
+    pub(crate) fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
+    }
+
     fn with_shader(
         device: &ID3D11Device,
         entry: &std::ffi::CStr,
         source_blend: Option<windows::Win32::Graphics::Direct3D11::D3D11_BLEND>,
     ) -> windows::core::Result<Self> {
         let context = unsafe { device.GetImmediateContext() }?;
+        Self::build(
+            device,
+            entry,
+            source_blend,
+            D3D11_FILTER_MIN_MAG_MIP_POINT,
+            context,
+        )
+    }
+
+    fn build(
+        device: &ID3D11Device,
+        entry: &std::ffi::CStr,
+        source_blend: Option<windows::Win32::Graphics::Direct3D11::D3D11_BLEND>,
+        filter: D3D11_FILTER,
+        context: ID3D11DeviceContext,
+    ) -> windows::core::Result<Self> {
         let vertex_code = compile(c"vs_main", c"vs_5_0")?;
         let pixel_code = compile(entry, c"ps_5_0")?;
         let mut vertex = None;
@@ -97,7 +125,7 @@ impl CursorPainter {
             device.CreatePixelShader(blob(&pixel_code), None, Some(&mut pixel))?;
             device.CreateSamplerState(
                 &D3D11_SAMPLER_DESC {
-                    Filter: D3D11_FILTER_MIN_MAG_MIP_POINT,
+                    Filter: filter,
                     AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
                     AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
                     AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -228,7 +256,7 @@ impl CursorPainter {
         )
     }
 
-    fn draw(
+    pub(crate) fn draw(
         &self,
         target: &ID3D11Texture2D,
         (width, height): (u32, u32),
@@ -258,8 +286,7 @@ impl CursorPainter {
             self.context
                 .UpdateSubresource(&self.rect, 0, None, rect.as_ptr().cast(), 0, 0);
             self.context.OMSetRenderTargets(Some(&[target_view]), None);
-            self.context
-                .OMSetBlendState(&self.blend, None, u32::MAX);
+            self.context.OMSetBlendState(&self.blend, None, u32::MAX);
             self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -314,7 +341,11 @@ impl DesktopRotation {
         })
     }
 
-    pub(crate) fn draw(&self, target: &ID3D11Texture2D, size: (u32, u32)) -> windows::core::Result<()> {
+    pub(crate) fn draw(
+        &self,
+        target: &ID3D11Texture2D,
+        size: (u32, u32),
+    ) -> windows::core::Result<()> {
         self.quad.draw(target, size, (0, 0), size, &self.view)
     }
 }
@@ -516,7 +547,12 @@ pub(crate) mod tests {
         },
     };
 
-    fn texture(device: &ID3D11Device, size: u32, bind: u32, pixel: Option<[u8; 4]>) -> ID3D11Texture2D {
+    fn texture(
+        device: &ID3D11Device,
+        size: u32,
+        bind: u32,
+        pixel: Option<[u8; 4]>,
+    ) -> ID3D11Texture2D {
         let pixels: Vec<u8> = pixel
             .unwrap_or([0, 0, 0, 255])
             .repeat((size * size) as usize);
@@ -548,7 +584,12 @@ pub(crate) mod tests {
         read_rect(device, source, size, size)
     }
 
-    pub(crate) fn read_rect(device: &ID3D11Device, source: &ID3D11Texture2D, width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn read_rect(
+        device: &ID3D11Device,
+        source: &ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
@@ -570,7 +611,9 @@ pub(crate) mod tests {
         unsafe {
             context.CopyResource(&staging, source);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+            context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .unwrap();
             let mut out = Vec::new();
             for row in 0..height as usize {
                 let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
@@ -583,7 +626,12 @@ pub(crate) mod tests {
 
     pub(crate) fn red_cursor(device: &ID3D11Device, position: (i32, i32)) -> CursorPainter {
         let mut painter = CursorPainter::new(device).unwrap();
-        let shape = texture(device, 2, D3D11_BIND_SHADER_RESOURCE.0 as u32, Some([255, 0, 0, 255]));
+        let shape = texture(
+            device,
+            2,
+            D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            Some([255, 0, 0, 255]),
+        );
         let mut view = None;
         unsafe { device.CreateShaderResourceView(&shape, None, Some(&mut view)) }.unwrap();
         painter.shape = Some(Shape {
@@ -644,18 +692,28 @@ pub(crate) mod tests {
         .unwrap();
         let device = device.unwrap();
         let mut painter = LayerPainter::new(&device).unwrap();
-        let frame = texture(&device, 8, D3D11_BIND_RENDER_TARGET.0 as u32, Some([0, 0, 200, 255]));
+        let frame = texture(
+            &device,
+            8,
+            D3D11_BIND_RENDER_TARGET.0 as u32,
+            Some([0, 0, 200, 255]),
+        );
         let layer = [
             255, 0, 0, 255, 0, 0, 0, 0, //
             0, 128, 0, 128, 255, 255, 255, 255,
         ];
-        painter.paint(&frame, (8, 8), 0, (2, 3), (2, 2), &layer).unwrap();
+        painter
+            .paint(&frame, (8, 8), 0, (2, 3), (2, 2), &layer)
+            .unwrap();
         let pixels = read(&device, &frame, 8);
         let at = |x: usize, y: usize| pixels[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
         assert_eq!(at(2, 3), [255, 0, 0, 255]);
         assert_eq!(at(3, 3), [0, 0, 200, 255]);
         let half = at(2, 4);
-        assert!(half[0] == 0 && half[1].abs_diff(128) <= 1 && half[2].abs_diff(100) <= 1, "{half:?}");
+        assert!(
+            half[0] == 0 && half[1].abs_diff(128) <= 1 && half[2].abs_diff(100) <= 1,
+            "{half:?}"
+        );
         assert_eq!(at(3, 4), [255, 255, 255, 255]);
         assert_eq!(at(1, 3), [0, 0, 200, 255]);
         assert_eq!(at(4, 4), [0, 0, 200, 255]);
@@ -680,16 +738,27 @@ pub(crate) mod tests {
         .unwrap();
         let device = device.unwrap();
         let mut painter = LayerPainter::new(&device).unwrap();
-        let frame = texture(&device, 8, D3D11_BIND_RENDER_TARGET.0 as u32, Some([0, 0, 200, 255]));
+        let frame = texture(
+            &device,
+            8,
+            D3D11_BIND_RENDER_TARGET.0 as u32,
+            Some([0, 0, 200, 255]),
+        );
         let keys = [255u8; 2 * 2 * 4];
         let click = [128u8; 3 * 3 * 4];
         for _ in 0..5 {
-            painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &keys).unwrap();
-            painter.paint(&frame, (8, 8), 1, (4, 4), (3, 3), &click).unwrap();
+            painter
+                .paint(&frame, (8, 8), 0, (0, 0), (2, 2), &keys)
+                .unwrap();
+            painter
+                .paint(&frame, (8, 8), 1, (4, 4), (3, 3), &click)
+                .unwrap();
         }
         assert_eq!(painter.writes, 2);
         let pressed = [64u8; 2 * 2 * 4];
-        painter.paint(&frame, (8, 8), 0, (0, 0), (2, 2), &pressed).unwrap();
+        painter
+            .paint(&frame, (8, 8), 0, (0, 0), (2, 2), &pressed)
+            .unwrap();
         assert_eq!(painter.writes, 3);
     }
 

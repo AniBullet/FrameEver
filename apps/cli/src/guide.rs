@@ -2,7 +2,55 @@ use serde::Serialize;
 
 use crate::{OutputFormat, write_json};
 
-const GUIDE_SCHEMA_VERSION: u32 = 5;
+const GUIDE_SCHEMA_VERSION: u32 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Topic {
+    Record,
+    Edit,
+    Look,
+    Captions,
+    Export,
+    Settings,
+}
+
+impl Topic {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Record => include_str!("../guide/record.md"),
+            Self::Edit => include_str!("../guide/edit.md"),
+            Self::Look => include_str!("../guide/look.md"),
+            Self::Captions => include_str!("../guide/captions.md"),
+            Self::Export => include_str!("../guide/export.md"),
+            Self::Settings => include_str!("../guide/settings.md"),
+        }
+    }
+}
+
+const PROTECTION_ON: &str = "Content protection is on: results leave out caption text, typed keys and window titles. Do not open or read a recording, screenshot or subtitle file unless the user asks.";
+const PROTECTION_OFF: &str = "Content protection is off: results include caption text, typed keys and window titles, and you may read those files when the task needs it.";
+
+pub fn topic(topic: Topic, format: OutputFormat) -> Result<(), String> {
+    let protected = crate::content_protection::is_on();
+    let text = topic.text().replace("\r\n", "\n");
+    match format {
+        OutputFormat::Json => write_json(&serde_json::json!({
+            "contentProtection": protected,
+            "text": text,
+        })),
+        OutputFormat::Text => {
+            println!(
+                "{}\n\n{text}",
+                if protected {
+                    PROTECTION_ON
+                } else {
+                    PROTECTION_OFF
+                }
+            );
+            Ok(())
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,7 +149,7 @@ fn build() -> Guide {
             stderr: "Human-readable logs and the final `error: <message>` line on failure.",
             errors: "Failures exit non-zero. In JSON mode a final object/event carries an \"error\" \
                      string field. clap usage/parse errors exit 2.",
-            streaming: "record, export, compress, update, captions create and recordings rename|delete|import emit newline-delimited JSON (NDJSON) events on stdout.",
+            streaming: "record, export, compress, update, captions create, project auto-zoom|add and recordings rename|delete|import emit newline-delimited JSON (NDJSON) events on stdout.",
         },
         env: vec![
             EnvVar {
@@ -148,14 +196,14 @@ fn build() -> Guide {
             ),
             cmd(
                 "targets",
-                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot. Window titles are left out while contentProtection is true; `--title <text>` lists only the windows whose title contains that text, with their titles.",
+                "List screens/windows/cameras/mics. `id` (screen/window), `deviceId` (camera) and `name` (mic) feed back into record/screenshot. Window titles are left out while contentProtection is true; `--title <text>` lists only the windows whose title contains that text, with their titles. A window with `minimized: true` has no `bounds`; recording or capturing it opens it again behind the other windows.",
                 OutputMode::SingleJson,
                 &[],
             ),
             CommandDoc {
                 requires_duration: false,
                 notes: Some(
-                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`. When a Studio capture fails part way, the recording recovers what was captured, emits `stopped` with reason `captureFailed`, then `error` with code `captureFailed`, and exits 4. Windows Studio: when tracks are still being written at the stop limit, the recording waits up to 120 s for them; past that it emits `error` with code `stillFinishing` and exits 1, and nothing is discarded (`frameever export <path.ever>` recovers it).",
+                    "The `started` then `stopped` sequence applies to the foreground run. With `--detach` the stream emits only `started` (or `error`) and returns immediately with recordingId+pid; the `stopped` event is delivered by `frameever record stop`. Low disk space: start is refused (exit 3) at 512 MB free or less; `storage` (status low/ok, availableBytes, recordingBytes, reservedBytes) reports when free space runs low; before saving would no longer fit the recording stops by itself, saves, emits `stopped` with reason `lowStorage`, then `error` with code `lowStorage`, and exits 3. Detached sessions show `storageLow` and `stopReason` in `record status`. When a Studio capture fails part way, the recording recovers what was captured, emits `stopped` with reason `captureFailed`, then `error` with code `captureFailed`, and exits 4. Windows Studio: when tracks are still being written at the stop limit, the recording waits up to 120 s for them; past that it emits `error` with code `stillFinishing` and exits 1, and nothing is discarded (`frameever export <path.ever>` recovers it). A --window recording shows that window alone, so it can sit behind other windows and does not need focus; `--window-style screen` records its place on the screen instead. With --system-audio it records only the sound of the window's program and the programs it started unless FrameEver's setting says otherwise; `--window-audio app|all` chooses. The picture keeps its starting size: a resized window is fitted into it with black bars. A minimized window draws nothing, so its picture stands still; `record status` then shows `windowMinimized`. --quality is for Studio; --max-resolution, --click-highlight and --show-input are for --mode instant.",
                 ),
                 ..cmd(
                     "record start",
@@ -177,8 +225,20 @@ fn build() -> Guide {
                 &["paused", "resumed", "error"],
             ),
             cmd(
+                "record mark",
+                "Add a chapter mark at this moment to a detached Studio recording (--name names it). Marks show on the editor's timeline and as `chapterMarks` in `project inspect`.",
+                OutputMode::Ndjson,
+                &["marked", "error"],
+            ),
+            cmd(
+                "record discard",
+                "End a detached recording and move it to the Recycle Bin instead of keeping it. Automations do not run.",
+                OutputMode::Ndjson,
+                &["discarded", "error"],
+            ),
+            cmd(
                 "record status",
-                "List detached recording sessions with their status: recording, paused, saving (stopped and writing its files), stopped or error.",
+                "List detached recording sessions with their status: recording, paused, saving (stopped and writing its files), stopped or error. A window recording carries `window` (its id), and `windowMinimized: true` while that window is minimized and its picture stands still.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -190,7 +250,7 @@ fn build() -> Guide {
                 ),
                 ..cmd(
                     "export",
-                    "Render a .ever project to a video file.",
+                    "Render a .ever project to a video file. A screenshot project is written with its annotations to the .png file given with --output.",
                     OutputMode::Ndjson,
                     &["Progress", "Completed", "Error"],
                 )
@@ -256,7 +316,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "recordings list",
-                "List the recordings in the desktop library (or --dir), newest first, with name, path, recordingType, outputPath and createdAt (Unix seconds).",
+                "List the recordings in the desktop library (or --dir), newest first, with name, path, recordingType, outputPath and createdAt (Unix seconds). --screenshots lists the screenshot projects with name, path and createdAt.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -290,6 +350,15 @@ fn build() -> Guide {
             CommandDoc {
                 notes: Some(APP_JOB_NOTE),
                 ..cmd(
+                    "project auto-zoom",
+                    "Zoom in on the clicks recorded in a Studio project, replacing its zooms, as Generate does in the editor. A project that was never opened in the editor has no zooms until this runs. `done` carries path and `zooms`; 0 means there were no usable clicks and nothing changed.",
+                    OutputMode::Ndjson,
+                    &["done", "error"],
+                )
+            },
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
                     "captions create",
                     "Transcribe a Studio project on this computer and turn its captions on, replacing the generated ones it had. `done` carries path and the number of captions, never their text. A missing caption model is downloaded first (466 MB to 2.4 GB), which `progress` reports as `downloadingModel`.",
                     OutputMode::Ndjson,
@@ -309,8 +378,47 @@ fn build() -> Guide {
                 &[],
             ),
             cmd(
+                "presets save",
+                "Save the look of a project (background, camera, pointer, sound, caption style; not the edit) as a preset with --name. --replace overwrites one of the same name.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "presets rename|delete",
+                "Rename or delete a preset by name.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "presets default",
+                "Choose the preset new recordings start with, or --none.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "settings list",
+                "List FrameEver's settings: name, value, default, accepts and does. Settings that only the person changes, such as content protection, are not listed.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "settings get|set|reset",
+                "Read one setting, change it, or put it back to its default. Returns the setting as `settings list` does. An invalid value changes nothing.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            CommandDoc {
+                notes: Some(APP_JOB_NOTE),
+                ..cmd(
+                    "project add",
+                    "Copy a file into a Studio project and use it: --music or --library-music on a new audio track, --image over the video, --background around the recording, --camera-picture in place of the camera. --start and --end are seconds of the edited video.",
+                    OutputMode::Ndjson,
+                    &["done", "error"],
+                )
+            },
+            cmd(
                 "project inspect",
-                "Print project metadata + editor config. `clips` lists each recorded clip with its durationSecs; `durationSecs` is the length after the edit. `meta` is RecordingMeta (snake_case passthrough). The input record is never returned; typed text and caption text only when contentProtection is false.",
+                "Print project metadata + editor config. `clips` lists each recorded clip with its durationSecs; `durationSecs` is the length after the edit; `chapterMarks` lists the marks as recordedAt (seconds of the recording, clips one after another) and name. `meta` is RecordingMeta (snake_case passthrough). The input record is never returned; typed text and caption text only when contentProtection is false.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -357,7 +465,7 @@ fn build() -> Guide {
             ),
             cmd(
                 "guide",
-                "Print this capability manifest: commands, output shapes, exit codes and environment variables.",
+                "Print this capability manifest: commands, output shapes, exit codes and environment variables. With a topic (record, edit, look, captions, export, settings), print how to do that kind of task instead.",
                 OutputMode::SingleJson,
                 &[],
             ),
@@ -408,5 +516,66 @@ pub fn run(format: OutputFormat) -> Result<(), String> {
             println!("\nRun `frameever guide --json` for the full machine-readable manifest.");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::ValueEnum;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn kept(asked: &Value, saved: &Value) -> bool {
+        match (asked, saved) {
+            (Value::Object(asked), Value::Object(saved)) => asked
+                .iter()
+                .all(|(key, value)| saved.get(key).is_some_and(|saved| kept(value, saved))),
+            (Value::Array(asked), Value::Array(saved)) => {
+                asked.len() == saved.len()
+                    && asked
+                        .iter()
+                        .zip(saved)
+                        .all(|(asked, saved)| kept(asked, saved))
+            }
+            (Value::Number(asked), Value::Number(saved)) => {
+                (asked.as_f64().unwrap() - saved.as_f64().unwrap()).abs() < 1e-4
+            }
+            (asked, saved) => asked == saved,
+        }
+    }
+
+    #[test]
+    fn every_patch_in_the_topics_is_one_the_project_keeps() {
+        let mut checked = 0;
+        for topic in Topic::value_variants() {
+            let text = topic.text().replace("\r\n", "\n");
+            for block in text.split("```json\n").skip(1) {
+                let json = block.split("```").next().unwrap();
+                let patch: Value = serde_json::from_str(json)
+                    .unwrap_or_else(|error| panic!("{topic:?}: {error}\n{json}"));
+                let mut config =
+                    serde_json::to_value(frameever_project::ProjectConfiguration::default())
+                        .unwrap();
+                crate::project::fill_missing_parts(&mut config, &patch, Vec::new);
+                crate::project::merge_patch(&mut config, patch.clone());
+                let read: frameever_project::ProjectConfiguration = serde_json::from_value(config)
+                    .unwrap_or_else(|error| panic!("{topic:?}: {error}\n{json}"));
+                let saved = serde_json::to_value(read).unwrap();
+                assert!(kept(&patch, &saved), "{topic:?} loses part of {json}");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 15, "checked only {checked} patches");
+    }
+
+    #[test]
+    fn the_skill_names_every_topic_and_stays_short() {
+        let skill = include_str!("../skill/frameever/SKILL.md");
+        for topic in Topic::value_variants() {
+            let name = topic.to_possible_value().unwrap();
+            assert!(skill.contains(&format!("`frameever guide {}`", name.get_name())));
+        }
+        assert!(skill.len() < 3000, "{} bytes", skill.len());
     }
 }

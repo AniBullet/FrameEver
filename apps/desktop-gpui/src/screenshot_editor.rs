@@ -326,6 +326,55 @@ pub async fn run_still_renderer(
     }
 }
 
+pub(crate) async fn export_saved(bundle: PathBuf, output: PathBuf) -> Result<(), String> {
+    let source = tokio::task::spawn_blocking({
+        let bundle = bundle.clone();
+        move || load_source(&bundle)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let config = source.config.clone();
+    let (config_tx, config_rx) = tokio::sync::watch::channel(ConfigUpdate {
+        revision: 0,
+        config: config.clone(),
+    });
+    let (export_tx, export_rx) = tokio::sync::mpsc::channel(1);
+    let (frame_tx, _frame_rx) = flume::bounded(1);
+    let (setup_tx, setup_rx) = flume::bounded(1);
+    let (reply, rendered) = tokio::sync::oneshot::channel();
+    let renderer = tokio::spawn(run_still_renderer(
+        source, config_rx, export_rx, frame_tx, setup_tx,
+    ));
+    let raw = async {
+        setup_rx
+            .recv_async()
+            .await
+            .map_err(|error| error.to_string())??;
+        export_tx
+            .send(ExportRequest::Render {
+                config: config.clone(),
+                reply,
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        rendered.await.map_err(|error| error.to_string())?
+    }
+    .await;
+    drop((config_tx, export_tx));
+    if renderer.await.is_err() {
+        tracing::warn!("the screenshot renderer ended early");
+    }
+    let raw = raw?;
+    tokio::task::spawn_blocking(move || {
+        let images = crate::screenshot_images::export_images(&bundle, &config);
+        let out = crate::screenshot_export::composite_with_images(&raw, &config, &images);
+        let bytes = crate::screenshot_export::encode_for_save(&out)?;
+        std::fs::write(&output, bytes).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// One `render_immediate` of the still -- the body of the Tauri loop
 /// (`screenshot_editor.rs:385-430` over there): frame 0 at 30fps, empty
 /// cursor events, a zoom timeline precomputed to one frame. The preview

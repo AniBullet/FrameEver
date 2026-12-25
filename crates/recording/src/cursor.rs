@@ -95,6 +95,7 @@ fn window_cursor_crop(
 fn window_cursor_crop(
     window: &scap_targets::WindowId,
     display: &scap_targets::Display,
+    recorded: Option<RecordedWindow>,
 ) -> Option<CursorCropBounds> {
     let window = scap_targets::Window::from_id_direct(window)?;
     if window.raw_handle().is_minimized() {
@@ -102,7 +103,62 @@ fn window_cursor_crop(
     }
     let window_bounds = window.raw_handle().physical_bounds()?;
     let display_bounds = display.raw_handle().physical_bounds()?;
+    if let Some(recorded) = recorded.filter(|recorded| recorded.size != window_bounds.size())
+        && let Some(shown_on) = window.display()
+        && let Some((bounds, shown_size)) =
+            crate::sources::screen_capture::window_on_display(&window, &shown_on)
+        && let Some(visible) =
+            crate::sources::screen_capture::window_crop_on_display(bounds, shown_size)
+    {
+        let offset = |visible: f64, bounds: f64, window: f64| window + visible - bounds;
+        let visible = scap_targets::bounds::PhysicalBounds::new(
+            scap_targets::bounds::PhysicalPosition::new(
+                offset(
+                    visible.position().x(),
+                    bounds.position().x(),
+                    window_bounds.position().x(),
+                ),
+                offset(
+                    visible.position().y(),
+                    bounds.position().y(),
+                    window_bounds.position().y(),
+                ),
+            ),
+            visible.size(),
+        );
+        return Some(window_crop_on_display(
+            frame_around(visible, recorded.frame),
+            display_bounds,
+        ));
+    }
     Some(window_crop_on_display(window_bounds, display_bounds))
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct RecordedWindow {
+    size: scap_targets::bounds::PhysicalSize,
+    frame: (u32, u32),
+}
+
+#[cfg(windows)]
+fn frame_around(
+    visible: scap_targets::bounds::PhysicalBounds,
+    frame: (u32, u32),
+) -> scap_targets::bounds::PhysicalBounds {
+    use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
+
+    let size = visible.size();
+    let place = scap_direct3d::fitted((size.width() as u32, size.height() as u32), frame);
+    let scale_x = size.width() / f64::from(place.width);
+    let scale_y = size.height() / f64::from(place.height);
+    PhysicalBounds::new(
+        PhysicalPosition::new(
+            visible.position().x() - f64::from(place.x) * scale_x,
+            visible.position().y() - f64::from(place.y) * scale_y,
+        ),
+        PhysicalSize::new(f64::from(frame.0) * scale_x, f64::from(frame.1) * scale_y),
+    )
 }
 
 #[cfg(windows)]
@@ -119,6 +175,24 @@ fn window_crop_on_display(
         ),
         window_bounds.size(),
     ))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn the_cursor_follows_a_resized_window_through_its_black_bars() {
+    use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
+
+    let window = PhysicalBounds::new(
+        PhysicalPosition::new(100.0, 50.0),
+        PhysicalSize::new(1000.0, 1000.0),
+    );
+    let frame = frame_around(window, (1920, 1080));
+    let across = |x: f64| (x - frame.position().x()) / frame.size().width() * 1920.0;
+    let down = |y: f64| (y - frame.position().y()) / frame.size().height() * 1080.0;
+    assert!((across(100.0) - 420.0).abs() < 0.01);
+    assert!((across(1100.0) - 1500.0).abs() < 0.01);
+    assert!(down(50.0).abs() < 0.01);
+    assert!((down(1050.0) - 1080.0).abs() < 0.01);
 }
 
 #[cfg(test)]
@@ -527,6 +601,18 @@ pub fn spawn_cursor_recorder(
             .frame_size
             .filter(|(width, height)| *width > 0 && *height > 0)
             .map(|(width, height)| f64::from(width) / f64::from(height));
+        #[cfg(windows)]
+        let recorded_window = target
+            .window
+            .as_ref()
+            .and_then(scap_targets::Window::from_id_direct)
+            .and_then(|window| window.raw_handle().physical_size())
+            .zip(
+                target
+                    .frame_size
+                    .filter(|(width, height)| *width > 0 && *height > 0),
+            )
+            .map(|(size, frame)| RecordedWindow { size, frame });
         #[cfg(target_os = "macos")]
         let device_state = DeviceState;
         #[cfg(not(target_os = "macos"))]
@@ -635,7 +721,7 @@ pub fn spawn_cursor_recorder(
             let window_crop = target
                 .window
                 .as_ref()
-                .and_then(|window| window_cursor_crop(window, &display));
+                .and_then(|window| window_cursor_crop(window, &display, recorded_window));
             let window_moved = window_crop.is_some() && window_crop != last_window_crop;
             if window_crop.is_some() {
                 last_window_crop = window_crop;

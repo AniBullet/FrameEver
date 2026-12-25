@@ -102,6 +102,7 @@ pub struct RecordingBaseInputs {
     pub capture_target: ScreenCaptureTarget,
     pub capture_engine: capture_engine::CaptureEngine,
     pub window_only: bool,
+    pub window_audio_only: bool,
     pub capture_system_audio: bool,
     pub mic_feed: Option<Arc<MicrophoneFeedLock>>,
     pub camera_feed: Option<Arc<CameraFeedLock>>,

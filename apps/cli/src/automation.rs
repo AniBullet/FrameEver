@@ -9,7 +9,7 @@ use frameever_recording::screen_capture::ScreenCaptureTarget;
 use serde_json::Value;
 
 pub(crate) fn load_desktop_store_value() -> Option<Value> {
-    let store = std::fs::read(frameever_utils::storage::app_data_dir().join("store")).ok()?;
+    let store = std::fs::read(frameever_utils::storage::settings_file()).ok()?;
     serde_json::from_slice(&store).ok()
 }
 

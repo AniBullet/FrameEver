@@ -201,6 +201,29 @@ pub fn default_background_rounding(mode: PaddingMode) -> f64 {
 pub const DEFAULT_NOISE_SCALE: f32 = 3.;
 /// `BACKGROUND_IMAGE_EXTENSIONS` (`:250-257`).
 pub const BACKGROUND_IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+
+pub(crate) fn store_background_image(source: &Path) -> Result<PathBuf, String> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_lowercase);
+    if !extension.is_some_and(|extension| BACKGROUND_IMAGE_EXTENSIONS.contains(&extension.as_str()))
+    {
+        return Err("Invalid image file type".to_string());
+    }
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image");
+    let destination = crate::store::app_data_dir().join(format!("bg-{timestamp}-{name}"));
+    std::fs::copy(source, &destination).map_err(|err| format!("Failed to save image: {err}"))?;
+    Ok(destination)
+}
+
 /// `CURRENT_DESKTOP_BACKGROUND_BASENAME` (`:350`, and `recording.rs:91`).
 pub const CURRENT_DESKTOP_BACKGROUND_BASENAME: &str = "current-desktop-background";
 /// `recording.rs:92-93`.
@@ -2516,30 +2539,7 @@ impl EditorWindow {
             let stored = match picked {
                 Some(source) => {
                     cx.background_executor()
-                        .spawn(async move {
-                            let extension = source
-                                .extension()
-                                .and_then(|extension| extension.to_str())
-                                .map(str::to_lowercase);
-                            if !extension.is_some_and(|extension| {
-                                BACKGROUND_IMAGE_EXTENSIONS.contains(&extension.as_str())
-                            }) {
-                                return Err("Invalid image file type".to_string());
-                            }
-                            let timestamp = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|elapsed| elapsed.as_millis())
-                                .unwrap_or(0);
-                            let name = source
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("image");
-                            let destination =
-                                crate::store::app_data_dir().join(format!("bg-{timestamp}-{name}"));
-                            std::fs::copy(&source, &destination)
-                                .map_err(|err| format!("Failed to save image: {err}"))?;
-                            Ok(destination)
-                        })
+                        .spawn(async move { store_background_image(&source) })
                         .await
                 }
                 None => Err(String::new()),

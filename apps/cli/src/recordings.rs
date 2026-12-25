@@ -91,6 +91,51 @@ fn collect_rows(projects: Vec<PathBuf>, dirs: &[PathBuf]) -> Vec<RecordingRow> {
     dated.into_iter().map(|(_, row)| row).collect()
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenshotRow {
+    path: PathBuf,
+    name: String,
+    created_at: Option<u64>,
+}
+
+pub fn list_screenshots(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
+    let projects = match dir {
+        Some(dir) => projects_in(&dir),
+        None => Storage::from_environment().projects(ProjectKind::Screenshot),
+    };
+    let rows = screenshot_rows(projects);
+    match format {
+        OutputFormat::Json => write_json(&rows),
+        OutputFormat::Text => {
+            if rows.is_empty() {
+                println!("No screenshots found");
+            }
+            for row in &rows {
+                println!("{}  {}", row.name, row.path.display());
+            }
+            Ok(())
+        }
+    }
+}
+
+fn screenshot_rows(projects: Vec<PathBuf>) -> Vec<ScreenshotRow> {
+    let mut rows: Vec<_> = projects
+        .into_iter()
+        .filter(|path| path.join(crate::export::SCREENSHOT_IMAGE).is_file())
+        .filter_map(|path| {
+            let meta = RecordingMeta::load_for_project(&path).ok()?;
+            Some(ScreenshotRow {
+                created_at: unix_seconds(created_at(&path)),
+                name: meta.pretty_name,
+                path,
+            })
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+    rows
+}
+
 pub fn list(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
     let (dirs, projects) = match dir {
         Some(dir) => {

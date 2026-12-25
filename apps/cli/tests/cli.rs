@@ -893,7 +893,7 @@ fn guide_json_is_parseable_and_self_describing() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let json = parse_json(&output);
     assert_eq!(json["binary"], "frameever");
-    assert_eq!(json["schemaVersion"], 5);
+    assert_eq!(json["schemaVersion"], 6);
     assert!(json["commands"].is_array());
     assert!(json["env"].is_array());
     assert!(json["outputConvention"].is_object());
@@ -1252,20 +1252,41 @@ fn guide_commands() -> Vec<String> {
 
 #[test]
 fn skill_names_only_commands_and_flags_the_cli_has() {
-    let skill = include_str!("../skill/frameever/SKILL.md");
+    let skill = concat!(
+        include_str!("../skill/frameever/SKILL.md"),
+        include_str!("../guide/record.md"),
+        include_str!("../guide/edit.md"),
+        include_str!("../guide/look.md"),
+        include_str!("../guide/captions.md"),
+        include_str!("../guide/export.md"),
+        include_str!("../guide/settings.md"),
+    );
     let listed = guide_commands();
     let mut checked = 0;
-    for line in skill.lines() {
-        let Some(start) = line.find("frameever ") else {
-            continue;
-        };
-        let tokens: Vec<&str> = line[start..]
+    let named_commands = skill.lines().flat_map(|line| {
+        let starts: Vec<_> = line.match_indices("frameever ").map(|(at, _)| at).collect();
+        let ends = starts.iter().copied().skip(1).chain([line.len()]);
+        starts
+            .iter()
+            .copied()
+            .zip(ends)
+            .map(|(start, end)| &line[start..end])
+            .collect::<Vec<_>>()
+    });
+    for command in named_commands {
+        let tokens: Vec<&str> = command
             .split(|c: char| c.is_whitespace() || c == '`')
             .filter(|token| !token.is_empty())
             .collect();
+        let command_words = match tokens.get(1..3) {
+            Some(["guide", _]) => 1,
+            Some(["presets", "default"]) => 2,
+            _ => usize::MAX,
+        };
         let words: Vec<&str> = tokens[1..]
             .iter()
             .copied()
+            .take(command_words)
             .take_while(|token| {
                 token.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !token.starts_with('-')
             })

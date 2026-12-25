@@ -254,6 +254,11 @@ const issues = {
 		"Low storage. FrameEver will stop soon to save your recording.",
 		"存储空间不足。帧刻即将停止，以保存你的录制。",
 	],
+	minimized: [
+		"warn",
+		"The window is minimized, so its picture is frozen. Open it again.",
+		"窗口已最小化，画面停住了。重新打开它。",
+	],
 	pause: [
 		"bad",
 		"Couldn't confirm the capture state. Stop to save what you have.",
@@ -319,6 +324,7 @@ const renderLive = () => {
 			["mic", "Mic lost", "麦克风断开"],
 			["switch", "Switch failed", "切换失败"],
 			["storage", "Low storage", "空间不足"],
+			["minimized", "Window minimized", "窗口最小化"],
 		])}`;
 	renderDock();
 };
@@ -350,6 +356,7 @@ const renderStates = () => {
 		["Microphone lost", "麦克风断开", { issue: "mic", micState: "lost" }],
 		["Switch failed", "切换失败", { issue: "switch" }],
 		["Low storage", "空间不足", { issue: "storage" }],
+		["Window minimized", "窗口最小化", { issue: "minimized" }],
 		["Pause failed", "暂停失败", { issue: "pause" }],
 		["Can't resume", "无法继续", { issue: "disk", paused: true }],
 	];

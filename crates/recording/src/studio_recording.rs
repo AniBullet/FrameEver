@@ -2153,6 +2153,7 @@ pub struct ActorBuilder {
     video_bitrate: Option<u32>,
     video_encoder: VideoEncoderChoice,
     window_only: bool,
+    window_audio_only: bool,
     #[cfg(target_os = "macos")]
     excluded_windows: Vec<scap_targets::WindowId>,
     start_gate: Option<RecordingStartGate>,
@@ -2177,6 +2178,7 @@ impl ActorBuilder {
             video_bitrate: None,
             video_encoder: VideoEncoderChoice::Automatic,
             window_only: false,
+            window_audio_only: false,
             #[cfg(target_os = "macos")]
             excluded_windows: Vec::new(),
             start_gate: None,
@@ -2194,6 +2196,11 @@ impl ActorBuilder {
         capture_engine: crate::capture_engine::CaptureEngine,
     ) -> Self {
         self.capture_engine = capture_engine;
+        self
+    }
+
+    pub fn with_window_audio_only(mut self, window_audio_only: bool) -> Self {
+        self.window_audio_only = window_audio_only;
         self
     }
 
@@ -2291,6 +2298,7 @@ impl ActorBuilder {
             RecordingBaseInputs {
                 capture_target: self.capture_target,
                 window_only: self.window_only,
+                window_audio_only: self.window_audio_only,
                 capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
@@ -3477,6 +3485,11 @@ async fn create_segment_pipeline(
         )
         .await
         .context("screen capture init")?;
+        #[cfg(windows)]
+        let screen_config = screen_config.with_sound_of(crate::window_only_target(
+            &capture_target,
+            base_inputs.window_audio_only,
+        ));
 
         let screen_info = screen_config.info();
         let output_size = calculate_gpu_compatible_size(
@@ -3746,7 +3759,7 @@ async fn audio_only_system_audio(
     #[cfg(windows)]
     {
         let _ = (base_inputs, start_time);
-        Ok(screen_capture::SystemAudioSourceConfig)
+        Ok(screen_capture::SystemAudioSourceConfig::default())
     }
 
     #[cfg(target_os = "macos")]
@@ -4166,6 +4179,7 @@ mod tests {
                     RecordingBaseInputs {
                         capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                         window_only: false,
+                        window_audio_only: false,
                         capture_engine: Default::default(),
                         capture_system_audio: false,
                         mic_feed: None,
@@ -4282,6 +4296,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -4492,6 +4507,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -4989,6 +5005,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5041,6 +5058,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: target.clone(),
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5157,6 +5175,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5197,6 +5216,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5282,6 +5302,7 @@ mod tests {
                 RecordingBaseInputs {
                     capture_target: target.clone(),
                     window_only: false,
+                    window_audio_only: false,
                     capture_engine: Default::default(),
                     capture_system_audio: false,
                     mic_feed: None,
@@ -7409,6 +7430,7 @@ mod tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -7654,6 +7676,7 @@ mod windows_cancel_tests {
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
                 window_only: false,
+                window_audio_only: false,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,

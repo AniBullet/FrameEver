@@ -1161,6 +1161,7 @@ pub struct GeneralSettings {
     pub post_screenshot_behaviour: PostScreenshotBehaviour,
     pub window_capture_style: WindowCaptureStyle,
     pub focus_center: bool,
+    pub window_audio_only: bool,
     pub post_deletion_behaviour: PostDeletionBehaviour,
     pub keep_main_hidden_after_editor: bool,
     pub keep_main_hidden_on_cancel: bool,
@@ -1787,6 +1788,7 @@ impl GeneralSettings {
             post_screenshot_behaviour: enum_at(general, "postScreenshotBehaviour"),
             window_capture_style: enum_at(general, "windowCaptureStyle"),
             focus_center: bool_at(general, "focusCenter", false),
+            window_audio_only: bool_at(general, "windowAudioOnly", true),
             post_deletion_behaviour: enum_at(general, "postDeletionBehaviour"),
             keep_main_hidden_after_editor: bool_at(general, "keepMainHiddenAfterEditor", false),
             keep_main_hidden_on_cancel: bool_at(general, "keepMainHiddenOnCancel", false),
@@ -2551,6 +2553,94 @@ mod post_instant_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn commands_and_the_app_read_the_same_settings() {
+        use frameever_utils::setting_catalog::{Kind, SETTINGS};
+
+        let read = |store: &Map<String, Value>| {
+            let empty = Map::new();
+            let section = |name: &str| store.get(name).and_then(Value::as_object).unwrap_or(&empty);
+            GeneralSettings::from_sections(
+                section(GENERAL_SETTINGS),
+                section(RECORDING_START_SAFETY),
+                section(AUDIO_ENHANCEMENT),
+            )
+        };
+        let untouched = read(&Map::new());
+        for setting in SETTINGS {
+            let default = setting.default();
+            let (sample, same): (Vec<String>, Vec<String>) = match setting.kind {
+                Kind::Switch(on) => (vec![(!on).to_string()], vec![on.to_string()]),
+                Kind::Choice(choices, default) => (
+                    choices
+                        .iter()
+                        .filter(|choice| **choice != default)
+                        .map(|choice| choice.to_string())
+                        .collect(),
+                    vec![default.to_string()],
+                ),
+                Kind::Whole(choices, default) => (
+                    choices
+                        .iter()
+                        .filter(|choice| **choice != default)
+                        .map(u64::to_string)
+                        .collect(),
+                    Vec::new(),
+                ),
+                Kind::Range(least, most, _) => {
+                    (vec![least.to_string(), most.to_string()], Vec::new())
+                }
+                Kind::Count(least, most) => (vec![least.to_string(), most.to_string()], Vec::new()),
+                Kind::FrameRate { most, .. } => {
+                    (vec![most.to_string(), "display".to_string()], Vec::new())
+                }
+                Kind::Text => (vec!["{date}".to_string()], Vec::new()),
+            };
+            let mut seen = vec![untouched.clone()];
+            for text in sample {
+                let mut store = Map::new();
+                setting.change(&mut store, &text).unwrap();
+                let settings = read(&store);
+                assert!(
+                    !seen.contains(&settings),
+                    "the app does not tell {} {text} from the others",
+                    setting.name
+                );
+                seen.push(settings);
+            }
+            for text in same {
+                let mut store = Map::new();
+                setting.change(&mut store, &text).unwrap();
+                assert_eq!(
+                    read(&store),
+                    untouched,
+                    "{} default {default}",
+                    setting.name
+                );
+            }
+        }
+        let by_default = |name: &str| {
+            frameever_utils::setting_catalog::setting(name)
+                .unwrap()
+                .default()
+                .as_f64()
+                .unwrap()
+        };
+        assert_eq!(by_default("instantInputSize"), untouched.instant_input_size);
+        assert_eq!(
+            by_default("instantInputOpacity"),
+            untouched.instant_input_opacity
+        );
+        assert_eq!(
+            by_default("defaultZoomAmount"),
+            f64::from(untouched.new_zoom_amount())
+        );
+        assert_eq!(
+            by_default("instantModeMaxResolution"),
+            f64::from(untouched.instant_mode_max_resolution)
+        );
+    }
+
     #[test]
     fn tests_never_reach_the_real_profile() {
         if std::env::var_os(frameever_utils::storage::APP_DATA_DIR_ENV).is_some() {

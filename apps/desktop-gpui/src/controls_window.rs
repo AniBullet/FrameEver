@@ -350,6 +350,11 @@ impl ControlsWindow {
                 t!("Low storage. FrameEver will stop soon to save your recording.").to_owned(),
             );
         }
+        if session.window_minimized {
+            lines.push(
+                t!("The window is minimized, so its picture is frozen. Open it again.").to_owned(),
+            );
+        }
         let conditions = lines.clone();
         lines.extend(session.input_failures.messages(session.confirmed_pause()));
         let causes: Vec<&str> = session

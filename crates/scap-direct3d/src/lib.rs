@@ -6,7 +6,10 @@ mod duplication;
 
 pub use cursor::LayerPainter;
 pub use duplication::DuplicationCapturer;
+mod fit;
 mod windows_version;
+
+pub use fit::{Placement, ResizedRegion, fitted};
 
 pub use windows_version::WindowsVersion;
 
@@ -376,6 +379,7 @@ pub struct Settings {
     pub crop: Option<D3D11_BOX>,
     pub fps: Option<u32>,
     pub own_capture_device: bool,
+    pub resized: Option<ResizedRegion>,
 }
 
 impl Settings {
@@ -439,6 +443,16 @@ pub enum NewCapturerError {
     RecvTimeout(#[from] RecvError),
     #[error("Other: {0}")]
     Other(#[from] windows::core::Error),
+}
+
+struct PoolDevice(IDirect3DDevice);
+
+unsafe impl Send for PoolDevice {}
+
+impl PoolDevice {
+    fn get(&self) -> &IDirect3DDevice {
+        &self.0
+    }
 }
 
 pub struct Capturer {
@@ -582,11 +596,12 @@ impl Capturer {
             .map(|fps| ((fps as f32 / 30.0 * 2.0).ceil() as i32).clamp(2, 4))
             .unwrap_or(2);
 
+        let start_size = item.Size().map_err(NewCapturerError::ItemSize)?;
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &direct3d_device,
             settings.pixel_format.as_directx(),
             frame_pool_size,
-            item.Size().map_err(NewCapturerError::ItemSize)?,
+            start_size,
         )
         .map_err(NewCapturerError::FramePool)?;
 
@@ -650,11 +665,21 @@ impl Capturer {
                 &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new({
                     let d3d_context = d3d_context.clone();
                     let d3d_device = d3d_device.clone();
+                    let direct3d_device = PoolDevice(direct3d_device.clone());
+                    let settings = settings.clone();
                     let stop_flag = stop_flag.clone();
                     let staging_pool = staging_pool.clone();
                     let callback_activity = callback_activity.clone();
                     let crop_pool = crop_pool.clone();
                     let bridge = bridge.clone();
+                    let pool_size = Mutex::new(start_size);
+                    let fitter = Mutex::new(None::<fit::Fitter>);
+                    let out = crop_data
+                        .map(|crop| (crop.right - crop.left, crop.bottom - crop.top))
+                        .unwrap_or((
+                            start_size.Width.max(0) as u32,
+                            start_size.Height.max(0) as u32,
+                        ));
 
                     move |frame_pool, _| {
                         let _activity_guard = callback_activity.enter();
@@ -713,15 +738,27 @@ impl Capturer {
                         } else {
                             let mut desc = D3D11_TEXTURE2D_DESC::default();
                             unsafe { texture.GetDesc(&mut desc) };
-                            let crop = crop_data.unwrap_or(D3D11_BOX {
-                                left: 0,
-                                top: 0,
-                                right: (size.Width.max(0) as u32).min(desc.Width),
-                                bottom: (size.Height.max(0) as u32).min(desc.Height),
-                                front: 0,
-                                back: 1,
-                            });
-                            let mut cropped_texture = crop_pool.take(|| create_crop_texture(crop))?;
+                            let refit = settings.resized.as_ref().filter(|_| size != start_size);
+                            let crop = refit
+                                .map(|_| D3D11_BOX {
+                                    left: 0,
+                                    top: 0,
+                                    right: out.0,
+                                    bottom: out.1,
+                                    front: 0,
+                                    back: 1,
+                                })
+                                .or(crop_data)
+                                .unwrap_or(D3D11_BOX {
+                                    left: 0,
+                                    top: 0,
+                                    right: (size.Width.max(0) as u32).min(desc.Width),
+                                    bottom: (size.Height.max(0) as u32).min(desc.Height),
+                                    front: 0,
+                                    back: 1,
+                                });
+                            let mut cropped_texture =
+                                crop_pool.take(|| create_crop_texture(crop))?;
                             let mut own = D3D11_TEXTURE2D_DESC::default();
                             unsafe { cropped_texture.GetDesc(&mut own) };
                             if own.Width != crop.right - crop.left
@@ -729,20 +766,60 @@ impl Capturer {
                             {
                                 cropped_texture = create_crop_texture(crop)?;
                             }
-                            unsafe {
-                                d3d_context.CopySubresourceRegion(
-                                    &cropped_texture,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    &texture,
-                                    0,
-                                    Some(&crop),
+                            if let Some(resized) = refit {
+                                let content = (
+                                    (size.Width.max(0) as u32).min(desc.Width),
+                                    (size.Height.max(0) as u32).min(desc.Height),
                                 );
+                                if let Some(region) = resized.within(content) {
+                                    let mut fitter =
+                                        fitter.lock().unwrap_or_else(PoisonError::into_inner);
+                                    if fitter.is_none() {
+                                        *fitter = Some(fit::Fitter::new(&d3d_device)?);
+                                    }
+                                    if let Some(fitter) = fitter.as_mut() {
+                                        fitter.draw(
+                                            &texture,
+                                            region,
+                                            &cropped_texture,
+                                            out,
+                                            &create_crop_texture,
+                                        )?;
+                                    }
+                                }
+                            } else {
+                                unsafe {
+                                    d3d_context.CopySubresourceRegion(
+                                        &cropped_texture,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        &texture,
+                                        0,
+                                        Some(&crop),
+                                    );
+                                }
                             }
 
                             drop(frame);
+                            let mut pool_size =
+                                pool_size.lock().unwrap_or_else(PoisonError::into_inner);
+                            if settings.resized.is_some()
+                                && size != *pool_size
+                                && size.Width > 0
+                                && size.Height > 0
+                            {
+                                unsafe { d3d_device.GetDeviceRemovedReason() }?;
+                                frame_pool.Recreate(
+                                    direct3d_device.get(),
+                                    settings.pixel_format.as_directx(),
+                                    frame_pool_size,
+                                    size,
+                                )?;
+                                *pool_size = size;
+                            }
+                            drop(pool_size);
                             let crop_pool = crop_pool.clone();
                             let returned = cropped_texture.clone();
                             Frame {
@@ -1040,7 +1117,8 @@ mod tests {
 pub fn keep_resident(texture: &ID3D11Texture2D) {
     if let Ok(resource) = texture.cast::<windows::Win32::Graphics::Dxgi::IDXGIResource>() {
         let _ = unsafe {
-            resource.SetEvictionPriority(windows::Win32::Graphics::Dxgi::DXGI_RESOURCE_PRIORITY_MAXIMUM)
+            resource
+                .SetEvictionPriority(windows::Win32::Graphics::Dxgi::DXGI_RESOURCE_PRIORITY_MAXIMUM)
         };
     }
 }

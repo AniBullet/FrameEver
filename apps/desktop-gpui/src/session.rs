@@ -302,6 +302,7 @@ pub struct RecordingSession {
     /// Why the last start attempt failed, for the main window to surface.
     pub error: Option<String>,
     pub storage_warning: bool,
+    pub window_minimized: bool,
     pub storage_notice: Option<String>,
     pub capture_source_lost: bool,
     pub screen_trouble: Option<crate::recording::ScreenTrouble>,
@@ -394,6 +395,7 @@ impl RecordingSession {
             active: None,
             error: None,
             storage_warning: false,
+            window_minimized: false,
             storage_notice: None,
             capture_source_lost: false,
             screen_trouble: None,
@@ -908,6 +910,7 @@ impl RecordingSession {
         self.error = None;
         self.input_failures = InputFailures::default();
         self.storage_warning = false;
+        self.window_minimized = false;
         self.storage_notice = None;
         self.capture_source_lost = false;
         self.screen_trouble = None;
@@ -1655,6 +1658,13 @@ impl RecordingSession {
         } else {
             FinalizationKind::Instant
         };
+        let recorded_window = self
+            .last_config
+            .as_ref()
+            .filter(|config| {
+                recording::records_window_alone(config, &crate::store::GeneralSettings::load())
+            })
+            .and_then(|config| config.target.window());
         let task = cx.spawn(async move |this, cx| {
             let mut check_failed = false;
             let mut storage_monitor = RecordingStorageMonitor::new(kind);
@@ -1667,7 +1677,17 @@ impl RecordingSession {
                             .as_ref()
                             .is_some_and(|active| active.project_dir == project_dir)
                 };
-                if !this.update(cx, |this, _| is_current(this)).unwrap_or(false) {
+                let watching = this.update(cx, |this, cx| {
+                    let minimized = recorded_window
+                        .as_ref()
+                        .is_some_and(crate::foreign_window::is_minimized);
+                    if is_current(this) && this.window_minimized != minimized {
+                        this.window_minimized = minimized;
+                        cx.notify();
+                    }
+                    is_current(this)
+                });
+                if !watching.unwrap_or(false) {
                     return;
                 }
                 let path = project_dir.clone();
@@ -2252,6 +2272,7 @@ impl RecordingSession {
         self.input_gate = None;
         self.input_shown = false;
         self.storage_warning = false;
+        self.window_minimized = false;
         self.stopped_elapsed = None;
         self.clock = None;
         self.chapter_markers = None;

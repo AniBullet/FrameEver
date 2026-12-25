@@ -76,6 +76,41 @@ pub struct RecordParams {
         help = "Video encoder for macOS Studio recordings: hardware keeps the hardware encoder at sizes and frame rates where auto switches to the software encoder. On Windows, hardware behaves like auto"
     )]
     video_encoder: VideoEncoderArg,
+    #[arg(
+        long,
+        value_enum,
+        requires = "window",
+        conflicts_with_all = ["screen", "audio"],
+        default_value_t = WindowStyle::Window,
+        help = "What a --window recording shows: window is that window alone, also while other windows cover it; screen is its place on the screen with whatever covers it"
+    )]
+    window_style: WindowStyle,
+    #[arg(
+        long,
+        value_enum,
+        requires_all = ["window", "system_audio"],
+        help = "Whose sound --system-audio records with --window: app is the window's program alone, all is everything playing. Follows the setting in FrameEver when left out. Windows only"
+    )]
+    window_audio: Option<WindowAudio>,
+    #[arg(
+        long,
+        value_enum,
+        help = "Studio quality. Without it, balanced, or compatibility on a computer with little memory"
+    )]
+    quality: Option<QualityArg>,
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        help = "Longest side of an Instant recording's picture (640-7680, default 1920)"
+    )]
+    max_resolution: Option<u32>,
+    #[arg(long, help = "Show clicks in an Instant recording")]
+    click_highlight: bool,
+    #[arg(
+        long,
+        help = "Draw the keys, mouse or gamepad being used into an Instant recording"
+    )]
+    show_input: bool,
     /// Stop automatically after N seconds
     #[arg(long)]
     duration: Option<f64>,
@@ -113,6 +148,26 @@ impl RecordParams {
                 ));
             }
         }
+        if self.quality.is_some() && self.recording_mode() != RecordMode::Studio {
+            return Err("--quality only applies to Studio recordings".to_string());
+        }
+        for (used, flag) in [
+            (self.max_resolution.is_some(), "--max-resolution"),
+            (self.click_highlight, "--click-highlight"),
+            (self.show_input, "--show-input"),
+        ] {
+            if used && self.recording_mode() != RecordMode::Instant {
+                return Err(format!(
+                    "{flag} only applies to Instant recordings; add --mode instant"
+                ));
+            }
+        }
+        if self
+            .max_resolution
+            .is_some_and(|pixels| !(640..=7680).contains(&pixels))
+        {
+            return Err("--max-resolution must be between 640 and 7680".to_string());
+        }
         if self.target.audio && self.mic.is_none() && !self.system_audio {
             return Err(format!(
                 "{}; pass --mic <name> or --system-audio",
@@ -120,6 +175,13 @@ impl RecordParams {
             ));
         }
         Ok(())
+    }
+
+    fn records_app_sound(&self, settings_file: &Path) -> bool {
+        match self.window_audio {
+            Some(audio) => audio == WindowAudio::App,
+            None => frameever_utils::storage::window_audio_only(settings_file),
+        }
     }
 
     fn recording_mode(&self) -> RecordMode {
@@ -143,6 +205,26 @@ impl RecordParams {
         if let Some(id) = &self.target.window {
             args.push("--window".to_string());
             args.push(id.to_string());
+            args.push("--window-style".to_string());
+            args.push(value_name(self.window_style));
+        }
+        if let Some(audio) = self.window_audio {
+            args.push("--window-audio".to_string());
+            args.push(value_name(audio));
+        }
+        if let Some(quality) = self.quality {
+            args.push("--quality".to_string());
+            args.push(value_name(quality));
+        }
+        if let Some(pixels) = self.max_resolution {
+            args.push("--max-resolution".to_string());
+            args.push(pixels.to_string());
+        }
+        if self.click_highlight {
+            args.push("--click-highlight".to_string());
+        }
+        if self.show_input {
+            args.push("--show-input".to_string());
         }
         if self.target.audio {
             args.push("--audio".to_string());
@@ -533,6 +615,42 @@ impl From<VideoEncoderArg> for VideoEncoderChoice {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum WindowStyle {
+    Window,
+    Screen,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum WindowAudio {
+    App,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum QualityArg {
+    Compatibility,
+    Balanced,
+    Ultra,
+}
+
+impl From<QualityArg> for frameever_recording::StudioQuality {
+    fn from(value: QualityArg) -> Self {
+        match value {
+            QualityArg::Compatibility => Self::Compatibility,
+            QualityArg::Balanced => Self::Balanced,
+            QualityArg::Ultra => Self::Ultra,
+        }
+    }
+}
+
+fn value_name(value: impl ValueEnum) -> String {
+    value
+        .to_possible_value()
+        .map(|value| value.get_name().to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum RecordMode {
     Studio,
     Instant,
@@ -860,6 +978,8 @@ impl SessionRunArgs {
                     stop_reason: None,
                     storage_low: prior.as_ref().is_some_and(|s| s.storage_low),
                     screen_frames: None,
+                    window: None,
+                    mode: prior.as_ref().and_then(|s| s.mode.clone()),
                     recording_id,
                 });
                 Err(error)
@@ -879,6 +999,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
     // Stamp the start time once; reusing it for the Stopped write keeps `startedAt` meaning the start
     // (not the stop), which `list_sessions` relies on to sort recordings newest-first.
     let started_at = session::now_unix();
+    let started_ms = session::now_unix_ms();
     let recording_session = |storage_low| Session {
         recording_id: recording_id.to_string(),
         pid: std::process::id(),
@@ -892,6 +1013,8 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         stop_reason: None,
         storage_low,
         screen_frames: None,
+        window: params.target.window.as_ref().map(ToString::to_string),
+        mode: Some(params.recording_mode().to_string()),
     };
     session::write_session(&recording_session(false))?;
 
@@ -899,6 +1022,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
     let pause_path = session::pause_file(recording_id)?;
     let storage_low = AtomicBool::new(false);
     let paused = AtomicBool::new(false);
+    let clock = std::sync::Mutex::new(RecordedClock::started(started_ms));
     let publish = || {
         let current = Session {
             status: if paused.load(Ordering::SeqCst) {
@@ -914,6 +1038,10 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
     };
     let on_pause = |now_paused: bool| {
         paused.store(now_paused, Ordering::SeqCst);
+        clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .switch(now_paused, session::now_unix_ms());
         publish();
     };
     let storage = watch_storage(path.clone(), params.recording_mode(), |low, _| {
@@ -946,6 +1074,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         Err(error) => {
             let path =
                 salvage_after_capture_failure(params.recording_mode(), path.clone(), error).await?;
+            save_marks(recording_id, &path, &clock);
             return session::write_session(&Session {
                 recording_meta_exists: Some(path.join("recording-meta.json").exists()),
                 status: SessionStatus::Stopped,
@@ -954,11 +1083,14 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
             });
         }
     };
-    crate::automation::run_recording_finished(
-        completed.project_path(),
-        automation_mode(params.recording_mode()),
-    )
-    .await;
+    save_marks(recording_id, completed.project_path(), &clock);
+    if !session::discard_requested(recording_id) {
+        crate::automation::run_recording_finished(
+            completed.project_path(),
+            automation_mode(params.recording_mode()),
+        )
+        .await;
+    }
     let recording_meta_exists = completed
         .project_path()
         .join("recording-meta.json")
@@ -977,7 +1109,131 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         stop_reason,
         storage_low: stop_reason.is_some(),
         screen_frames: completed_screen_frames(&completed).map(Into::into),
+        window: None,
+        mode: Some(params.recording_mode().to_string()),
     })
+}
+
+struct RecordedClock {
+    recorded_ms: u64,
+    running_since: Option<u64>,
+    spans: Vec<(u64, u64, u64)>,
+}
+
+impl RecordedClock {
+    fn started(at_ms: u64) -> Self {
+        Self {
+            recorded_ms: 0,
+            running_since: Some(at_ms),
+            spans: Vec::new(),
+        }
+    }
+
+    fn switch(&mut self, paused: bool, at_ms: u64) {
+        match (self.running_since, paused) {
+            (Some(since), true) => {
+                self.spans.push((since, at_ms, self.recorded_ms));
+                self.recorded_ms += at_ms.saturating_sub(since);
+                self.running_since = None;
+            }
+            (None, false) => self.running_since = Some(at_ms),
+            _ => {}
+        }
+    }
+
+    fn recorded_at(&self, at_ms: u64) -> Duration {
+        let open = self
+            .running_since
+            .map(|since| (since, u64::MAX, self.recorded_ms));
+        let recorded = self
+            .spans
+            .iter()
+            .copied()
+            .chain(open)
+            .take_while(|(since, ..)| *since <= at_ms)
+            .last()
+            .map_or(0, |(since, until, before)| {
+                before + at_ms.min(until).saturating_sub(since)
+            });
+        Duration::from_millis(recorded)
+    }
+}
+
+fn save_marks(id: &str, project: &Path, clock: &std::sync::Mutex<RecordedClock>) {
+    let clock = clock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let markers: Vec<_> = session::marks(id)
+        .into_iter()
+        .map(|mark| frameever_utils::storage::ChapterMarker {
+            recorded_at: clock.recorded_at(mark.at_ms).as_secs_f64(),
+            name: mark.name,
+        })
+        .collect();
+    if !markers.is_empty()
+        && let Err(error) = frameever_utils::storage::write_chapter_markers(project, &markers)
+    {
+        tracing::error!(%error, "Could not save the chapter marks");
+    }
+}
+
+#[derive(Args)]
+pub struct RecordMarkArgs {
+    #[arg(
+        long,
+        help = "recordingId returned by `frameever record start --detach`; may be left out while only one recording runs"
+    )]
+    id: Option<String>,
+    #[arg(
+        long,
+        help = "The '.ever' project path of the recording (alternative to --id)"
+    )]
+    path: Option<PathBuf>,
+    #[arg(long, help = "Name of the chapter")]
+    name: Option<String>,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+impl RecordMarkArgs {
+    pub fn run(self, json: bool) -> Result<(), String> {
+        let at_ms = session::now_unix_ms();
+        let format = resolve_format(json, self.format);
+        let result = self.mark(at_ms, format);
+        if let Err(error) = &result
+            && format == OutputFormat::Json
+        {
+            let _ = write_json_line(&RecordEvent::Error { error, code: None });
+        }
+        result
+    }
+
+    fn mark(self, at_ms: u64, format: OutputFormat) -> Result<(), String> {
+        let session = resolve_session(self.id.as_deref(), self.path.as_deref())?;
+        let id = &session.recording_id;
+        if !matches!(
+            session.status,
+            SessionStatus::Recording | SessionStatus::Paused
+        ) || !session.worker_running()
+        {
+            return Err(format!("recording '{id}' has already ended"));
+        }
+        if session.mode.as_deref() != Some("studio") {
+            return Err("chapter marks need a Studio recording".to_string());
+        }
+        let name = self
+            .name
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty());
+        session::add_mark(id, &session::Mark { at_ms, name })?;
+        emit_record_event(
+            format,
+            &RecordEvent::Marked {
+                recording_id: id,
+                path: &session.path.display().to_string(),
+            },
+        )
+    }
 }
 
 #[derive(Args)]
@@ -1059,9 +1315,9 @@ impl RecordPauseArgs {
 }
 
 impl RecordStopArgs {
-    pub async fn run(self, json: bool) -> Result<(), String> {
+    pub async fn run(self, discard: bool, json: bool) -> Result<(), String> {
         let format = resolve_format(json, self.format);
-        match self.run_inner(format).await {
+        match self.run_inner(discard, format).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 if format == OutputFormat::Json {
@@ -1075,13 +1331,23 @@ impl RecordStopArgs {
         }
     }
 
-    async fn run_inner(self, format: OutputFormat) -> Result<(), String> {
+    async fn run_inner(self, discard: bool, format: OutputFormat) -> Result<(), String> {
         let timeout = self.timeout.map(stop_timeout).transpose()?;
         let session = resolve_session(self.id.as_deref(), self.path.as_deref())?;
         let id = session.recording_id.clone();
 
+        let finish = |session: &Session| {
+            if discard {
+                discard_stopped_session(format, session)
+            } else {
+                finish_stopped_session(format, session)
+            }
+        };
         if session.status == SessionStatus::Stopped {
-            return finish_stopped_session(format, &session);
+            return finish(&session);
+        }
+        if discard {
+            session::request_discard(&id)?;
         }
 
         let requested = Instant::now();
@@ -1092,7 +1358,7 @@ impl RecordStopArgs {
             let current = session::read_session(&id).unwrap_or_else(|_| session.clone());
             match current.status {
                 SessionStatus::Stopped => {
-                    return finish_stopped_session(format, &current);
+                    return finish(&current);
                 }
                 SessionStatus::Error => {
                     cleanup_session(&id, &current.path);
@@ -1166,6 +1432,29 @@ async fn salvage_after_capture_failure(
         Ok(Err(salvage)) => Err(format!("{error}. {salvage}")),
         Err(join) => Err(format!("{error}. Recovery task failed: {join}")),
     }
+}
+
+fn discard_stopped_session(format: OutputFormat, session: &Session) -> Result<(), String> {
+    let path = &session.path;
+    let recording = path.join("recording-meta.json").is_file()
+        || (path.is_file() && frameever_utils::instant_file::has_video_extension(path));
+    if !recording {
+        return Err(format!("There is no recording at {}", path.display()));
+    }
+    trash::delete(path).map_err(|error| {
+        format!(
+            "The recording ended but could not be moved to the Recycle Bin: {error}. It is at {}",
+            path.display()
+        )
+    })?;
+    session::cleanup(&session.recording_id);
+    emit_record_event(
+        format,
+        &RecordEvent::Discarded {
+            recording_id: &session.recording_id,
+            path: &path.display().to_string(),
+        },
+    )
 }
 
 fn finish_stopped_session(format: OutputFormat, session: &Session) -> Result<(), String> {
@@ -1317,6 +1606,12 @@ struct SessionStatusRow {
     stop_reason: Option<StopReason>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     storage_low: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    window_minimized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
 }
 
 pub fn status(format: OutputFormat) -> Result<(), String> {
@@ -1346,6 +1641,9 @@ pub fn status(format: OutputFormat) -> Result<(), String> {
                     row.pid,
                     row.path.display()
                 );
+                if row.window_minimized {
+                    println!("  the recorded window is minimized; its picture is not updating");
+                }
             }
             Ok(())
         }
@@ -1370,7 +1668,16 @@ fn session_status_row_with_alive(session: Session, alive: bool) -> SessionStatus
         session.error
     };
 
+    let window_minimized = alive
+        && session
+            .window
+            .as_deref()
+            .is_some_and(crate::targets::is_minimized);
+
     SessionStatusRow {
+        window: session.window,
+        mode: session.mode,
+        window_minimized,
         recording_id: session.recording_id,
         pid: session.pid,
         path: session.path,
@@ -1499,9 +1806,18 @@ async fn start_recording(
     #[cfg(target_os = "macos")]
     let target_for_shareable_content = target.clone();
     let camera_only_target = matches!(target, ScreenCaptureTarget::CameraOnly);
+    let settings_file = frameever_utils::storage::settings_file();
+    let window_only = params.window_style == WindowStyle::Window;
+    let window_audio_only = params.records_app_sound(&settings_file);
     let mut studio_builder = studio_recording::Actor::builder(path.clone(), target.clone())
+        .with_window_only(window_only)
+        .with_window_audio_only(window_audio_only)
         .with_system_audio(params.system_audio);
     let mut instant_builder = instant_recording::Actor::builder(path.clone(), target)
+        .with_window_only(window_only)
+        .with_window_audio_only(window_audio_only)
+        .with_click_highlight(params.click_highlight)
+        .with_input_display(params.show_input.then(Default::default))
         .with_system_audio(params.system_audio);
     let mode = params.recording_mode();
     let camera_recorded =
@@ -1586,11 +1902,14 @@ async fn start_recording(
         tracing::warn!(%error, "Could not mark the Instant recording for publishing");
     }
 
-    let defaults = app_defaults(&frameever_utils::storage::settings_file());
+    let defaults = app_defaults(&settings_file);
     match mode {
         RecordMode::Studio => {
-            let builder = defaults
-                .apply_to_studio_builder(studio_builder, params.fps)
+            let mut builder = defaults.apply_to_studio_builder(studio_builder, params.fps);
+            if let Some(quality) = params.quality {
+                builder = builder.with_quality(quality.into());
+            }
+            let builder = builder
                 .with_video_bitrate(params.video_bitrate.map(video_bitrate_bps))
                 .with_video_encoder(params.video_encoder.into());
 
@@ -1609,7 +1928,11 @@ async fn start_recording(
             let project_lock = project_lock
                 .ok_or_else(|| "Instant recording project ownership is unavailable".to_string())?;
             let mut builder = instant_builder;
-            builder = builder.with_max_output_size(defaults.instant_mode_max_resolution);
+            builder = builder.with_max_output_size(
+                params
+                    .max_resolution
+                    .unwrap_or(defaults.instant_mode_max_resolution),
+            );
             builder = builder.with_capture_engine(defaults.capture_engine);
             if let Some(fps) = params.fps {
                 builder = builder.with_max_fps(fps);
@@ -2016,15 +2339,7 @@ fn resolve_target(params: &RecordParams) -> Result<ScreenCaptureTarget, String> 
                      (see `frameever targets screens`)"
                 )
             })?,
-        (_, Some(id)) => frameever_recording::screen_capture::list_windows()
-            .into_iter()
-            .find(|s| &s.0.id == id)
-            .map(|(s, _)| ScreenCaptureTarget::Window { id: s.id })
-            .ok_or_else(|| {
-                format!(
-                    "Window with id '{id}' not found. Run `frameever targets windows` to list window ids"
-                )
-            }),
+        (_, Some(id)) => crate::targets::window_to_capture(id),
         _ => Err(
             "No target specified; pass --screen <id>, --window <id> or --audio (see `frameever targets`)"
                 .to_string(),
@@ -2177,6 +2492,14 @@ enum RecordEvent<'a> {
         recording_id: &'a str,
         path: &'a str,
     },
+    Marked {
+        recording_id: &'a str,
+        path: &'a str,
+    },
+    Discarded {
+        recording_id: &'a str,
+        path: &'a str,
+    },
     Stopped {
         path: &'a str,
         recording_meta_exists: bool,
@@ -2212,6 +2535,12 @@ fn emit_record_event(format: OutputFormat, event: &RecordEvent<'_>) -> Result<()
                 }
                 RecordEvent::Resumed { recording_id, path } => {
                     println!("Recording resumed: {path} (id {recording_id})");
+                }
+                RecordEvent::Marked { recording_id, path } => {
+                    println!("Chapter mark added: {path} (id {recording_id})");
+                }
+                RecordEvent::Discarded { recording_id, path } => {
+                    println!("Recording moved to the Recycle Bin: {path} (id {recording_id})");
                 }
                 RecordEvent::Stopped {
                     path,
@@ -2297,6 +2626,104 @@ mod tests {
         }
     }
 
+    fn parsed(args: &[&str]) -> Result<RecordParams, clap::Error> {
+        #[derive(clap::Parser)]
+        struct Record {
+            #[command(flatten)]
+            params: RecordParams,
+        }
+        <Record as clap::Parser>::try_parse_from(
+            std::iter::once("record").chain(args.iter().copied()),
+        )
+        .map(|record| record.params)
+    }
+
+    fn forwarded(params: &RecordParams) -> RecordParams {
+        let args = params.to_cli_args();
+        parsed(&args.iter().map(String::as_str).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn a_window_recording_shows_the_window_alone_and_follows_the_apps_sound_setting() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.json");
+        let params = parsed(&["--window", "7", "--system-audio"]).unwrap();
+        assert_eq!(params.window_style, WindowStyle::Window);
+        assert!(params.records_app_sound(&settings));
+        std::fs::write(
+            &settings,
+            r#"{"general_settings":{"windowAudioOnly":false}}"#,
+        )
+        .unwrap();
+        assert!(!params.records_app_sound(&settings));
+        let app = parsed(&["--window", "7", "--system-audio", "--window-audio", "app"]).unwrap();
+        assert!(app.records_app_sound(&settings));
+    }
+
+    #[test]
+    fn the_background_recorder_receives_every_window_and_picture_choice() {
+        let params = forwarded(
+            &parsed(&[
+                "--window",
+                "7",
+                "--window-style",
+                "screen",
+                "--system-audio",
+                "--window-audio",
+                "all",
+                "--mode",
+                "instant",
+                "--max-resolution",
+                "2560",
+                "--click-highlight",
+                "--show-input",
+            ])
+            .unwrap(),
+        );
+        assert!(params.validate().is_ok());
+        assert_eq!(params.window_style, WindowStyle::Screen);
+        assert_eq!(params.window_audio, Some(WindowAudio::All));
+        assert_eq!(params.max_resolution, Some(2560));
+        assert!(params.click_highlight && params.show_input);
+        let ultra = forwarded(&parsed(&["--screen", "1", "--quality", "ultra"]).unwrap());
+        assert_eq!(ultra.quality, Some(QualityArg::Ultra));
+        assert!(ultra.validate().is_ok());
+    }
+
+    #[test]
+    fn a_chapter_mark_lands_at_the_recorded_time_with_pauses_left_out() {
+        let mut clock = RecordedClock::started(1_000);
+        clock.switch(true, 5_000);
+        clock.switch(false, 65_000);
+        let at = |ms| clock.recorded_at(ms).as_millis();
+        assert_eq!(at(3_000), 2_000);
+        assert_eq!(at(30_000), 4_000);
+        assert_eq!(at(66_000), 5_000);
+        assert_eq!(at(500), 0);
+    }
+
+    #[test]
+    fn choices_that_would_do_nothing_are_refused() {
+        assert!(parsed(&["--screen", "1", "--window-style", "window"]).is_err());
+        assert!(parsed(&["--window", "7", "--window-audio", "app"]).is_err());
+        for args in [
+            &["--screen", "1", "--show-input"][..],
+            &["--screen", "1", "--click-highlight"],
+            &["--screen", "1", "--max-resolution", "1280"],
+            &["--screen", "1", "--mode", "instant", "--quality", "ultra"],
+            &[
+                "--screen",
+                "1",
+                "--mode",
+                "instant",
+                "--max-resolution",
+                "10",
+            ],
+        ] {
+            assert!(parsed(args).unwrap().validate().is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn screen_stop_warning_names_the_time_on_the_recording() {
         assert_eq!(
@@ -2324,6 +2751,12 @@ mod tests {
             fps: None,
             video_bitrate: None,
             video_encoder: VideoEncoderArg::Auto,
+            window_style: WindowStyle::Window,
+            window_audio: None,
+            quality: None,
+            max_resolution: None,
+            click_highlight: false,
+            show_input: false,
             duration: Some(1.0),
         }
     }
@@ -2466,7 +2899,7 @@ mod tests {
             timeout: Some(-1.0),
             format: OutputFormat::Text,
         };
-        let error = args.run_inner(OutputFormat::Text).await.unwrap_err();
+        let error = args.run_inner(false, OutputFormat::Text).await.unwrap_err();
         assert!(error.contains("--timeout"), "{error}");
     }
 
@@ -2545,6 +2978,8 @@ mod tests {
     #[test]
     fn a_detached_recording_still_finishing_reaches_record_stop_with_its_code() {
         let errored = Session {
+            mode: None,
+            window: None,
             recording_id: "abc".to_string(),
             pid: 123,
             pid_started_at: None,
@@ -2589,6 +3024,8 @@ mod tests {
             ..Default::default()
         };
         let stopped = Session {
+            mode: None,
+            window: None,
             recording_id: "abc".to_string(),
             pid: 123,
             pid_started_at: None,
@@ -2624,6 +3061,8 @@ mod tests {
     #[test]
     fn low_storage_session_round_trips_and_older_sessions_still_load() {
         let stopped = Session {
+            mode: None,
+            window: None,
             recording_id: "abc".to_string(),
             pid: 123,
             pid_started_at: None,
@@ -2691,6 +3130,8 @@ mod tests {
         worker.wait().unwrap();
         assert_eq!(session::process_started_at(dead_pid), None);
         let interrupted = Session {
+            mode: None,
+            window: None,
             recording_id: "interrupted".to_string(),
             pid: dead_pid,
             pid_started_at: Some(1),
@@ -2705,6 +3146,8 @@ mod tests {
             screen_frames: None,
         };
         let current = Session {
+            mode: None,
+            window: None,
             recording_id: "current".to_string(),
             pid: std::process::id(),
             pid_started_at: session::process_started_at(std::process::id()),
@@ -2716,6 +3159,8 @@ mod tests {
         let selected = select_active_session(vec![interrupted]).unwrap();
         assert_eq!(selected.recording_id, "interrupted");
         let other = Session {
+            mode: None,
+            window: None,
             recording_id: "other".to_string(),
             ..current.clone()
         };
@@ -3291,6 +3736,8 @@ mod tests {
             .unwrap();
         let other_pid = other.id();
         let recorded = |pid_started_at| Session {
+            mode: None,
+            window: None,
             recording_id: "reused".to_string(),
             pid: other_pid,
             pid_started_at,
@@ -3310,6 +3757,8 @@ mod tests {
             assert!(!stranger.worker_running());
             assert!(!session_status_row(stranger.clone()).alive);
             let live = Session {
+                mode: None,
+                window: None,
                 recording_id: "live".to_string(),
                 pid: std::process::id(),
                 pid_started_at: session::process_started_at(std::process::id()),
@@ -3337,6 +3786,8 @@ mod tests {
             .spawn()
             .unwrap();
         let session = Session {
+            mode: None,
+            window: None,
             recording_id: "hung".to_string(),
             pid: worker.id(),
             pid_started_at: session::process_started_at(worker.id()),
@@ -3370,6 +3821,8 @@ mod tests {
     fn dead_recording_session_reports_error_status() {
         let row = session_status_row_with_alive(
             Session {
+                mode: None,
+                window: None,
                 recording_id: "abc".to_string(),
                 pid: 123,
                 pid_started_at: None,
@@ -3602,6 +4055,8 @@ mod tests {
     fn a_detached_recording_that_recovered_a_failed_capture_reports_it() {
         let directory = tempfile::tempdir().unwrap();
         let session = Session {
+            mode: None,
+            window: None,
             recording_id: "detached-capture-failed".to_string(),
             pid: 1,
             pid_started_at: None,

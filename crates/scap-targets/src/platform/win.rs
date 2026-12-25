@@ -42,13 +42,15 @@ use windows::{
                 SHGetFileInfoW,
             },
             WindowsAndMessaging::{
-                DI_FLAGS, DestroyIcon, DrawIconEx, EnumWindows, GCLP_HICON, GW_HWNDNEXT,
-                GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW, GetClientRect,
-                GetCursorPos, GetIconInfo, GetLayeredWindowAttributes, GetWindow,
+                DI_FLAGS, DestroyIcon, DrawIconEx, EnumWindows, FindWindowExW, GCLP_HICON,
+                GW_HWNDNEXT, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
+                GetClientRect, GetCursorPos, GetIconInfo, GetLayeredWindowAttributes, GetWindow,
                 GetWindowLongPtrW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-                GetWindowTextW, GetWindowThreadProcessId, HICON, ICONINFO, IsIconic, IsWindow,
-                IsWindowVisible, PrivateExtractIconsW, SendMessageW, WM_GETICON, WS_CHILD,
-                WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+                GetWindowTextW, GetWindowThreadProcessId, HICON, HWND_BOTTOM, ICONINFO, IsIconic,
+                IsWindow, IsWindowVisible, PrivateExtractIconsW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetWindowPos, ShowWindow, WM_GETICON,
+                WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WindowFromPoint,
             },
         },
     },
@@ -342,7 +344,32 @@ impl WindowImpl {
     }
 
     pub fn list() -> Vec<Self> {
+        Self::enumerate(false)
+    }
+
+    pub fn list_minimized() -> Vec<Self> {
+        Self::enumerate(true)
+    }
+
+    pub fn show_behind_others(&self) -> bool {
+        unsafe {
+            let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                self.0,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        !self.is_minimized()
+    }
+
+    fn enumerate(minimized: bool) -> Vec<Self> {
         struct EnumContext {
+            minimized: bool,
             list: Vec<WindowImpl>,
             current_process_id: u32,
         }
@@ -350,7 +377,9 @@ impl WindowImpl {
         unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let context = unsafe { &mut *(lparam.0 as *mut EnumContext) };
 
-            if is_window_valid_for_enumeration(hwnd, context.current_process_id) {
+            if unsafe { IsIconic(hwnd) }.as_bool() == context.minimized
+                && is_window_valid_for_enumeration(hwnd, context.current_process_id)
+            {
                 context.list.push(WindowImpl(hwnd));
             }
 
@@ -358,6 +387,7 @@ impl WindowImpl {
         }
 
         let mut context = EnumContext {
+            minimized,
             list: vec![],
             current_process_id: unsafe { GetCurrentProcessId() },
         };
@@ -502,9 +532,32 @@ impl WindowImpl {
         }
     }
 
+    pub fn app_process_id(&self) -> Option<u32> {
+        let frame = window_process_id(self.0)?;
+        if window_class(self.0).as_deref() != Some("ApplicationFrameWindow") {
+            return Some(frame);
+        }
+        let mut child = None;
+        while let Ok(next) = unsafe {
+            FindWindowExW(
+                Some(self.0),
+                child,
+                windows::core::w!("Windows.UI.Core.CoreWindow"),
+                None,
+            )
+        } {
+            if let Some(app) = window_process_id(next).filter(|app| *app != frame) {
+                return Some(app);
+            }
+            child = Some(next);
+        }
+        Some(frame)
+    }
+
     pub fn owner_name(&self) -> Option<String> {
         let path = self.executable_path()?;
-        self.get_file_description(&path).or_else(|| file_stem(&path))
+        self.get_file_description(&path)
+            .or_else(|| file_stem(&path))
     }
 
     pub fn executable_name(&self) -> Option<String> {
@@ -1226,6 +1279,18 @@ impl WindowImpl {
     }
 }
 
+fn window_process_id(hwnd: HWND) -> Option<u32> {
+    let mut id = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut id)) };
+    (id != 0).then_some(id)
+}
+
+fn window_class(hwnd: HWND) -> Option<String> {
+    let mut name = [0u16; 256];
+    let length = unsafe { GetClassNameW(hwnd, &mut name) };
+    (length > 0).then(|| String::from_utf16_lossy(&name[..length as usize]))
+}
+
 fn is_ignored_executable(path: &Path) -> bool {
     path.file_stem()
         .and_then(|name| name.to_str())
@@ -1238,7 +1303,7 @@ fn is_ignored_executable(path: &Path) -> bool {
 
 fn is_window_valid_for_enumeration(hwnd: HWND, current_process_id: u32) -> bool {
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() {
             return false;
         }
 

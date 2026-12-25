@@ -48,6 +48,7 @@ pub enum Row {
     InputPosition,
     WindowStyle,
     FocusCenter,
+    WindowAudio,
     NotchOverlay,
     ExcludedWindows,
     AfterScreenshot,
@@ -187,7 +188,7 @@ const RECORDING: &[Group] = &[
     },
     Group {
         title: n!("Window recording"),
-        rows: &[Row::WindowStyle, Row::FocusCenter],
+        rows: &[Row::WindowStyle, Row::FocusCenter, Row::WindowAudio],
     },
     Group {
         title: n!("Hidden from recordings"),
@@ -468,7 +469,11 @@ impl Page {
 
 impl Row {
     pub fn is_shown(self) -> bool {
-        cfg!(target_os = "macos") || !matches!(self, Row::DockIcon | Row::NotchOverlay)
+        match self {
+            Row::DockIcon | Row::NotchOverlay => cfg!(target_os = "macos"),
+            Row::WindowAudio => cfg!(windows),
+            _ => true,
+        }
     }
 
     pub fn follows(self) -> Option<Row> {
@@ -516,6 +521,7 @@ impl Row {
             Row::InputPosition => n!("Input display position"),
             Row::WindowStyle => n!("Record a window as"),
             Row::FocusCenter => n!("Center the window on screen"),
+            Row::WindowAudio => n!("App sound only"),
             Row::VoiceIsolation => n!("Voice isolation"),
             Row::SeparateCursor => n!("Separate cursor"),
             Row::RecordInput => n!("Record input"),
@@ -726,6 +732,7 @@ mod tests {
                     "Auto-stop",
                     "Record a window as",
                     "Center the window on screen",
+                    "App sound only",
                     "Excluded windows",
                     "After a screenshot",
                 ],
@@ -1006,6 +1013,7 @@ mod tests {
             "instantInputPosition" | "instantInputCorner" => Row::InputPosition,
             "windowCaptureStyle" => Row::WindowStyle,
             "focusCenter" => Row::FocusCenter,
+            "windowAudioOnly" => Row::WindowAudio,
             "macbookNotchOverlay" => Row::NotchOverlay,
             "excludedWindows" => Row::ExcludedWindows,
             "postScreenshotBehaviour" => Row::AfterScreenshot,
@@ -1032,6 +1040,28 @@ mod tests {
             | "enableNativeCameraPreview" => return Some(None),
             _ => return None,
         }))
+    }
+
+    #[test]
+    fn every_stored_setting_is_open_to_commands_or_kept_for_the_person() {
+        use frameever_utils::setting_catalog::{NOT_FOR_COMMANDS, SETTINGS};
+
+        let store = include_str!("../store.rs");
+        for key in keys_the_settings_store_reads() {
+            let key = if key.ends_with("_KEY") {
+                let definition = format!("const {key}: &str = \"");
+                let start = store.find(&definition).unwrap() + definition.len();
+                store[start..].split('"').next().unwrap().to_string()
+            } else {
+                key
+            };
+            assert!(
+                SETTINGS.iter().any(|setting| setting.key == key)
+                    != NOT_FOR_COMMANDS.contains(&key.as_str()),
+                "{key} belongs in SETTINGS or in NOT_FOR_COMMANDS \
+                 (crates/utils/src/setting_catalog.rs)"
+            );
+        }
     }
 
     #[test]

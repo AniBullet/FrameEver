@@ -2090,16 +2090,14 @@ async fn start_attempt(
         excluded
     };
     let mut instant_metadata_lock = None;
-    let window_only = matches!(config.target, ScreenCaptureTarget::Window { .. })
-        && !(config.mode == RecordingMode::Instant && config.camera_picture.is_some())
-        && crate::store::GeneralSettings::load().window_capture_style
-            == crate::store::WindowCaptureStyle::FocusedWindow;
+    let window_only = records_window_alone(&config, &settings);
     let handle = match config.mode {
         RecordingMode::Studio => {
             let mut builder = defaults.apply_to_studio_builder(
                 studio_recording::Actor::builder(project_dir.clone(), config.target.clone())
                     .with_system_audio(config.system_audio)
                     .with_window_only(window_only)
+                    .with_window_audio_only(settings.window_audio_only)
                     .with_pretty_name(project_pretty_name(&project_dir)),
                 None,
             );
@@ -2131,6 +2129,7 @@ async fn start_attempt(
                 instant_recording::Actor::builder(project_dir.clone(), config.target.clone())
                     .with_system_audio(config.system_audio)
                     .with_window_only(window_only)
+                    .with_window_audio_only(settings.window_audio_only)
                     .with_max_output_size(instant_max_resolution)
                     .with_click_highlight(settings.instant_click_highlight)
                     .with_input_display(Some(settings.instant_input_display())),
@@ -2196,6 +2195,15 @@ async fn start_attempt(
         ))),
         owned_camera: camera_feed,
     })
+}
+
+pub fn records_window_alone(
+    config: &StartConfig,
+    settings: &crate::store::GeneralSettings,
+) -> bool {
+    matches!(config.target, ScreenCaptureTarget::Window { .. })
+        && !(config.mode == RecordingMode::Instant && config.camera_picture.is_some())
+        && settings.window_capture_style == crate::store::WindowCaptureStyle::FocusedWindow
 }
 
 #[cfg(target_os = "macos")]

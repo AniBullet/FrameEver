@@ -128,6 +128,11 @@ impl Window {
         WindowImpl::list().into_iter().map(Self).collect()
     }
 
+    #[cfg(windows)]
+    pub fn list_minimized() -> Vec<Self> {
+        WindowImpl::list_minimized().into_iter().map(Self).collect()
+    }
+
     pub fn list_containing_cursor() -> Vec<Self> {
         WindowImpl::list_containing_cursor()
             .into_iter()

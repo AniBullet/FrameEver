@@ -3414,6 +3414,29 @@ impl ProjectConfiguration {
         Ok(self.with_preset(next))
     }
 
+    pub fn to_saved_preset(&self) -> serde_json::Value {
+        use serde_json::Value;
+        let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let Some(map) = value.as_object_mut() {
+            map.insert("timeline".into(), Value::Null);
+            map.insert("clips".into(), Value::Array(Vec::new()));
+            map.remove("overlayOrder");
+            map.remove("enhanceQuality");
+            map.remove("autoZoomVersion");
+            map.remove("autoZoomPending");
+            map.remove("screenMotionVersion");
+            map.remove("cameraPicture");
+            if let Some(captions) = map.get_mut("captions").and_then(Value::as_object_mut) {
+                captions.insert("segments".into(), Value::Array(Vec::new()));
+                captions.remove("sourceTimed");
+                if let Some(settings) = captions.get_mut("settings").and_then(Value::as_object_mut) {
+                    settings.remove("fillerLanguage");
+                }
+            }
+        }
+        value
+    }
+
     pub fn apply_saved_preset(
         project_path: &Path,
         preset: &serde_json::Value,

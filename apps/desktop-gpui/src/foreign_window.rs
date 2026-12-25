@@ -17,6 +17,17 @@ pub fn raise(id: &WindowId) -> bool {
     imp::raise(id)
 }
 
+#[cfg(windows)]
+pub fn is_minimized(id: &WindowId) -> bool {
+    scap_targets::Window::from_id_direct(id)
+        .is_some_and(|window| window.raw_handle().is_minimized())
+}
+
+#[cfg(not(windows))]
+pub fn is_minimized(_: &WindowId) -> bool {
+    false
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 
 pub fn in_order<T: Send + 'static>(

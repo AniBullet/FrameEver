@@ -699,7 +699,7 @@ fn new_zoom_amount(auto_zoom_version: u32) -> f64 {
     f64::from(crate::store::GeneralSettings::load().zoom_amount_for(auto_zoom_version))
 }
 
-fn load_recording_clicks(
+pub(crate) fn load_recording_clicks(
     project_path: &std::path::Path,
 ) -> Vec<Vec<frameever_project::CursorClickEvent>> {
     let Ok(meta) = RecordingMeta::load_for_project(project_path) else {
@@ -14839,13 +14839,13 @@ impl Render for EditorWindow {
     }
 }
 
-struct ImportedAudio {
-    path: String,
-    name: String,
-    duration: f64,
+pub(crate) struct ImportedAudio {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) duration: f64,
 }
 
-fn import_audio_file(
+pub(crate) fn import_audio_file(
     project_path: &std::path::Path,
     source: &std::path::Path,
 ) -> Result<ImportedAudio, String> {

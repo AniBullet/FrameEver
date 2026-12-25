@@ -21,6 +21,7 @@ pub mod log_bundle;
 pub mod macos_qos;
 pub mod operation_diagnostics;
 pub mod process;
+pub mod setting_catalog;
 pub mod storage;
 pub mod update_request;
 

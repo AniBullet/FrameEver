@@ -32,9 +32,32 @@ pub enum AppRequest {
         language: Option<String>,
         model: Option<String>,
     },
+    AutoZoom {
+        project: PathBuf,
+    },
+    AddMedia {
+        project: PathBuf,
+        media: Media,
+        start_ms: Option<u64>,
+        end_ms: Option<u64>,
+    },
+    ExportScreenshot {
+        project: PathBuf,
+        output: PathBuf,
+    },
     Job {
         id: u64,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Media {
+    Music(PathBuf),
+    LibraryMusic(String),
+    Image(PathBuf),
+    Background(PathBuf),
+    CameraPicture(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +88,8 @@ pub struct JobReport {
     pub percent: Option<u8>,
     pub path: Option<PathBuf>,
     pub captions: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zooms: Option<usize>,
     pub open: bool,
     pub code: Option<JobCode>,
     pub error: Option<String>,
@@ -79,6 +104,7 @@ impl JobReport {
             percent: None,
             path: None,
             captions: None,
+            zooms: None,
             open: false,
             code: None,
             error: None,

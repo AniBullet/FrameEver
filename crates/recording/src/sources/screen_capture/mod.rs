@@ -17,6 +17,10 @@ mod span_compositor;
 #[cfg(target_os = "windows")]
 pub use span_compositor::{ComposedFrame, SpanCompositor};
 #[cfg(target_os = "windows")]
+mod process_audio;
+#[cfg(target_os = "windows")]
+pub use process_audio::{ProcessAudioCapture, is_supported as records_app_sound};
+#[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::*;
@@ -254,6 +258,8 @@ pub struct ScreenCaptureConfig<TCaptureFormat: ScreenCaptureFormat> {
     video_info: VideoInfo,
     start_time: SystemTime,
     pub system_audio: bool,
+    #[cfg(windows)]
+    audio_window: Option<WindowId>,
     _phantom: std::marker::PhantomData<TCaptureFormat>,
     #[cfg(windows)]
     d3d_device: ::windows::Win32::Graphics::Direct3D11::ID3D11Device,
@@ -325,6 +331,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> Clone for ScreenCaptureConfig<TCapture
             video_info: self.video_info,
             start_time: self.start_time,
             system_audio: self.system_audio,
+            #[cfg(windows)]
+            audio_window: self.audio_window.clone(),
             _phantom: std::marker::PhantomData,
             #[cfg(windows)]
             d3d_device: self.d3d_device.clone(),
@@ -545,6 +553,12 @@ pub enum ScreenCaptureInitError {
 }
 
 impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
+    #[cfg(windows)]
+    pub fn with_sound_of(mut self, window: Option<WindowId>) -> Self {
+        self.audio_window = window;
+        self
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn init(
         display: scap_targets::Display,
@@ -646,6 +660,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
             ),
             start_time,
             system_audio,
+            #[cfg(windows)]
+            audio_window: None,
             _phantom: std::marker::PhantomData,
             #[cfg(windows)]
             d3d_device,
@@ -762,8 +778,20 @@ pub fn list_excludable_windows() -> Vec<(CaptureWindow, Window)> {
     list_windows_inner(true)
 }
 
-fn list_windows_inner(_include_accessory_panels: bool) -> Vec<(CaptureWindow, Window)> {
-    scap_targets::Window::list()
+#[cfg(windows)]
+pub fn list_minimized_windows() -> Vec<(CaptureWindow, Window)> {
+    capture_windows(scap_targets::Window::list_minimized(), false)
+}
+
+fn list_windows_inner(include_accessory_panels: bool) -> Vec<(CaptureWindow, Window)> {
+    capture_windows(scap_targets::Window::list(), include_accessory_panels)
+}
+
+fn capture_windows(
+    windows: Vec<Window>,
+    _include_accessory_panels: bool,
+) -> Vec<(CaptureWindow, Window)> {
+    windows
         .into_iter()
         .flat_map(|v| {
             let name = v.name()?;

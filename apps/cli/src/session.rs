@@ -52,6 +52,10 @@ pub struct Session {
     pub storage_low: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen_frames: Option<SessionFrames>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +136,14 @@ pub fn pause_file(id: &str) -> Result<PathBuf, String> {
     Ok(sessions_dir()?.join(format!("{id}.pause")))
 }
 
+pub fn marks_file(id: &str) -> Result<PathBuf, String> {
+    Ok(sessions_dir()?.join(format!("{id}.marks")))
+}
+
+pub fn discard_file(id: &str) -> Result<PathBuf, String> {
+    Ok(sessions_dir()?.join(format!("{id}.discard")))
+}
+
 pub fn log_file(id: &str) -> Result<PathBuf, String> {
     Ok(sessions_dir()?.join(format!("{id}.log")))
 }
@@ -175,6 +187,49 @@ pub fn list_sessions() -> Result<Vec<Session>, String> {
     Ok(sessions)
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub at_ms: u64,
+    pub name: Option<String>,
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+pub fn add_mark(id: &str, mark: &Mark) -> Result<(), String> {
+    use std::io::Write as _;
+
+    let mut line = serde_json::to_vec(mark).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(marks_file(id)?)
+        .and_then(|mut file| file.write_all(&line))
+        .map_err(|e| format!("Could not add the chapter mark: {e}"))
+}
+
+pub fn marks(id: &str) -> Vec<Mark> {
+    marks_file(id)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+pub fn request_discard(id: &str) -> Result<(), String> {
+    std::fs::write(discard_file(id)?, b"").map_err(|e| format!("Could not request discard: {e}"))
+}
+
+pub fn discard_requested(id: &str) -> bool {
+    discard_file(id).is_ok_and(|path| path.exists())
+}
+
 pub fn request_stop(id: &str) -> Result<(), String> {
     let dir = sessions_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create sessions dir: {e}"))?;
@@ -207,6 +262,8 @@ pub fn cleanup(id: &str) {
         session_file(id),
         stop_file(id),
         pause_file(id),
+        marks_file(id),
+        discard_file(id),
         log_file(id),
     ]
     .into_iter()

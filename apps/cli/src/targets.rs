@@ -48,6 +48,7 @@ pub struct WindowTarget {
     pub bundle_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<Bounds>,
+    pub minimized: bool,
 }
 
 #[derive(Serialize)]
@@ -117,11 +118,18 @@ pub fn windows(title: Option<&str>) -> Result<Vec<WindowTarget>, String> {
 
 fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
     let show_titles = title.is_some() || !crate::content_protection::is_on();
-    frameever_recording::screen_capture::list_windows()
+    let open = frameever_recording::screen_capture::list_windows()
         .into_iter()
-        .enumerate()
+        .map(|(window, _)| (window, false));
+    #[cfg(windows)]
+    let open = open.chain(
+        frameever_recording::screen_capture::list_minimized_windows()
+            .into_iter()
+            .map(|(window, _)| (window, true)),
+    );
+    open.enumerate()
         .filter(|(_, (window, _))| title.is_none_or(|title| title_matches(&window.name, title)))
-        .map(|(index, (window, _))| {
+        .map(|(index, (window, minimized))| {
             let position = window.bounds.position();
             let size = window.bounds.size();
             WindowTarget {
@@ -131,7 +139,8 @@ fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
                 owner_name: window.owner_name,
                 fps: window.refresh_rate,
                 bundle_identifier: window.bundle_identifier,
-                bounds: Some(Bounds {
+                minimized,
+                bounds: (!minimized).then(|| Bounds {
                     x: position.x(),
                     y: position.y(),
                     width: size.width(),
@@ -140,6 +149,53 @@ fn all_windows(title: Option<&str>) -> Vec<WindowTarget> {
             }
         })
         .collect()
+}
+
+#[cfg(windows)]
+pub fn is_minimized(id: &str) -> bool {
+    id.parse()
+        .ok()
+        .and_then(|id| scap_targets::Window::from_id_direct(&id))
+        .is_some_and(|window| window.raw_handle().is_minimized())
+}
+
+#[cfg(not(windows))]
+pub fn is_minimized(_: &str) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn restore_if_minimized(id: &WindowId) {
+    const RESTORE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+    let minimized = frameever_recording::screen_capture::list_minimized_windows()
+        .into_iter()
+        .find(|(window, _)| &window.id == id);
+    if let Some((_, window)) = minimized
+        && window.raw_handle().show_behind_others()
+    {
+        std::thread::sleep(RESTORE_WAIT);
+    }
+}
+
+pub fn window_to_capture(
+    id: &WindowId,
+) -> Result<frameever_recording::screen_capture::ScreenCaptureTarget, String> {
+    #[cfg(windows)]
+    restore_if_minimized(id);
+    frameever_recording::screen_capture::list_windows()
+        .into_iter()
+        .find(|(window, _)| &window.id == id)
+        .map(
+            |(window, _)| frameever_recording::screen_capture::ScreenCaptureTarget::Window {
+                id: window.id,
+            },
+        )
+        .ok_or_else(|| {
+            format!(
+                "Window with id '{id}' not found. Run `frameever targets windows` to list window ids"
+            )
+        })
 }
 
 pub fn cameras() -> Vec<CameraTarget> {
@@ -250,6 +306,9 @@ fn print_window_table(windows: &[WindowTarget]) {
         );
         if let Some(name) = &window.name {
             println!("  name: {name}");
+        }
+        if window.minimized {
+            println!("  minimized: true");
         }
         if let Some(bundle) = &window.bundle_identifier {
             println!("  bundle: {bundle}");

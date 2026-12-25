@@ -1,3 +1,4 @@
+use super::process_audio::{self, ProcessAudioCapture};
 use crate::capture_plan::{CaptureApi, CapturePlan, GraphicsCaptureSupport, PlannedTarget};
 use crate::{
     AudioFrame, SetupCtx, output_pipeline,
@@ -22,7 +23,10 @@ use futures::{
     channel::{mpsc, oneshot},
 };
 use scap_ffmpeg::*;
-use scap_targets::{Display, DisplayId, Window, WindowId, bounds::PhysicalPosition};
+use scap_targets::{
+    Display, DisplayId, Window, WindowId,
+    bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize},
+};
 use std::{
     sync::{
         Arc, Mutex,
@@ -440,6 +444,24 @@ impl output_pipeline::VideoFrame for VideoFrame {
     }
 }
 
+pub(crate) fn window_on_display(
+    window: &Window,
+    display: &Display,
+) -> Option<(PhysicalBounds, PhysicalSize)> {
+    let window = window.raw_handle().physical_bounds()?;
+    let display = display.raw_handle().physical_bounds()?;
+    Some((
+        PhysicalBounds::new(
+            PhysicalPosition::new(
+                window.position().x() - display.position().x(),
+                window.position().y() - display.position().y(),
+            ),
+            window.size(),
+        ),
+        display.size(),
+    ))
+}
+
 fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
     let position = visible.position();
     let size = visible.size().map(|v| (v / 2.0).floor() * 2.0);
@@ -466,19 +488,19 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 .crop_bounds
                 .map(|b| window_frame_crop(b, PhysicalPosition::new(0.0, 0.0))),
             Some(window) => self.config.crop_bounds.and_then(|visible| {
-                let display = Display::from_id(&self.config.display)?
-                    .raw_handle()
-                    .physical_bounds()?;
-                let window = Window::from_id(window)?.raw_handle().physical_bounds()?;
-                Some(window_frame_crop(
-                    visible,
-                    PhysicalPosition::new(
-                        window.position().x() - display.position().x(),
-                        window.position().y() - display.position().y(),
-                    ),
-                ))
+                let display = Display::from_id(&self.config.display)?;
+                let (window, _) = window_on_display(&Window::from_id(window)?, &display)?;
+                Some(window_frame_crop(visible, window.position()))
             }),
         };
+        let resized = window_id.clone().map(|window| {
+            scap_direct3d::ResizedRegion::new(move || {
+                let window = Window::from_id_direct(&window)?;
+                let (window, display) = window_on_display(&window, &window.display()?)?;
+                let visible = super::window_crop_on_display(window, display)?;
+                Some(window_frame_crop(visible, window.position()))
+            })
+        });
         let plan = CapturePlan::new(
             self.config.engine,
             if window_id.is_some() {
@@ -504,6 +526,7 @@ impl ScreenCaptureConfig<Direct3DCapture> {
             is_cursor_capture_enabled: plan.cursor_captured,
             min_update_interval: plan.min_update_interval,
             fps: Some(self.config.fps),
+            resized,
             ..Default::default()
         };
 
@@ -520,7 +543,9 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
             },
-            self.system_audio.then_some(SystemAudioSourceConfig),
+            self.system_audio.then(|| SystemAudioSourceConfig {
+                process_id: self.audio_window.as_ref().and_then(sound_process),
+            }),
         ))
     }
 }
@@ -1628,10 +1653,40 @@ const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SILENCE_CHUNK_DURATION: Duration = Duration::from_millis(20);
 const SILENCE_CHUNKS_ON_SWITCH: usize = 5;
 
-pub struct SystemAudioSourceConfig;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemAudioSourceConfig {
+    pub process_id: Option<u32>,
+}
+
+enum SystemAudioCapturer {
+    Device(scap_cpal::Capturer),
+    Process(ProcessAudioCapture),
+}
+
+impl SystemAudioCapturer {
+    fn play(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Device(capturer) => capturer.play().map_err(|e| anyhow!("{e}")),
+            Self::Process(capturer) => {
+                capturer.play();
+                Ok(())
+            }
+        }
+    }
+
+    fn pause(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Device(capturer) => capturer.pause().map_err(|e| anyhow!("{e}")),
+            Self::Process(capturer) => {
+                capturer.pause();
+                Ok(())
+            }
+        }
+    }
+}
 
 struct CapturerState {
-    capturer: Option<scap_cpal::Capturer>,
+    capturer: Option<SystemAudioCapturer>,
     is_started: bool,
     device_name: String,
 }
@@ -1707,6 +1762,14 @@ impl SystemAudioResampler {
     }
 }
 
+fn sound_process(window: &WindowId) -> Option<u32> {
+    if !process_audio::is_supported() {
+        warn!("This Windows version cannot record one app's sound; recording all system audio");
+        return None;
+    }
+    Window::from_id(window)?.raw_handle().app_process_id()
+}
+
 fn get_current_device_name() -> String {
     let host = cpal::default_host();
     host.default_output_device()
@@ -1724,6 +1787,33 @@ fn create_silence_frame(info: &AudioInfo, sample_count: usize) -> ffmpeg::frame:
     frame
 }
 
+fn deliver_system_audio(
+    tx: &mut mpsc::Sender<AudioFrame>,
+    frame: AudioFrame,
+    frame_counter: &AtomicU32,
+    drop_counter: &AtomicU32,
+    last_timestamp: &std::sync::Mutex<Option<Timestamp>>,
+    stall_health_tx: &output_pipeline::HealthSender,
+) {
+    if let Ok(mut guard) = last_timestamp.lock() {
+        *guard = Some(frame.timestamp);
+    }
+    match output_pipeline::send_with_stall_budget_futures(
+        tx,
+        frame,
+        "screen-system-audio",
+        stall_health_tx,
+    ) {
+        output_pipeline::StallSendOutcome::Sent => {
+            frame_counter.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+        output_pipeline::StallSendOutcome::StalledAndDropped { .. }
+        | output_pipeline::StallSendOutcome::Disconnected => {
+            drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 fn create_system_audio_capturer(
     mut tx: mpsc::Sender<AudioFrame>,
     frame_counter: Arc<AtomicU32>,
@@ -1732,7 +1822,34 @@ fn create_system_audio_capturer(
     last_timestamp: Arc<std::sync::Mutex<Option<Timestamp>>>,
     _target_info: AudioInfo,
     stall_health_tx: output_pipeline::HealthSender,
-) -> Result<scap_cpal::Capturer, scap_cpal::CapturerError> {
+    process_id: Option<u32>,
+) -> anyhow::Result<SystemAudioCapturer> {
+    if let Some(process_id) = process_id {
+        let on_audio = move |samples: &[f32], timestamp| {
+            let mut frame = create_silence_frame(
+                &process_audio::INFO,
+                samples.len() / process_audio::INFO.channels,
+            );
+            let bytes = size_of_val(samples);
+            frame.data_mut(0)[..bytes].copy_from_slice(unsafe {
+                std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), bytes)
+            });
+            deliver_system_audio(
+                &mut tx,
+                AudioFrame::new(frame, timestamp),
+                &frame_counter,
+                &drop_counter,
+                &last_timestamp,
+                &stall_health_tx,
+            );
+        };
+        let on_error = move |error| {
+            warn!(%error, "App sound stream error");
+            error_flag.store(true, atomic::Ordering::Relaxed);
+        };
+        return ProcessAudioCapture::new(process_id, on_audio, on_error)
+            .map(SystemAudioCapturer::Process);
+    }
     let device_info = Direct3DCapture::audio_info();
     let target_info = crate::sources::audio_mixer::AudioMixer::INFO;
     let device_differs_from_target = !device_info.matches_format(&target_info);
@@ -1798,24 +1915,14 @@ fn create_system_audio_capturer(
                     AudioFrame::new(raw_frame, timestamp)
                 };
 
-                if let Ok(mut guard) = last_timestamp.lock() {
-                    *guard = Some(timestamp);
-                }
-
-                match output_pipeline::send_with_stall_budget_futures(
+                deliver_system_audio(
                     &mut tx,
                     frame,
-                    "screen-system-audio",
+                    &frame_counter,
+                    &drop_counter,
+                    &last_timestamp,
                     &stall_health_tx,
-                ) {
-                    output_pipeline::StallSendOutcome::Sent => {
-                        frame_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                    }
-                    output_pipeline::StallSendOutcome::StalledAndDropped { .. }
-                    | output_pipeline::StallSendOutcome::Disconnected => {
-                        drop_counter.fetch_add(1, atomic::Ordering::Relaxed);
-                    }
-                }
+                );
             }
         },
         {
@@ -1826,13 +1933,15 @@ fn create_system_audio_capturer(
             }
         },
     )
+    .map(SystemAudioCapturer::Device)
+    .map_err(|e| anyhow!("{e}"))
 }
 
 impl output_pipeline::AudioSource for SystemAudioSource {
     type Config = SystemAudioSourceConfig;
 
     fn setup(
-        _: Self::Config,
+        SystemAudioSourceConfig { process_id }: Self::Config,
         tx: mpsc::Sender<AudioFrame>,
         ctx: &mut SetupCtx,
     ) -> impl Future<Output = anyhow::Result<Self>> + 'static
@@ -1869,6 +1978,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
             last_timestamp.clone(),
             audio_info,
             stall_health_tx_for_setup,
+            process_id,
         );
 
         let state = Arc::new(std::sync::Mutex::new(CapturerState {
@@ -1913,7 +2023,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
                     };
 
                     let stream_error = error_flag.swap(false, atomic::Ordering::Relaxed);
-                    let device_changed = current_name != guard.device_name;
+                    let device_changed = process_id.is_none() && current_name != guard.device_name;
                     let needs_retry = guard.capturer.is_none() && guard.is_started;
 
                     if !device_changed && !stream_error && !needs_retry {
@@ -1980,6 +2090,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
                         last_timestamp.clone(),
                         audio_info,
                         stall_health_tx.clone(),
+                        process_id,
                     ) {
                         Ok(new_capturer) => {
                             if was_started {
@@ -2022,14 +2133,18 @@ impl output_pipeline::AudioSource for SystemAudioSource {
         let cancel = cancel_token.clone();
 
         async move {
-            let capturer = setup_result.map_err(|e| anyhow!("{e}"))?;
-            if capturer.has_silence_keepalive() {
-                info!("System audio loopback silence keepalive active");
-            } else {
-                warn!(
+            let capturer = setup_result?;
+            match &capturer {
+                SystemAudioCapturer::Process(_) => {
+                    info!(process_id, "Recording the sound of one app");
+                }
+                SystemAudioCapturer::Device(capturer) if capturer.has_silence_keepalive() => {
+                    info!("System audio loopback silence keepalive active");
+                }
+                SystemAudioCapturer::Device(_) => warn!(
                     "System audio loopback has no silence keepalive; \
                      capture will only produce packets while other apps play audio"
-                );
+                ),
             }
             if let Ok(mut guard) = state.lock() {
                 guard.capturer = Some(capturer);
@@ -2087,7 +2202,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
             Ok(mut guard) => {
                 guard.is_started = true;
                 match &guard.capturer {
-                    Some(c) => c.play().map_err(|e| anyhow!("{e}")),
+                    Some(c) => c.play(),
                     None => Ok(()),
                 }
             }

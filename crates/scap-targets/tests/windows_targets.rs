@@ -13,9 +13,10 @@ use windows::{
         UI::{
             HiDpi::{PROCESS_PER_MONITOR_DPI_AWARE, SetProcessDpiAwareness},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-                SW_MINIMIZE, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD,
-                WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+                CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow, MSG,
+                PM_REMOVE, PeekMessageW, SW_MINIMIZE, ShowWindow, TranslateMessage,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+                WS_POPUP, WS_VISIBLE,
             },
         },
     },
@@ -178,6 +179,25 @@ fn discovers_foreign_top_level_windows_and_preserves_target_filters() {
             "ineligible window {id} must stay excluded"
         );
     }
+    let minimized = Window::list_minimized()
+        .into_iter()
+        .find(|window| window.id() == ids[5])
+        .expect("a minimized window is listed apart");
+    assert!(!Window::list_minimized().iter().any(|w| w.id() == ids[0]));
+    let front = unsafe { GetForegroundWindow() };
+    assert!(minimized.raw_handle().show_behind_others());
+    assert_ne!(minimized.raw_handle().inner(), front);
+    assert_ne!(minimized.raw_handle().inner(), unsafe {
+        GetForegroundWindow()
+    });
+    assert!(Window::from_id(&ids[5]).is_some());
+    assert_eq!(
+        windows
+            .iter()
+            .find(|window| window.id() == ids[0])
+            .and_then(|window| window.raw_handle().app_process_id()),
+        Some(fixture.0.id())
+    );
     fixture
         .0
         .stdin

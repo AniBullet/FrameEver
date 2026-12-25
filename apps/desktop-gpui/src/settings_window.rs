@@ -2029,6 +2029,19 @@ impl SettingsWindow {
                 })
                 .aria_label(tr(row.label()))
                 .into_any_element(),
+            Row::WindowAudio => self
+                .toggle(
+                    "window-audio-only",
+                    settings.window_audio_only,
+                    cx,
+                    |this, cx| {
+                        this.settings.window_audio_only = !this.settings.window_audio_only;
+                        let value = this.settings.window_audio_only;
+                        this.write_bool("windowAudioOnly", value, cx);
+                    },
+                )
+                .aria_label(tr(row.label()))
+                .into_any_element(),
             Row::VoiceIsolation => self
                 .segmented_raw(
                     "voice-isolation-default",

@@ -23,6 +23,7 @@ pub struct ProjectInspection {
     pub recording_type: &'static str,
     duration_secs: Option<f64>,
     clips: Vec<Clip>,
+    chapter_marks: Vec<frameever_utils::storage::ChapterMarker>,
     pub meta: RecordingMeta,
     pub config: serde_json::Value,
 }
@@ -136,7 +137,7 @@ fn config_with_content(project_path: &Path) -> Option<frameever_project::Project
         .or_else(|| frameever_project::ProjectConfiguration::load(project_path).ok())
 }
 
-fn merge_patch(target: &mut serde_json::Value, patch: serde_json::Value) {
+pub(crate) fn merge_patch(target: &mut serde_json::Value, patch: serde_json::Value) {
     let serde_json::Value::Object(patch) = patch else {
         *target = patch;
         return;
@@ -256,15 +257,53 @@ pub fn config_patch(
     };
     let mut merged =
         serde_json::to_value(&config).map_err(|e| format!("Failed to read project config: {e}"))?;
-    if patch
-        .get("timeline")
-        .is_some_and(serde_json::Value::is_object)
-        && config.timeline.is_none()
-    {
-        merged["timeline"] = serde_json::json!({ "segments": [], "zoomSegments": [] });
-    }
+    fill_missing_parts(&mut merged, &patch, || {
+        RecordingMeta::load_for_project(&project_path)
+            .map(|meta| recorded_clips(&project_path, &meta))
+            .unwrap_or_default()
+    });
     merge_patch(&mut merged, patch);
     write_config(&project_path, merged, format)
+}
+
+pub(crate) fn fill_missing_parts(
+    config: &mut serde_json::Value,
+    patch: &serde_json::Value,
+    clips: impl FnOnce() -> Vec<Clip>,
+) {
+    let missing = |part: &str| {
+        patch.get(part).is_some_and(serde_json::Value::is_object)
+            && config.get(part).is_none_or(serde_json::Value::is_null)
+    };
+    let (timeline, captions, keyboard) = (
+        missing("timeline"),
+        missing("captions"),
+        missing("keyboard"),
+    );
+    if timeline {
+        config["timeline"] = uncut_timeline(&clips());
+    }
+    if captions {
+        config["captions"] = serde_json::json!(frameever_project::CaptionsData::default());
+    }
+    if keyboard {
+        config["keyboard"] = serde_json::json!(frameever_project::KeyboardData::default());
+    }
+}
+
+fn uncut_timeline(clips: &[Clip]) -> serde_json::Value {
+    let segments: Vec<_> = clips
+        .iter()
+        .map(|clip| {
+            serde_json::json!({
+                "recordingSegment": clip.index,
+                "start": 0.0,
+                "end": clip.duration_secs,
+                "timescale": 1.0
+            })
+        })
+        .collect();
+    serde_json::json!({ "segments": segments, "zoomSegments": [] })
 }
 
 fn parse_config(json: &str) -> Result<serde_json::Value, String> {
@@ -294,7 +333,7 @@ fn write_config(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Clip {
+pub(crate) struct Clip {
     index: usize,
     duration_secs: f64,
 }
@@ -412,6 +451,7 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
         .or_else(|| (!clips.is_empty()).then(|| clips.iter().map(|clip| clip.duration_secs).sum()))
         .or_else(|| video_seconds(&output_path));
     let config = config_to_show(&config)?;
+    let chapter_marks = frameever_utils::storage::chapter_markers(&project_path);
 
     match format {
         OutputFormat::Text => {
@@ -431,6 +471,7 @@ pub fn inspect(project_path: PathBuf, format: OutputFormat) -> Result<(), String
             recording_type: recording_type(&meta),
             duration_secs,
             clips,
+            chapter_marks,
             meta,
             config,
         }),
@@ -714,6 +755,30 @@ mod tests {
         assert!(validate_project(&video).is_ok());
         assert!(validate_project(&empty).is_err());
         assert!(validate_project(&dir.path().join("Gone.mp4")).is_err());
+    }
+
+    #[test]
+    fn a_first_patch_without_cuts_keeps_every_recorded_clip() {
+        let clips = [
+            Clip {
+                index: 0,
+                duration_secs: 4.0,
+            },
+            Clip {
+                index: 1,
+                duration_secs: 2.5,
+            },
+        ];
+        let mut config = serde_json::json!({ "timeline": null });
+        let patch =
+            serde_json::json!({ "timeline": { "textSegments": [{ "start": 0.0, "end": 1.0 }] } });
+        fill_missing_parts(&mut config, &patch, || clips.into());
+        merge_patch(&mut config, patch);
+        let config: frameever_project::ProjectConfiguration =
+            serde_json::from_value(config).unwrap();
+        let timeline = config.timeline.unwrap();
+        assert_eq!(timeline.duration(), 6.5);
+        assert_eq!(timeline.text_segments.len(), 1);
     }
 
     #[test]

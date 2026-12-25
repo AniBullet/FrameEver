@@ -13,6 +13,8 @@ use frameever_project::{ProjectConfiguration, RecordingMeta, RecordingMetaInner,
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
+pub(crate) const SCREENSHOT_IMAGE: &str = "original.png";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum ExportFormat {
     Mp4,
@@ -437,6 +439,31 @@ impl Export {
         }
     }
 
+    async fn run_screenshot(
+        self,
+        output: Option<PathBuf>,
+        completion_json: bool,
+        stdout: &Arc<Mutex<std::io::Stdout>>,
+    ) -> Result<(), String> {
+        let output = output
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+            })
+            .ok_or("This is a screenshot. Give --output with the .png file to write")?;
+        let project = self.project_path.clone();
+        let path =
+            tokio::task::spawn_blocking(move || crate::app::export_screenshot(&project, &output))
+                .await
+                .map_err(|error| error.to_string())??;
+        if completion_json {
+            emit_export_message(stdout, &ExportProgressMessage::Completed { path: &path })
+        } else {
+            println!("Exported {}", path.display());
+            Ok(())
+        }
+    }
+
     async fn run_inner(
         self,
         progress_json: bool,
@@ -449,6 +476,9 @@ impl Export {
             return self
                 .run_video_file(output, progress_json, completion_json, stdout)
                 .await;
+        }
+        if self.project_path.join(SCREENSHOT_IMAGE).is_file() {
+            return self.run_screenshot(output, completion_json, stdout).await;
         }
         let project_hold = hold_project_for_reading(self.project_path.clone()).await?;
         if let Some(tracks) = self.tracks.clone() {

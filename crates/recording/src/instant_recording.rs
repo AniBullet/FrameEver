@@ -602,6 +602,7 @@ pub struct ActorBuilder {
     max_output_size: Option<u32>,
     max_fps: u32,
     window_only: bool,
+    window_audio_only: bool,
     click_highlight: bool,
     input_display: Option<InstantInputDisplay>,
     #[cfg(target_os = "macos")]
@@ -620,6 +621,7 @@ impl ActorBuilder {
             max_output_size: None,
             max_fps: crate::defaults::DEFAULT_INSTANT_MODE_FPS,
             window_only: false,
+            window_audio_only: false,
             capture_engine: Default::default(),
             click_highlight: false,
             input_display: None,
@@ -646,6 +648,11 @@ impl ActorBuilder {
         capture_engine: crate::capture_engine::CaptureEngine,
     ) -> Self {
         self.capture_engine = capture_engine;
+        self
+    }
+
+    pub fn with_window_audio_only(mut self, window_audio_only: bool) -> Self {
+        self.window_audio_only = window_audio_only;
         self
     }
 
@@ -702,6 +709,7 @@ impl ActorBuilder {
             RecordingBaseInputs {
                 capture_target: self.capture_target,
                 window_only: self.window_only,
+                window_audio_only: self.window_audio_only,
                 capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
@@ -969,6 +977,11 @@ async fn build_instant_recording_actor(
             )
             .await
             .context("screen capture init")?;
+            #[cfg(windows)]
+            let screen_source = screen_source.with_sound_of(crate::window_only_target(
+                &inputs.capture_target,
+                inputs.window_audio_only,
+            ));
 
             debug!("screen capture: {screen_source:#?}");
 

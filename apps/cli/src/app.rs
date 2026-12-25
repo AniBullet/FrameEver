@@ -6,7 +6,7 @@ use std::{
 
 use clap::Args;
 use frameever_utils::{
-    app_request::{AppRequest, JobCode, JobReport, JobState, ask},
+    app_request::{AppRequest, JobCode, JobReport, JobState, Media, ask},
     update_request::AskError,
 };
 use serde::Serialize;
@@ -48,6 +48,136 @@ pub struct Import {
     format: OutputFormat,
 }
 
+#[derive(Args)]
+pub struct AutoZoom {
+    #[arg(help = "The '.ever' project")]
+    project_path: PathBuf,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+#[derive(Args)]
+#[command(group = clap::ArgGroup::new("media").required(true).args(["music", "library_music", "image", "background", "camera_picture"]))]
+pub struct AddMedia {
+    #[arg(help = "The '.ever' project")]
+    project_path: PathBuf,
+    #[arg(long, value_name = "FILE", help = "Add an audio file under the edit")]
+    music: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Add a track of FrameEver's music library, such as 'Lofi Beats'. An unknown name lists them all"
+    )]
+    library_music: Option<String>,
+    #[arg(long, value_name = "FILE", help = "Lay a picture over the video")]
+    image: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Use a picture as the background around the recording"
+    )]
+    background: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Show a still picture where the camera would be"
+    )]
+    camera_picture: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        value_parser = timeline_seconds,
+        conflicts_with_all = ["background", "camera_picture"],
+        help = "Where --music, --library-music or --image begins in the edited video; default 0"
+    )]
+    start: Option<u64>,
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        value_parser = timeline_seconds,
+        conflicts_with_all = ["background", "camera_picture"],
+        help = "Where it ends; by default music plays as long as it lasts and a picture shows for 3 seconds"
+    )]
+    end: Option<u64>,
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
+}
+
+fn timeline_seconds(text: &str) -> Result<u64, String> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|seconds| (0.0..=1_000_000.0).contains(seconds))
+        .map(|seconds| (seconds * 1000.0).round() as u64)
+        .ok_or_else(|| "use seconds, such as 12.5".to_string())
+}
+
+impl AddMedia {
+    fn media(&self) -> Result<Media, String> {
+        if let Some(name) = &self.library_music {
+            return Ok(Media::LibraryMusic(name.clone()));
+        }
+        [
+            (&self.music, Media::Music as fn(PathBuf) -> Media),
+            (&self.image, Media::Image),
+            (&self.background, Media::Background),
+            (&self.camera_picture, Media::CameraPicture),
+        ]
+        .into_iter()
+        .find_map(|(file, media)| file.as_deref().map(|file| existing(file).map(media)))
+        .unwrap_or_else(|| Err("Give one file to add".to_string()))
+    }
+
+    pub fn run(self, json: bool) -> Result<(), String> {
+        let format = resolve_format(json, self.format);
+        let request = existing(&self.project_path).and_then(|project| {
+            Ok(AppRequest::AddMedia {
+                project,
+                media: self.media()?,
+                start_ms: self.start,
+                end_ms: self.end,
+            })
+        });
+        run_job(request, "Added", format)
+    }
+}
+
+pub(crate) fn export_screenshot(project: &Path, output: &Path) -> Result<PathBuf, String> {
+    let request = AppRequest::ExportScreenshot {
+        project: existing(project)?,
+        output: std::path::absolute(output).map_err(|error| error.to_string())?,
+    };
+    let report = ask_app(request, &mut |_| Ok(()))?;
+    match report.path {
+        Some(path) if report.state == JobState::Done => Ok(path),
+        _ => Err(report
+            .error
+            .unwrap_or_else(|| "FrameEver could not export the screenshot".to_string())),
+    }
+}
+
+fn ask_app(
+    request: AppRequest,
+    progress: &mut dyn FnMut(&JobReport) -> Result<(), String>,
+) -> Result<JobReport, String> {
+    let app_data = frameever_utils::storage::app_data_dir();
+    drive(
+        request,
+        &mut |request| ask(&app_data, request),
+        &mut start,
+        POLL,
+        ANSWER,
+        progress,
+    )
+}
+
+impl AutoZoom {
+    pub fn run(self, json: bool) -> Result<(), String> {
+        let format = resolve_format(json, self.format);
+        let request = existing(&self.project_path).map(|project| AppRequest::AutoZoom { project });
+        run_job(request, "Zooms created", format)
+    }
+}
+
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(
     tag = "type",
@@ -66,6 +196,8 @@ enum Event<'a> {
         path: Option<&'a Path>,
         #[serde(skip_serializing_if = "Option::is_none")]
         captions: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        zooms: Option<usize>,
     },
     Error {
         code: JobCode,
@@ -146,25 +278,17 @@ pub(crate) fn run_job(
     done: &str,
     format: OutputFormat,
 ) -> Result<(), String> {
-    let app_data = frameever_utils::storage::app_data_dir();
     let report = match request {
-        Ok(request) => drive(
-            request,
-            &mut |request| ask(&app_data, request),
-            &mut start,
-            POLL,
-            ANSWER,
-            &mut |report| {
-                emit(
-                    format,
-                    &Event::Progress {
-                        step: report.step.as_deref(),
-                        percent: report.percent,
-                    },
-                    done,
-                )
-            },
-        )?,
+        Ok(request) => ask_app(request, &mut |report| {
+            emit(
+                format,
+                &Event::Progress {
+                    step: report.step.as_deref(),
+                    percent: report.percent,
+                },
+                done,
+            )
+        })?,
         Err(error) => JobReport::failed(0, JobCode::NotFound, error),
     };
     if report.state == JobState::Failed {
@@ -186,6 +310,7 @@ pub(crate) fn run_job(
         &Event::Done {
             path: report.path.as_deref(),
             captions: report.captions,
+            zooms: report.zooms,
         },
         done,
     )
@@ -268,9 +393,14 @@ fn emit(format: OutputFormat, event: &Event<'_>, done: &str) -> Result<(), Strin
                 None => eprintln!("{step}"),
             }
         }
-        Event::Done { path, captions } => {
+        Event::Done {
+            path,
+            captions,
+            zooms,
+        } => {
             let count = captions
                 .map(|captions| format!(" ({captions} captions)"))
+                .or_else(|| zooms.map(|zooms| format!(" ({zooms} zooms)")))
                 .unwrap_or_default();
             match path {
                 Some(path) => println!("{done}{count}: {}", path.display()),
