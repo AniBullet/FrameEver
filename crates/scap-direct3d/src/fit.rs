@@ -16,7 +16,7 @@ impl ResizedRegion {
         Self(Arc::new(region))
     }
 
-    pub(crate) fn within(&self, (width, height): (u32, u32)) -> Option<D3D11_BOX> {
+    pub(crate) fn within(&self, (width, height): (u32, u32)) -> D3D11_BOX {
         let whole = D3D11_BOX {
             left: 0,
             top: 0,
@@ -31,7 +31,11 @@ impl ResizedRegion {
             bottom: region.bottom.min(height),
             ..region
         };
-        (region.left < region.right && region.top < region.bottom).then_some(region)
+        if region.left < region.right && region.top < region.bottom {
+            region
+        } else {
+            whole
+        }
     }
 }
 
@@ -180,13 +184,13 @@ mod tests {
                 back: 1,
             })
         });
-        let region = part.within((400, 300)).unwrap();
+        let region = part.within((400, 300));
         assert_eq!(
             (region.left, region.top, region.right, region.bottom),
             (8, 8, 400, 300)
         );
-        assert!(part.within((8, 300)).is_none());
-        let whole = ResizedRegion::new(|| None).within((400, 300)).unwrap();
+        assert_eq!((part.within((8, 300)).left, part.within((8, 300)).right), (0, 8));
+        let whole = ResizedRegion::new(|| None).within((400, 300));
         assert_eq!((whole.right, whole.bottom), (400, 300));
     }
 

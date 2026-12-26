@@ -26,7 +26,7 @@ Add `--camera`, `--mic` and `--system-audio` to a screen or window as needed. Wh
 
 ## A window in the background
 
-- `--window` records that window alone. It can stay behind other windows and without focus.
+- `--window` records that window alone. It can stay behind other windows and without focus. With `--mode instant` and `--camera` together it records the window's place on the screen, with whatever covers it: use Studio then.
 - With `--system-audio` only that program's sound is recorded. `--window-audio all` takes everything playing.
 - Record a game or a program running in a game engine by its own window, not the editor's.
 - A minimized window draws nothing. It is opened again behind the others when recording starts. If `frameever record status --json` shows `windowMinimized` later, the picture stands still: tell the user.

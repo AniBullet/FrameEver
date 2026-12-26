@@ -3007,6 +3007,24 @@ mod input_change_tests {
     }
 
     #[test]
+    fn an_instant_window_recording_with_a_camera_records_its_place_on_the_screen() {
+        let mut config = started_with(
+            frameever_recording::sources::screen_capture::ScreenCaptureTarget::Window {
+                id: "7".parse().unwrap(),
+            },
+        );
+        let settings = crate::store::GeneralSettings {
+            window_capture_style: crate::store::WindowCaptureStyle::FocusedWindow,
+            ..Default::default()
+        };
+        assert!(recording::records_window_alone(&config, &settings));
+        config.mode = RecordingMode::Instant;
+        assert!(!recording::records_window_alone(&config, &settings));
+        config.camera = None;
+        assert!(recording::records_window_alone(&config, &settings));
+    }
+
+    #[test]
     fn restart_leaves_out_an_input_that_is_off() {
         use frameever_recording::sources::screen_capture::ScreenCaptureTarget;
 

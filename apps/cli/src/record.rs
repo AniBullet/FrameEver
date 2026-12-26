@@ -82,7 +82,7 @@ pub struct RecordParams {
         requires = "window",
         conflicts_with_all = ["screen", "audio"],
         default_value_t = WindowStyle::Window,
-        help = "What a --window recording shows: window is that window alone, also while other windows cover it; screen is its place on the screen with whatever covers it"
+        help = "What a --window recording shows: window is that window alone, also while other windows cover it; screen is its place on the screen with whatever covers it, as is always so for --mode instant with --camera"
     )]
     window_style: WindowStyle,
     #[arg(
@@ -182,6 +182,12 @@ impl RecordParams {
             Some(audio) => audio == WindowAudio::App,
             None => frameever_utils::storage::window_audio_only(settings_file),
         }
+    }
+
+    fn window_recorded_alone(&self) -> Option<String> {
+        let drops_window = self.camera.is_some() && self.recording_mode() == RecordMode::Instant;
+        let window = self.target.window.as_ref()?;
+        (self.window_style == WindowStyle::Window && !drops_window).then(|| window.to_string())
     }
 
     fn recording_mode(&self) -> RecordMode {
@@ -1013,7 +1019,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         stop_reason: None,
         storage_low,
         screen_frames: None,
-        window: params.target.window.as_ref().map(ToString::to_string),
+        window: params.window_recorded_alone(),
         mode: Some(params.recording_mode().to_string()),
     };
     session::write_session(&recording_session(false))?;
@@ -1387,16 +1393,7 @@ impl RecordStopArgs {
                     return fail_dead_session(current, error);
                 }
 
-                cleanup_session(&id, &current.path);
-                return emit_record_event(
-                    format,
-                    &RecordEvent::Stopped {
-                        path: &current.path.display().to_string(),
-                        recording_meta_exists: true,
-                        screen_frames: None,
-                        reason: None,
-                    },
-                );
+                return finish(&current);
             }
 
             let now = Instant::now();
@@ -2658,6 +2655,22 @@ mod tests {
         assert!(!params.records_app_sound(&settings));
         let app = parsed(&["--window", "7", "--system-audio", "--window-audio", "app"]).unwrap();
         assert!(app.records_app_sound(&settings));
+    }
+
+    #[test]
+    fn only_a_window_recorded_alone_can_freeze_when_minimized() {
+        let alone = |args: &[&str]| forwarded(&parsed(args).unwrap()).window_recorded_alone();
+        assert_eq!(alone(&["--window", "7"]), Some("7".to_string()));
+        assert_eq!(alone(&["--window", "7", "--window-style", "screen"]), None);
+        assert_eq!(
+            alone(&["--window", "7", "--camera", "c", "--mode", "instant"]),
+            None
+        );
+        assert_eq!(
+            alone(&["--window", "7", "--camera", "c"]),
+            Some("7".to_string())
+        );
+        assert_eq!(alone(&["--screen", "1"]), None);
     }
 
     #[test]

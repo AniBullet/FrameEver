@@ -771,7 +771,8 @@ impl Capturer {
                                     (size.Width.max(0) as u32).min(desc.Width),
                                     (size.Height.max(0) as u32).min(desc.Height),
                                 );
-                                if let Some(region) = resized.within(content) {
+                                if content.0 > 0 && content.1 > 0 {
+                                    let region = resized.within(content);
                                     let mut fitter =
                                         fitter.lock().unwrap_or_else(PoisonError::into_inner);
                                     if fitter.is_none() {

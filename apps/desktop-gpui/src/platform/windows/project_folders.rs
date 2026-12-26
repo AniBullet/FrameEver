@@ -7,7 +7,7 @@ use std::{
 
 use frameever_utils::{brand::PROJECT_EXTENSION, storage::FOLDER_LOOK_FILE_NAME};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
+    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
 };
 
 use super::url_scheme::{
@@ -112,9 +112,9 @@ fn dress_one(target: &Path, look: &str) -> std::io::Result<()> {
             .write_all(&wanted)?;
     }
     let attributes = folder.file_attributes();
-    if attributes & FILE_ATTRIBUTE_READONLY == 0 {
+    if attributes & FILE_ATTRIBUTE_SYSTEM == 0 {
         let wide = wide_null(target.as_os_str());
-        if unsafe { SetFileAttributesW(wide.as_ptr(), attributes | FILE_ATTRIBUTE_READONLY) } == 0 {
+        if unsafe { SetFileAttributesW(wide.as_ptr(), attributes | FILE_ATTRIBUTE_SYSTEM) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
     } else if current {
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dressed_project_is_read_only_to_the_shell_and_still_edited_renamed_and_deleted() {
+    fn a_dressed_project_is_marked_for_the_shell_and_still_edited_renamed_and_deleted() {
         let root = tempfile::tempdir().unwrap();
         let project = project(root.path());
         dress_one(&project, &look("C:\\FrameEver.exe", PROJECT_ICON)).unwrap();
@@ -188,9 +188,10 @@ mod tests {
         let hidden = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
         assert_eq!(ini.metadata().unwrap().file_attributes() & hidden, hidden);
         assert_ne!(
-            project.metadata().unwrap().file_attributes() & FILE_ATTRIBUTE_READONLY,
+            project.metadata().unwrap().file_attributes() & FILE_ATTRIBUTE_SYSTEM,
             0
         );
+        assert!(!project.metadata().unwrap().permissions().readonly());
         std::fs::write(project.join("frameever.json"), "{\"a\":1}").unwrap();
         std::fs::create_dir(project.join("content")).unwrap();
         let renamed = root.path().join("Renamed.ever");

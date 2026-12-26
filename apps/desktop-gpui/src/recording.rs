@@ -2212,7 +2212,8 @@ pub fn records_window_alone(
     settings: &crate::store::GeneralSettings,
 ) -> bool {
     matches!(config.target, ScreenCaptureTarget::Window { .. })
-        && !(config.mode == RecordingMode::Instant && config.camera_picture.is_some())
+        && !(config.mode == RecordingMode::Instant
+            && (config.camera.is_some() || config.camera_picture.is_some()))
         && settings.window_capture_style == crate::store::WindowCaptureStyle::FocusedWindow
 }
 
