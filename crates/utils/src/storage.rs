@@ -284,6 +284,7 @@ pub fn is_project(path: &Path) -> bool {
 
 pub const FORMAT_VERSION: u64 = 2;
 pub const PROJECT_FILE_NAME: &str = "frameever.json";
+pub const FOLDER_LOOK_FILE_NAME: &str = "desktop.ini";
 pub const LIBRARY_FILE_NAME: &str = "library.json";
 const KEPT_COPY_MARK: &str = ".unreadable-";
 const KEPT_COPY_SOURCES: [&str; 2] = [PROJECT_FILE_NAME, "project-config.json"];
@@ -328,9 +329,10 @@ pub fn discard_if_unused(project: &Path) -> std::io::Result<()> {
     let Ok(entries) = std::fs::read_dir(project) else {
         return Ok(());
     };
-    let only_project_file = entries
-        .flatten()
-        .all(|entry| entry.file_name() == PROJECT_FILE_NAME);
+    let only_project_file = entries.flatten().all(|entry| {
+        let name = entry.file_name();
+        name == PROJECT_FILE_NAME || name == FOLDER_LOOK_FILE_NAME
+    });
     if only_project_file {
         std::fs::remove_dir_all(project)?;
     }

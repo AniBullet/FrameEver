@@ -821,12 +821,20 @@ fn give_copies_their_own_ids(entries: &mut [view::Entry]) {
 
 pub fn list_entries(active_recording: Option<&Path>) -> Vec<view::Entry> {
     let storage = storage();
-    entries_during(
+    let entries = entries_during(
         &storage.known_dirs(ProjectKind::Recording),
         &storage.known_dirs(ProjectKind::Screenshot),
         Some(&storage.exports_dir()),
         active_recording,
-    )
+    );
+    #[cfg(windows)]
+    crate::platform::dress_project_folders(
+        entries
+            .iter()
+            .map(|entry| entry.path.as_path())
+            .filter(|path| Some(*path) != active_recording && path.is_dir()),
+    );
+    entries
 }
 
 pub fn watched_dirs() -> Vec<PathBuf> {

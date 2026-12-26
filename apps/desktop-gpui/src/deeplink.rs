@@ -269,15 +269,35 @@ fn submit_action_url(raw: &str) {
     }
 }
 
+pub(crate) fn launch_urls() -> impl Iterator<Item = String> {
+    std::env::args()
+        .skip(1)
+        .filter_map(|argument| launch_url(&argument))
+}
+
+fn launch_url(argument: &str) -> Option<String> {
+    if crate::brand::is_app_url(argument) {
+        return Some(argument.to_owned());
+    }
+    let project_path = PathBuf::from(argument);
+    let is_project = project_path.is_absolute()
+        && project_path.extension() == Some(frameever_utils::brand::PROJECT_EXTENSION.as_ref())
+        && project_path.is_dir();
+    if !is_project {
+        return None;
+    }
+    let action = serde_json::to_string(&DeepLinkAction::OpenEditor { project_path }).ok()?;
+    let value: String = url::form_urlencoded::byte_serialize(action.as_bytes()).collect();
+    Some(frameever_utils::brand::action_url(&value))
+}
+
 /// Wire the executor: scan the initial launch argv for action URLs, then
 /// start the drain task that runs each queued action on the main thread with
 /// a clean borrow. Called once from [`crate::app_windows::init`], after the
 /// window registry the actions dispatch into exists.
 pub fn init(cx: &mut App) {
-    for argument in std::env::args().skip(1) {
-        if crate::brand::is_app_url(&argument) {
-            submit_action_url(&argument);
-        }
+    for url in launch_urls() {
+        submit_action_url(&url);
     }
 
     let rx = channel().1.clone();
@@ -643,6 +663,26 @@ mod tests {
 
     // -- The Tauri parser's own tests (`deeplink_actions.rs:299-514`),
     // -- unchanged except for crate paths, so grammar drift fails loudly.
+
+    #[test]
+    fn a_project_folder_given_at_launch_becomes_a_request_to_open_it() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("演示 100% a+b & c.ever");
+        assert_eq!(launch_url(&project.to_string_lossy()), None);
+        std::fs::create_dir(&project).unwrap();
+
+        let url = launch_url(&project.to_string_lossy()).unwrap();
+
+        assert!(crate::brand::is_app_url(&url));
+        assert_eq!(
+            DeepLinkAction::try_from(&Url::parse(&url).unwrap()),
+            Ok(DeepLinkAction::OpenEditor {
+                project_path: project
+            })
+        );
+        assert_eq!(launch_url(&root.path().to_string_lossy()), None);
+        assert_eq!(launch_url("--minimized"), None);
+    }
 
     #[test]
     fn parses_check_for_updates_action_url() {

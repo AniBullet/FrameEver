@@ -129,6 +129,37 @@ def render_icon(size):
     return image.resize((size, size), Image.LANCZOS)
 
 
+FOLDER_TAB = (3, 7, 22, 24)
+FOLDER_BACK = (3, 11, 45, 34)
+FOLDER_FRONT = (3, 16, 45, 42)
+FOLDER_RADIUS = 3.5
+FOLDER_BACK_COLOUR = "#1531A8"
+FOLDER_CLIP_TOP = (12, 23, 36, 28.5)
+FOLDER_CLIP_BOTTOM = (12, 31.5, 26, 37)
+
+
+def render_project_icon(size):
+    canvas = size * SUPERSAMPLE
+    unit = canvas / GRID
+    image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    def at(value):
+        scaled = value * unit
+        return round(scaled / SUPERSAMPLE) * SUPERSAMPLE if size <= 48 else scaled
+
+    for box, colour in (
+        (FOLDER_TAB, FOLDER_BACK_COLOUR),
+        (FOLDER_BACK, FOLDER_BACK_COLOUR),
+        (FOLDER_FRONT, PLATE),
+    ):
+        draw.rounded_rectangle([at(value) for value in box], radius=FOLDER_RADIUS * unit, fill=rgb(colour))
+    for box, colour in ((FOLDER_CLIP_TOP, CLIP_TOP), (FOLDER_CLIP_BOTTOM, CLIP_BOTTOM)):
+        x0, y0, x1, y1 = (at(value) for value in box)
+        draw.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) / 2, fill=rgb(colour))
+    return image.resize((size, size), Image.LANCZOS)
+
+
 def render_tray_recording_icon(size):
     canvas = size * SUPERSAMPLE
     unit = canvas / GRID
@@ -148,11 +179,11 @@ def render_tray_recording_icon(size):
     return image.resize((size, size), Image.LANCZOS)
 
 
-def write_ico(path, sizes):
+def write_ico(path, sizes, render=render_icon):
     frames = []
     for size in sizes:
         buffer = io.BytesIO()
-        render_icon(size).save(buffer, format="PNG")
+        render(size).save(buffer, format="PNG")
         frames.append((size, buffer.getvalue()))
     header = struct.pack("<HHH", 0, 1, len(frames))
     offset = 6 + 16 * len(frames)
@@ -242,6 +273,7 @@ def write_installer_images(app, scale=2):
 def main(app_dir):
     app = Path(app_dir)
     write_ico(app / "icons" / "icon.ico", ICO_SIZES)
+    write_ico(app / "icons" / "project.ico", ICO_SIZES, render_project_icon)
     for name, size in [("32x32.png", 32), ("64x64.png", 64), ("128x128.png", 128),
                        ("128x128@2x.png", 256), ("icon.png", 512)]:
         render_icon(size).save(app / "icons" / name)

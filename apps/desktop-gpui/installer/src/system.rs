@@ -357,6 +357,14 @@ pub fn forget_install_location() {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
 }
 
+pub fn forget_project_menu() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    let key = wide(std::ffi::OsStr::new(
+        r"Software\Classes\Directory\shell\FrameEver",
+    ));
+    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
+}
+
 pub fn forget_launch_at_login() {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
     let name = wide(std::ffi::OsStr::new(APP_NAME));

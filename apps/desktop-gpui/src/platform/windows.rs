@@ -25,6 +25,7 @@ mod file_drag;
 mod hidden_frame;
 mod ink_overlay;
 mod main_frame;
+mod project_folders;
 mod reduce_motion;
 mod session_end;
 mod url_scheme;
@@ -810,6 +811,10 @@ pub fn focus_capture_target_window(id: &scap_targets::WindowId) -> bool {
         SetForegroundWindow(hwnd) != 0
     }
 }
+
+pub use project_folders::dress as dress_project_folders;
+#[cfg(test)]
+pub use project_folders::give_test_folder_its_icon;
 
 pub fn install_url_scheme_handler() {
     url_scheme::install();

@@ -37,6 +37,7 @@ pub static ENTRIES: &[(&str, &str)] = &[
         "摄像头画面合成同步失败：HRESULT={result}",
     ),
     ("Open FrameEver", "打开帧刻"),
+    ("Open with FrameEver", "用帧刻打开"),
     ("Recent", "最近"),
     ("All in library", "在资源库里查看全部"),
     ("Continue setup", "继续设置"),

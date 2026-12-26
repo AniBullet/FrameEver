@@ -215,6 +215,24 @@ mod tests {
     }
 
     #[test]
+    fn a_project_folder_with_its_own_icon_is_recycled_and_brought_back() {
+        let storage = Storage::new();
+        crate::platform::give_test_folder_its_icon(&storage.project);
+
+        let deleted = crate::library::recycle_project_in(&storage.dirs(), &storage.project)
+            .unwrap()
+            .unwrap();
+        assert!(!storage.project.exists());
+        undo(&[deleted]).unwrap();
+
+        assert!(storage.project.join("desktop.ini").is_file());
+        assert_eq!(
+            std::fs::read(storage.project.join("content/output.mp4")).unwrap(),
+            b"original-video"
+        );
+    }
+
+    #[test]
     fn undo_takes_the_newest_copy_when_the_same_path_was_deleted_twice() {
         let storage = Storage::new();
         let first = crate::library::recycle_project_in(&storage.dirs(), &storage.project)

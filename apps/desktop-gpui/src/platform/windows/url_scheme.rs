@@ -13,11 +13,14 @@ pub(super) fn install() {
             if let Err(error) = claim_url_scheme(crate::brand::URL_SCHEME, &executable) {
                 tracing::warn!(%error, "could not register the app link handler");
             }
+            if let Err(error) = super::project_folders::offer_opening(&executable) {
+                tracing::warn!(%error, "could not add the project folder menu");
+            }
         })
         .ok();
 }
 
-fn is_installed_executable(executable: &Path) -> bool {
+pub(super) fn is_installed_executable(executable: &Path) -> bool {
     executable
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(concat!(crate::brand::app_name!(), ".exe")))
@@ -26,12 +29,12 @@ fn is_installed_executable(executable: &Path) -> bool {
             .any(|component| component.as_os_str() == "target")
 }
 
-fn wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
+pub(super) fn wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt as _;
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-fn read_user_registry_string(key: &str) -> Option<String> {
+pub(super) fn read_user_registry_string(key: &str) -> Option<String> {
     use std::os::windows::ffi::OsStringExt as _;
     use windows_sys::Win32::{
         Foundation::ERROR_SUCCESS,
@@ -60,7 +63,11 @@ fn read_user_registry_string(key: &str) -> Option<String> {
     Some(value.to_string_lossy().trim_end_matches('\0').to_string())
 }
 
-fn write_user_registry_string(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
+pub(super) fn write_user_registry_string(
+    key: &str,
+    name: Option<&str>,
+    value: &str,
+) -> Result<(), String> {
     use windows_sys::Win32::{
         Foundation::ERROR_SUCCESS,
         System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},

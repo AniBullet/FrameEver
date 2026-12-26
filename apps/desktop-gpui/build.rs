@@ -68,9 +68,12 @@ fn main() {
     }
 
     let icon = "icons/icon.ico";
+    let project_icon = "icons/project.ico";
     println!("cargo:rerun-if-changed={icon}");
+    println!("cargo:rerun-if-changed={project_icon}");
     tauri_winres::WindowsResource::new()
         .set_icon_with_id(icon, "1")
+        .set_icon_with_id(project_icon, "2")
         .set("ProductName", "FrameEver")
         .set("FileDescription", "FrameEver")
         .set("CompanyName", "aniBullet")

@@ -816,9 +816,8 @@ fn publish_forwarding_endpoint(temporary_path: &Path, endpoint_path: &Path) -> s
 fn forward_windows_deep_links(path: &Path, pid: u32) -> bool {
     use std::io::Write;
 
-    let urls = std::env::args()
-        .skip(1)
-        .filter(|argument| is_forwardable_deep_link(argument))
+    let urls = crate::deeplink::launch_urls()
+        .filter(|url| is_forwardable_deep_link(url))
         .collect::<Vec<_>>();
     if urls.is_empty() {
         return false;
