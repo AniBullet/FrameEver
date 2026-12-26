@@ -89,9 +89,25 @@ pub fn entry(path: PathBuf) -> Entry {
         audio_only: false,
         id: Some(key(&path)),
         rebuilt: None,
-        app_icon: None,
+        app_icon: shown_icon(&path, &super::thumbnail_cache_dir()),
         path,
     }
+}
+
+fn shown_icon(video: &Path, cache: &Path) -> Option<PathBuf> {
+    let icon = frameever_utils::app_icon::attached(video)?;
+    let shown = cache.join(format!("app-icon-{:016x}.png", super::fnv1a64(&icon)));
+    if !shown.is_file() {
+        let staged = cache.join(format!(
+            ".app-icon-{:016x}.{}.tmp",
+            super::fnv1a64(key(video).as_bytes()),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(cache).ok()?;
+        std::fs::write(&staged, &icon).ok()?;
+        std::fs::rename(&staged, &shown).ok()?;
+    }
+    Some(shown)
 }
 
 pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
@@ -250,6 +266,26 @@ mod tests {
         assert_eq!(entry.size, 5);
         assert!(!entry.opens_editor);
         assert_eq!(entry.compression, Compression::None);
+    }
+
+    #[test]
+    fn recordings_of_one_app_share_the_icon_the_library_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let shown: Vec<_> = ["One.mp4", "Two.mp4", "Plain.mp4"]
+            .map(|name| {
+                let path = write(dir.path(), name, b"video");
+                if name != "Plain.mp4" {
+                    frameever_utils::app_icon::attach(&path, b"icon").unwrap();
+                }
+                shown_icon(&path, &cache)
+            })
+            .into();
+
+        assert_eq!(std::fs::read(shown[0].as_ref().unwrap()).unwrap(), b"icon");
+        assert_eq!(shown[0], shown[1]);
+        assert_eq!(shown[2], None);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
     }
 
     #[test]

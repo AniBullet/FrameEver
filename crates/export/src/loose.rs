@@ -61,6 +61,7 @@ pub fn compress(
             .unwrap_or_default()
     ));
     let result = crate::compress::compress_to_hevc(video, &staging, progress)
+        .inspect(|()| frameever_utils::app_icon::carry(video, &staging))
         .and_then(|()| std::fs::rename(&staging, &target).map_err(|error| error.to_string()));
     if result.is_err() {
         let _ = std::fs::remove_file(&staging);
@@ -83,12 +84,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let video = dir.path().join("Demo.mp4");
         write_h264(&video, 20);
+        let plain = probe(&video);
+        frameever_utils::app_icon::attach(&video, b"icon").unwrap();
+        assert_eq!(probe(&video), plain);
         let original = std::fs::read(&video).unwrap();
 
         let compressed = compress(&video, |_, _| true).unwrap();
 
         assert_eq!(compressed, dir.path().join("Demo_compressed.mp4"));
         assert!(is_hevc(&compressed));
+        assert_eq!(
+            frameever_utils::app_icon::attached(&compressed).as_deref(),
+            Some(&b"icon"[..])
+        );
         assert_eq!(std::fs::read(&video).unwrap(), original);
         let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 2);

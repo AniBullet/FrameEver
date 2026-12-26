@@ -3,16 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Context;
+use frameever_utils::app_icon::{IN_PROJECT, keep_in_project};
 use image::{ImageFormat, imageops::FilterType};
 
 use crate::sources::screen_capture::ScreenCaptureTarget;
 
-const FILE: &str = "screenshots/app-icon.png";
 const SIZE: u32 = 64;
 
 pub fn of(project: &Path) -> Option<PathBuf> {
-    let path = project.join(FILE);
+    let path = project.join(IN_PROJECT);
     path.is_file().then_some(path)
 }
 
@@ -36,11 +35,7 @@ fn keep(icon: &[u8], project: &Path) -> anyhow::Result<()> {
     image::load_from_memory(icon)?
         .resize(SIZE, SIZE, FilterType::Lanczos3)
         .write_to(&mut png, ImageFormat::Png)?;
-    let path = project.join(FILE);
-    std::fs::create_dir_all(path.parent().context("the icon has no folder")?)?;
-    let staged = path.with_extension("tmp");
-    std::fs::write(&staged, png.into_inner())?;
-    std::fs::rename(staged, path)?;
+    keep_in_project(project, &png.into_inner())?;
     Ok(())
 }
 

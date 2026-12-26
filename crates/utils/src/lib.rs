@@ -9,6 +9,7 @@ use std::{
 use aho_corasick::{AhoCorasickBuilder, MatchKind};
 use tracing::Instrument;
 
+pub mod app_icon;
 pub mod app_request;
 pub mod brand;
 pub mod diagnostic_writer;

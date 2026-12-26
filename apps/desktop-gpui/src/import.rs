@@ -765,6 +765,12 @@ fn run_video_import(source_path: &Path, name: Option<&str>, tx: &flume::Sender<I
         tracing::warn!("could not write the imported video's thumbnail: {error}");
     }
 
+    if let Some(icon) = frameever_utils::app_icon::attached(source_path)
+        && let Err(error) = frameever_utils::app_icon::keep_in_project(&project_path, &icon)
+    {
+        tracing::debug!(%error, "could not keep the recorded app's icon with the copy");
+    }
+
     sink.send(ImportStage::Complete, 1.0, t!("Import complete!"));
     tracing::info!(path = %project_path.display(), "video import complete");
     crate::automation::video_imported(project_path.clone());
@@ -3875,17 +3881,21 @@ mod tests {
             "/../../crates/video-decode/tests/fixtures/h264-no-reordering.mp4"
         ));
         std::fs::write(&source, bytes).unwrap();
+        frameever_utils::app_icon::attach(&source, b"icon").unwrap();
+        let with_icon = std::fs::read(&source).unwrap();
         let (tx, _rx) = flume::unbounded::<ImportProgress>();
 
         run_video_import(&source, Some("Quick take"), &tx);
 
         crate::store::set_test_tauri_store_path(None);
-        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), with_icon);
         let projects = frameever_utils::storage::projects_in(&storage.join("Recordings"));
         assert_eq!(projects.len(), 1, "{projects:?}");
         let meta = frameever_project::RecordingMeta::load_for_project(&projects[0]).unwrap();
         assert_eq!(meta.pretty_name, "Quick take");
         assert!(meta.studio_meta().is_some());
+        let icon = frameever_recording::app_icon::of(&projects[0]).unwrap();
+        assert_eq!(std::fs::read(icon).unwrap(), b"icon");
         std::fs::remove_dir_all(root).unwrap();
     }
 

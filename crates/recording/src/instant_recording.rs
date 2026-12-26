@@ -704,7 +704,9 @@ impl ActorBuilder {
         self,
         #[cfg(target_os = "macos")] shareable_content: Option<SendableShareableContent>,
     ) -> anyhow::Result<ActorHandle> {
-        spawn_instant_recording_actor_inner(
+        let icon_target = self.capture_target.clone();
+        let recording_dir = self.output_path.clone();
+        let actor = spawn_instant_recording_actor_inner(
             self.output_path,
             RecordingBaseInputs {
                 capture_target: self.capture_target,
@@ -725,7 +727,9 @@ impl ActorBuilder {
             self.click_highlight,
             self.input_display,
         )
-        .await
+        .await?;
+        crate::app_icon::keep_in_background(icon_target, recording_dir);
+        Ok(actor)
     }
 }
 

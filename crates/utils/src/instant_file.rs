@@ -3,6 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::app_icon;
+
 pub const EXTENSION: &str = "mp4";
 pub const COMPRESSED_SUFFIX: &str = "_compressed";
 const PUBLISH_MARKER: &str = ".publish-as-file";
@@ -88,6 +90,12 @@ pub fn publish(workspace: &Path, video: &Path, name: &str) -> io::Result<PathBuf
     } else {
         name
     };
+    if let Ok(icon) = std::fs::read(workspace.join(app_icon::IN_PROJECT))
+        && app_icon::attached(video).is_none()
+        && let Err(error) = app_icon::attach(video, &icon)
+    {
+        tracing::debug!(%error, "could not keep the recorded app's icon in the video");
+    }
     let mut published = unused_path(parent, name);
     loop {
         match claim(video, &published) {
@@ -163,6 +171,21 @@ mod tests {
         assert_eq!(published, dir.path().join("Demo.mp4"));
         assert_eq!(std::fs::read(&published).unwrap(), b"video");
         assert!(!workspace.exists());
+    }
+
+    #[test]
+    fn publishing_keeps_the_recorded_apps_icon_through_a_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Demo.ever");
+        std::fs::create_dir_all(workspace.join("content")).unwrap();
+        std::fs::create_dir_all(workspace.join("screenshots")).unwrap();
+        std::fs::write(workspace.join(app_icon::IN_PROJECT), b"icon").unwrap();
+        let muxed = video(&workspace.join("content"), "output.mp4", b"video");
+
+        let published = publish(&workspace, &muxed, "Demo").unwrap();
+        let renamed = rename(&published, "New").unwrap();
+
+        assert_eq!(app_icon::attached(&renamed).as_deref(), Some(&b"icon"[..]));
     }
 
     #[test]
