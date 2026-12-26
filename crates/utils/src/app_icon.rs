@@ -51,7 +51,11 @@ pub fn attached(video: &Path) -> Option<Vec<u8>> {
 pub fn keep_in_project(project: &Path, png: &[u8]) -> io::Result<()> {
     let path = project.join(IN_PROJECT);
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
+        std::fs::create_dir(folder).or_else(
+            |error| {
+                if folder.is_dir() { Ok(()) } else { Err(error) }
+            },
+        )?;
     }
     let staged = path.with_extension("tmp");
     std::fs::write(&staged, png)?;
@@ -84,6 +88,19 @@ mod tests {
         assert_eq!(attached(&video).as_deref(), Some(&b"icon"[..]));
         assert_eq!(attached(&copy).as_deref(), Some(&b"icon"[..]));
         assert!(std::fs::read(&video).unwrap().starts_with(b"video"));
+    }
+
+    #[test]
+    fn an_icon_that_comes_late_does_not_bring_back_a_discarded_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Demo.ever");
+        assert!(keep_in_project(&project, b"icon").is_err());
+        assert!(!project.exists());
+
+        std::fs::create_dir(&project).unwrap();
+        keep_in_project(&project, b"old").unwrap();
+        keep_in_project(&project, b"icon").unwrap();
+        assert_eq!(std::fs::read(project.join(IN_PROJECT)).unwrap(), b"icon");
     }
 
     #[test]
