@@ -15,27 +15,45 @@ use super::url_scheme::{
 };
 use crate::i18n::t;
 
-const ICON_RESOURCE: u32 = 2;
+const APP_ICON: u32 = 1;
+const PROJECT_ICON: u32 = 2;
 const MENU_KEY: &str = r"Software\Classes\Directory\shell\FrameEver";
 
 static DRESSED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
 
-pub fn dress<'a>(projects: impl IntoIterator<Item = &'a Path>) {
+pub fn dress<'a>(
+    kept_in: impl IntoIterator<Item = &'a Path>,
+    projects: impl IntoIterator<Item = &'a Path>,
+) {
     let Some(executable) = std::env::current_exe()
         .ok()
         .filter(|executable| is_installed_executable(executable))
     else {
         return;
     };
-    let look = look(&portable(&executable));
+    let executable = portable(&executable);
+    let storage = kept_in
+        .into_iter()
+        .filter_map(storage_folder)
+        .map(|folder| (folder, APP_ICON));
+    let projects = projects
+        .into_iter()
+        .filter(|project| project.extension() == Some(PROJECT_EXTENSION.as_ref()))
+        .map(|project| (project, PROJECT_ICON));
     let mut dressed = DRESSED.lock().unwrap_or_else(|error| error.into_inner());
-    for project in projects {
-        if dressed.insert(project.to_path_buf())
-            && let Err(error) = dress_one(project, &look)
+    for (folder, icon) in storage.chain(projects) {
+        if dressed.insert(folder.to_path_buf())
+            && let Err(error) = dress_one(folder, &look(&executable, icon))
         {
-            tracing::debug!(%error, "could not give a project folder its icon");
+            tracing::debug!(%error, "could not give a folder its icon");
         }
     }
+}
+
+fn storage_folder(kept_in: &Path) -> Option<&Path> {
+    kept_in
+        .parent()
+        .filter(|folder| folder.file_name().is_some())
 }
 
 fn portable(executable: &Path) -> String {
@@ -49,8 +67,8 @@ fn portable(executable: &Path) -> String {
         .unwrap_or_else(|| executable.display().to_string())
 }
 
-fn look(executable: &str) -> String {
-    format!("[.ShellClassInfo]\r\nIconResource={executable},-{ICON_RESOURCE}\r\n")
+fn look(executable: &str, icon: u32) -> String {
+    format!("[.ShellClassInfo]\r\nIconResource={executable},-{icon}\r\n")
 }
 
 fn encoded(look: &str) -> Vec<u8> {
@@ -70,12 +88,12 @@ fn is_ours(bytes: &[u8]) -> bool {
     String::from_utf16_lossy(&units).contains(concat!(crate::brand::app_name!(), ".exe,-"))
 }
 
-fn dress_one(project: &Path, look: &str) -> std::io::Result<()> {
-    let folder = project.metadata()?;
-    if !folder.is_dir() || project.extension() != Some(PROJECT_EXTENSION.as_ref()) {
+fn dress_one(target: &Path, look: &str) -> std::io::Result<()> {
+    let folder = target.metadata()?;
+    if !folder.is_dir() {
         return Ok(());
     }
-    let path = project.join(FOLDER_LOOK_FILE_NAME);
+    let path = target.join(FOLDER_LOOK_FILE_NAME);
     let wanted = encoded(look);
     let current = match std::fs::read(&path) {
         Ok(bytes) if !is_ours(&bytes) => return Ok(()),
@@ -95,20 +113,20 @@ fn dress_one(project: &Path, look: &str) -> std::io::Result<()> {
     }
     let attributes = folder.file_attributes();
     if attributes & FILE_ATTRIBUTE_READONLY == 0 {
-        let wide = wide_null(project.as_os_str());
+        let wide = wide_null(target.as_os_str());
         if unsafe { SetFileAttributesW(wide.as_ptr(), attributes | FILE_ATTRIBUTE_READONLY) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
     } else if current {
         return Ok(());
     }
-    refresh(project);
+    refresh(target);
     Ok(())
 }
 
-fn refresh(project: &Path) {
+fn refresh(target: &Path) {
     use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
-    let wide = wide_null(project.as_os_str());
+    let wide = wide_null(target.as_os_str());
     unsafe {
         SHChangeNotify(
             SHCNE_UPDATEITEM as i32,
@@ -141,7 +159,7 @@ pub(super) fn offer_opening(executable: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 pub fn give_test_folder_its_icon(project: &Path) {
-    dress_one(project, &look("C:\\FrameEver.exe")).unwrap();
+    dress_one(project, &look("C:\\FrameEver.exe", PROJECT_ICON)).unwrap();
 }
 
 #[cfg(test)]
@@ -159,13 +177,13 @@ mod tests {
     fn a_dressed_project_is_read_only_to_the_shell_and_still_edited_renamed_and_deleted() {
         let root = tempfile::tempdir().unwrap();
         let project = project(root.path());
-        dress_one(&project, &look("C:\\FrameEver.exe")).unwrap();
-        dress_one(&project, &look("D:\\FrameEver.exe")).unwrap();
+        dress_one(&project, &look("C:\\FrameEver.exe", PROJECT_ICON)).unwrap();
+        dress_one(&project, &look("D:\\FrameEver.exe", PROJECT_ICON)).unwrap();
 
         let ini = project.join(FOLDER_LOOK_FILE_NAME);
         assert_eq!(
             std::fs::read(&ini).unwrap(),
-            encoded(&look("D:\\FrameEver.exe"))
+            encoded(&look("D:\\FrameEver.exe", PROJECT_ICON))
         );
         let hidden = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
         assert_eq!(ini.metadata().unwrap().file_attributes() & hidden, hidden);
@@ -189,9 +207,29 @@ mod tests {
         std::fs::write(&ini, "[.ShellClassInfo]\r\nIconResource=mine.ico,0\r\n").unwrap();
         let kept = std::fs::read(&ini).unwrap();
 
-        dress_one(&project, &look("C:\\FrameEver.exe")).unwrap();
+        dress_one(&project, &look("C:\\FrameEver.exe", PROJECT_ICON)).unwrap();
 
         assert_eq!(std::fs::read(&ini).unwrap(), kept);
+    }
+
+    #[test]
+    fn the_storage_folder_gets_the_app_icon_and_a_drive_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = root.path().join("FrameEver");
+        let recordings = storage.join("Recordings");
+        std::fs::create_dir_all(&recordings).unwrap();
+        let app = look("C:\\FrameEver.exe", APP_ICON);
+
+        assert_eq!(storage_folder(&recordings), Some(storage.as_path()));
+        assert_eq!(storage_folder(Path::new("E:\\Recordings")), None);
+        dress_one(&storage, &app).unwrap();
+
+        assert_eq!(
+            std::fs::read(storage.join(FOLDER_LOOK_FILE_NAME)).unwrap(),
+            encoded(&app)
+        );
+        assert_ne!(app, look("C:\\FrameEver.exe", PROJECT_ICON));
+        std::fs::create_dir(storage.join("Exports")).unwrap();
     }
 
     #[test]
