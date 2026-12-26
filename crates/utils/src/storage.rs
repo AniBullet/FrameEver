@@ -326,17 +326,39 @@ pub fn create_project(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
 }
 
 pub fn discard_if_unused(project: &Path) -> std::io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(project) else {
+    if !project.is_dir() {
         return Ok(());
-    };
-    let only_project_file = entries.flatten().all(|entry| {
-        let name = entry.file_name();
-        name == PROJECT_FILE_NAME || name == FOLDER_LOOK_FILE_NAME
-    });
-    if only_project_file {
+    }
+    if holds_nothing_recorded(project)? {
         std::fs::remove_dir_all(project)?;
     }
     Ok(())
+}
+
+fn holds_nothing_recorded(folder: &Path) -> std::io::Result<bool> {
+    const WRITTEN_BEFORE_ANY_MEDIA: [&str; 5] = [
+        PROJECT_FILE_NAME,
+        FOLDER_LOOK_FILE_NAME,
+        "manifest.json",
+        "dash_manifest.mpd",
+        "master.m3u8",
+    ];
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let nothing = if kind.is_dir() {
+            holds_nothing_recorded(&entry.path())?
+        } else {
+            let name = entry.file_name();
+            kind.is_file()
+                && (WRITTEN_BEFORE_ANY_MEDIA.iter().any(|known| name == *known)
+                    || entry.metadata()?.len() == 0)
+        };
+        if !nothing {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn project_file_turn() -> std::sync::MutexGuard<'static, ()> {
@@ -1091,6 +1113,32 @@ mod tests {
 
         assert!(!unused.exists());
         assert!(recorded.join("recording-meta.json").is_file());
+    }
+
+    #[test]
+    fn a_recording_that_failed_to_start_leaves_no_shell_behind() {
+        let tree = Tree::new();
+        let recordings = tree.path("Recordings");
+        let shell = |name: &str| {
+            let project = create_project(&recordings, name).unwrap();
+            let display = project.join("content/display");
+            std::fs::create_dir_all(&display).unwrap();
+            for playlist in ["manifest.json", "dash_manifest.mpd", "master.m3u8"] {
+                std::fs::write(display.join(playlist), b"playlist").unwrap();
+            }
+            std::fs::write(display.join("init.mp4"), b"").unwrap();
+            project
+        };
+        let failed = shell("Failed");
+        let captured = shell("Captured");
+        let fragment = captured.join("content/display/segment_001.m4s");
+        std::fs::write(&fragment, b"frames").unwrap();
+
+        discard_if_unused(&failed).unwrap();
+        discard_if_unused(&captured).unwrap();
+
+        assert!(!failed.exists());
+        assert!(fragment.is_file());
     }
 
     #[test]

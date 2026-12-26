@@ -52,6 +52,25 @@ impl LockAccess {
     }
 }
 
+#[cfg(windows)]
+fn hide(directory: &Path, current: &fs::Metadata) {
+    use std::os::windows::fs::MetadataExt;
+    use windows::{
+        Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW,
+        },
+        core::HSTRING,
+    };
+    let attributes = current.file_attributes();
+    if attributes & FILE_ATTRIBUTE_HIDDEN.0 != 0 {
+        return;
+    }
+    let wanted = FILE_FLAGS_AND_ATTRIBUTES(attributes | FILE_ATTRIBUTE_HIDDEN.0);
+    if let Err(error) = unsafe { SetFileAttributesW(&HSTRING::from(directory), wanted) } {
+        tracing::debug!(%error, "could not hide the project lock folder");
+    }
+}
+
 pub struct ProjectLock {
     _file: fs::File,
     project: PathBuf,
@@ -98,8 +117,8 @@ impl ProjectLock {
                 return Err(io::Error::other("Project lock directory is not private").into());
             }
         }
-        #[cfg(not(unix))]
-        let _ = directory_meta;
+        #[cfg(windows)]
+        hide(&directory, &directory_meta);
         #[cfg(windows)]
         let identity = project.to_string_lossy().to_lowercase().into_bytes();
         #[cfg(not(windows))]
@@ -245,6 +264,22 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_lock_folder_is_hidden_even_when_it_already_existed() {
+        use std::os::windows::fs::MetadataExt;
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("recording.ever");
+        fs::create_dir(&project).unwrap();
+        let locks = directory.path().join(".project-locks");
+        fs::create_dir(&locks).unwrap();
+
+        drop(ProjectLock::acquire(&project).unwrap());
+
+        assert_ne!(locks.metadata().unwrap().file_attributes() & 0x2, 0);
+        drop(ProjectLock::acquire(&project).unwrap());
     }
 
     #[test]

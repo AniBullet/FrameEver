@@ -15,8 +15,8 @@ use super::url_scheme::{
 };
 use crate::i18n::t;
 
-const APP_ICON: u32 = 1;
 const PROJECT_ICON: u32 = 2;
+const STORAGE_ICON: u32 = 3;
 const MENU_KEY: &str = r"Software\Classes\Directory\shell\FrameEver";
 
 static DRESSED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
@@ -35,7 +35,7 @@ pub fn dress<'a>(
     let storage = kept_in
         .into_iter()
         .filter_map(storage_folder)
-        .map(|folder| (folder, APP_ICON));
+        .map(|folder| (folder, STORAGE_ICON));
     let projects = projects
         .into_iter()
         .filter(|project| project.extension() == Some(PROJECT_EXTENSION.as_ref()))
@@ -214,22 +214,23 @@ mod tests {
     }
 
     #[test]
-    fn the_storage_folder_gets_the_app_icon_and_a_drive_does_not() {
+    fn the_storage_folder_gets_its_own_icon_over_the_app_icon_and_a_drive_gets_none() {
         let root = tempfile::tempdir().unwrap();
         let storage = root.path().join("FrameEver");
         let recordings = storage.join("Recordings");
         std::fs::create_dir_all(&recordings).unwrap();
-        let app = look("C:\\FrameEver.exe", APP_ICON);
+        let kept = look("C:\\FrameEver.exe", STORAGE_ICON);
 
         assert_eq!(storage_folder(&recordings), Some(storage.as_path()));
         assert_eq!(storage_folder(Path::new("E:\\Recordings")), None);
-        dress_one(&storage, &app).unwrap();
+        dress_one(&storage, &look("C:\\FrameEver.exe", 1)).unwrap();
+        dress_one(&storage, &kept).unwrap();
 
         assert_eq!(
             std::fs::read(storage.join(FOLDER_LOOK_FILE_NAME)).unwrap(),
-            encoded(&app)
+            encoded(&kept)
         );
-        assert_ne!(app, look("C:\\FrameEver.exe", PROJECT_ICON));
+        assert_ne!(kept, look("C:\\FrameEver.exe", PROJECT_ICON));
         std::fs::create_dir(storage.join("Exports")).unwrap();
     }
 

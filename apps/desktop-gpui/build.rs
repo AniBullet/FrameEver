@@ -69,11 +69,14 @@ fn main() {
 
     let icon = "icons/icon.ico";
     let project_icon = "icons/project.ico";
+    let storage_icon = "icons/storage.ico";
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-changed={project_icon}");
+    println!("cargo:rerun-if-changed={storage_icon}");
     tauri_winres::WindowsResource::new()
         .set_icon_with_id(icon, "1")
         .set_icon_with_id(project_icon, "2")
+        .set_icon_with_id(storage_icon, "3")
         .set("ProductName", "FrameEver")
         .set("FileDescription", "FrameEver")
         .set("CompanyName", "aniBullet")

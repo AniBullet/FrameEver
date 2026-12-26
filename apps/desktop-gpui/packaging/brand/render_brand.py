@@ -136,9 +136,11 @@ FOLDER_RADIUS = 3.5
 FOLDER_BACK_COLOUR = "#1531A8"
 FOLDER_CLIP_TOP = (12, 23, 36, 28.5)
 FOLDER_CLIP_BOTTOM = (12, 31.5, 26, 37)
+FOLDER_RECORD_CENTRE = (24, 29)
+FOLDER_GAP_MIN_SIZE = 40
 
 
-def render_project_icon(size):
+def render_folder(size, draw_front):
     canvas = size * SUPERSAMPLE
     unit = canvas / GRID
     image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
@@ -154,10 +156,32 @@ def render_project_icon(size):
         (FOLDER_FRONT, PLATE),
     ):
         draw.rounded_rectangle([at(value) for value in box], radius=FOLDER_RADIUS * unit, fill=rgb(colour))
-    for box, colour in ((FOLDER_CLIP_TOP, CLIP_TOP), (FOLDER_CLIP_BOTTOM, CLIP_BOTTOM)):
-        x0, y0, x1, y1 = (at(value) for value in box)
-        draw.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) / 2, fill=rgb(colour))
+    draw_front(draw, at, unit)
     return image.resize((size, size), Image.LANCZOS)
+
+
+def render_project_icon(size):
+    def clips(draw, at, unit):
+        for box, colour in ((FOLDER_CLIP_TOP, CLIP_TOP), (FOLDER_CLIP_BOTTOM, CLIP_BOTTOM)):
+            x0, y0, x1, y1 = (at(value) for value in box)
+            draw.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) / 2, fill=rgb(colour))
+
+    return render_folder(size, clips)
+
+
+def render_storage_icon(size):
+    def record_mark(draw, at, unit):
+        cx, cy = (at(value) for value in FOLDER_RECORD_CENTRE)
+        discs = [(RECORD_RADIUS, RECORD_RING)]
+        if size >= FOLDER_GAP_MIN_SIZE:
+            discs += [(RECORD_GAP_RADIUS, RECORD_GAP), (RECORD_DOT_RADIUS, RECORD_DOT)]
+        else:
+            discs.append((RECORD_DOT_RADIUS_SMALL, RECORD_DOT))
+        for radius, colour in discs:
+            r = radius * unit
+            draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=rgb(colour))
+
+    return render_folder(size, record_mark)
 
 
 def render_tray_recording_icon(size):
@@ -274,6 +298,7 @@ def main(app_dir):
     app = Path(app_dir)
     write_ico(app / "icons" / "icon.ico", ICO_SIZES)
     write_ico(app / "icons" / "project.ico", ICO_SIZES, render_project_icon)
+    write_ico(app / "icons" / "storage.ico", ICO_SIZES, render_storage_icon)
     for name, size in [("32x32.png", 32), ("64x64.png", 64), ("128x128.png", 128),
                        ("128x128@2x.png", 256), ("icon.png", 512)]:
         render_icon(size).save(app / "icons" / name)

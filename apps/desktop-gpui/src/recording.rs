@@ -1850,6 +1850,19 @@ fn persist_in_progress_instant_meta(
     })
 }
 
+async fn discard_failed_start(project_dir: &std::path::Path) {
+    const ATTEMPTS: u32 = 5;
+    for attempt in 1..=ATTEMPTS {
+        match frameever_utils::storage::discard_if_unused(project_dir) {
+            Ok(()) => return,
+            Err(error) if attempt == ATTEMPTS => {
+                tracing::warn!(dir = %project_dir.display(), "could not remove unused project: {error}");
+            }
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+        }
+    }
+}
+
 pub async fn start(mut config: StartConfig) -> anyhow::Result<ActiveRecording> {
     if config.target.is_audio_only() {
         if config.microphone.is_none() && !config.system_audio {
@@ -1871,10 +1884,8 @@ pub async fn start(mut config: StartConfig) -> anyhow::Result<ActiveRecording> {
     let instant = config.mode == RecordingMode::Instant;
 
     let started = start_attempt(config, project_dir.clone()).await;
-    if started.is_err()
-        && let Err(error) = frameever_utils::storage::discard_if_unused(&project_dir)
-    {
-        tracing::warn!(dir = %project_dir.display(), "could not remove unused project: {error}");
+    if started.is_err() {
+        discard_failed_start(&project_dir).await;
     }
     if started.is_ok()
         && instant
