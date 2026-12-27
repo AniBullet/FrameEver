@@ -91,6 +91,19 @@ pub struct RecordingOptions {
     pub mode: RecordingMode,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowCapture {
+    Screen,
+    Window,
+    Client,
+}
+
+impl WindowCapture {
+    pub fn isolated(self) -> bool {
+        self != Self::Screen
+    }
+}
+
 pub fn window_only_target(
     target: &ScreenCaptureTarget,
     window_only: bool,
@@ -102,8 +115,8 @@ pub fn window_only_target(
 pub struct RecordingBaseInputs {
     pub capture_target: ScreenCaptureTarget,
     pub capture_engine: capture_engine::CaptureEngine,
-    pub window_only: bool,
-    pub window_audio_only: bool,
+    pub window_capture: WindowCapture,
+    pub app_audio: Option<screen_capture::AppAudioMonitor>,
     pub capture_system_audio: bool,
     pub mic_feed: Option<Arc<MicrophoneFeedLock>>,
     pub camera_feed: Option<Arc<CameraFeedLock>>,

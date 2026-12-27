@@ -10,7 +10,9 @@ use frameever_recording::{
     instant_recording,
     project_lock::ProjectLock,
     recovery::RecoveryManager,
-    screen_capture::{ScreenCaptureTarget, frame_accounting::ScreenFrameTotals},
+    screen_capture::{
+        AppAudioMonitor, AppAudioStatus, ScreenCaptureTarget, frame_accounting::ScreenFrameTotals,
+    },
     studio_recording::{self, ActorHandle as StudioActorHandle},
 };
 use frameever_utils::disk_space::{
@@ -82,7 +84,7 @@ pub struct RecordParams {
         requires = "window",
         conflicts_with_all = ["screen", "audio"],
         default_value_t = WindowStyle::Window,
-        help = "What a --window recording shows: window is that window alone, also while other windows cover it; screen is its place on the screen with whatever covers it, as is always so for --mode instant with --camera"
+        help = "What a --window recording shows: window is that window alone, also while other windows cover it; client excludes the system title bar and borders (Windows only, unavailable with Instant plus camera); screen is its place on the screen with whatever covers it, as is always so for --mode instant with --camera"
     )]
     window_style: WindowStyle,
     #[arg(
@@ -127,6 +129,17 @@ impl RecordParams {
             !duration.is_finite() || duration <= 0.0 || duration > u64::MAX as f64
         }) {
             return Err("Duration must be a positive, finite number of seconds".to_string());
+        }
+        if !cfg!(windows) && self.window_audio == Some(WindowAudio::App) {
+            return Err("--window-audio app requires Windows".into());
+        }
+        if self.window_style == WindowStyle::Client {
+            if !cfg!(windows) {
+                return Err("--window-style client is only available on Windows".into());
+            }
+            if self.recording_mode() == RecordMode::Instant && self.camera.is_some() {
+                return Err("--window-style client cannot capture a camera in Instant mode. Use --mode studio or omit --camera".into());
+            }
         }
         if self.fps == Some(0) {
             return Err("--fps must be greater than 0".to_string());
@@ -187,7 +200,7 @@ impl RecordParams {
     fn window_recorded_alone(&self) -> Option<String> {
         let drops_window = self.camera.is_some() && self.recording_mode() == RecordMode::Instant;
         let window = self.target.window.as_ref()?;
-        (self.window_style == WindowStyle::Window && !drops_window).then(|| window.to_string())
+        (self.window_style != WindowStyle::Screen && !drops_window).then(|| window.to_string())
     }
 
     fn recording_mode(&self) -> RecordMode {
@@ -623,6 +636,7 @@ impl From<VideoEncoderArg> for VideoEncoderChoice {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum WindowStyle {
     Window,
+    Client,
     Screen,
 }
 
@@ -754,7 +768,7 @@ async fn run_foreground(params: RecordParams, format: OutputFormat) -> Result<()
     let target = resolve_target(&params)?;
     let path = resolve_path(&params, &recording_id)?;
     ensure_storage_to_start(&path)?;
-    let actor = start_recording(&params, target, path.clone()).await?;
+    let (actor, app_audio) = start_recording(&params, target, path.clone()).await?;
     let path_display = path.display().to_string();
 
     // The recording is now writing to disk, so every path from here must finalize the actor.
@@ -799,6 +813,7 @@ async fn run_foreground(params: RecordParams, format: OutputFormat) -> Result<()
                     path: &path.display().to_string(),
                     recording_meta_exists: path.join("recording-meta.json").exists(),
                     screen_frames: None,
+                    app_audio: app_audio.as_ref().map(AppAudioMonitor::status),
                     reason: Some(StopReason::CaptureFailed),
                 },
             )?;
@@ -810,7 +825,12 @@ async fn run_foreground(params: RecordParams, format: OutputFormat) -> Result<()
         automation_mode(params.recording_mode()),
     )
     .await;
-    emit_stopped(format, &completed, stop_reason)?;
+    emit_stopped(
+        format,
+        &completed,
+        stop_reason,
+        app_audio.as_ref().map(AppAudioMonitor::status),
+    )?;
     match stop_reason {
         Some(reason) => Err(early_stop_message(reason, completed.project_path())),
         None => Ok(()),
@@ -984,11 +1004,34 @@ impl SessionRunArgs {
                     stop_reason: None,
                     storage_low: prior.as_ref().is_some_and(|s| s.storage_low),
                     screen_frames: None,
+                    app_audio: None,
                     window: None,
                     mode: prior.as_ref().and_then(|s| s.mode.clone()),
                     recording_id,
                 });
                 Err(error)
+            }
+        }
+    }
+}
+
+async fn watch_session(
+    storage: impl Future<Output = ()>,
+    audio: Option<tokio::sync::watch::Receiver<AppAudioStatus>>,
+    publish: impl Fn(),
+) {
+    let Some(mut updates) = audio else {
+        return storage.await;
+    };
+    tokio::pin!(storage);
+    loop {
+        tokio::select! {
+            _ = &mut storage => return,
+            result = updates.changed() => {
+                if result.is_err() {
+                    return storage.await;
+                }
+                publish();
             }
         }
     }
@@ -1000,12 +1043,13 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         .path
         .clone()
         .ok_or_else(|| "internal: detached worker started without --path".to_string())?;
-    let actor = start_recording(&params, target, path.clone()).await?;
+    let (actor, app_audio) = start_recording(&params, target, path.clone()).await?;
 
     // Stamp the start time once; reusing it for the Stopped write keeps `startedAt` meaning the start
     // (not the stop), which `list_sessions` relies on to sort recordings newest-first.
     let started_at = session::now_unix();
     let started_ms = session::now_unix_ms();
+    let audio_updates = app_audio.as_ref().map(AppAudioMonitor::subscribe);
     let recording_session = |storage_low| Session {
         recording_id: recording_id.to_string(),
         pid: std::process::id(),
@@ -1019,6 +1063,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         stop_reason: None,
         storage_low,
         screen_frames: None,
+        app_audio: app_audio.as_ref().map(AppAudioMonitor::status),
         window: params.window_recorded_alone(),
         mode: Some(params.recording_mode().to_string()),
     };
@@ -1063,7 +1108,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
             file: &pause_path,
             changed: &on_pause,
         }),
-        storage,
+        watch_session(storage, audio_updates, publish),
         |stop_reason: Option<StopReason>| {
             let saving = Session {
                 status: SessionStatus::Saving,
@@ -1115,6 +1160,7 @@ async fn session_worker(params: RecordParams, recording_id: &str) -> Result<(), 
         stop_reason,
         storage_low: stop_reason.is_some(),
         screen_frames: completed_screen_frames(&completed).map(Into::into),
+        app_audio: app_audio.as_ref().map(AppAudioMonitor::status),
         window: None,
         mode: Some(params.recording_mode().to_string()),
     })
@@ -1461,6 +1507,7 @@ fn finish_stopped_session(format: OutputFormat, session: &Session) -> Result<(),
             path: &session.path.display().to_string(),
             recording_meta_exists: session.recording_meta_exists.unwrap_or(true),
             screen_frames: session.screen_frames.map(Into::into),
+            app_audio: session.app_audio,
             reason: session.stop_reason,
         },
     )?;
@@ -1608,7 +1655,29 @@ struct SessionStatusRow {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     window_minimized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    screen_frames: Option<ScreenFrameTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_audio: Option<AppAudioStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
+}
+
+fn print_capture_status(frames: Option<ScreenFrameTotals>, audio: Option<AppAudioStatus>) {
+    if let Some(frames) = frames {
+        println!(
+            "Screen frames: {} written, {} lost of {} on screen ({:.2}%)",
+            frames.written,
+            frames.lost(),
+            frames.displayed,
+            frames.lost_pct()
+        );
+    }
+    match audio {
+        Some(AppAudioStatus::NoSamples) => println!("App audio: no samples received"),
+        Some(AppAudioStatus::Silent) => println!("App audio: all samples received were silent"),
+        Some(AppAudioStatus::Signal) => println!("App audio: nonzero samples received"),
+        None => {}
+    }
 }
 
 pub fn status(format: OutputFormat) -> Result<(), String> {
@@ -1638,6 +1707,7 @@ pub fn status(format: OutputFormat) -> Result<(), String> {
                     row.pid,
                     row.path.display()
                 );
+                print_capture_status(row.screen_frames, row.app_audio);
                 if row.window_minimized {
                     println!("  the recorded window is minimized; its picture is not updating");
                 }
@@ -1675,6 +1745,8 @@ fn session_status_row_with_alive(session: Session, alive: bool) -> SessionStatus
         window: session.window,
         mode: session.mode,
         window_minimized,
+        screen_frames: session.screen_frames.map(Into::into),
+        app_audio: session.app_audio,
         recording_id: session.recording_id,
         pid: session.pid,
         path: session.path,
@@ -1799,20 +1871,28 @@ async fn start_recording(
     params: &RecordParams,
     target: ScreenCaptureTarget,
     path: PathBuf,
-) -> Result<ActorHandle, String> {
+) -> Result<(ActorHandle, Option<AppAudioMonitor>), String> {
     #[cfg(target_os = "macos")]
     let target_for_shareable_content = target.clone();
     let camera_only_target = matches!(target, ScreenCaptureTarget::CameraOnly);
     let settings_file = frameever_utils::storage::settings_file();
-    let window_only = params.window_style == WindowStyle::Window;
-    let window_audio_only = params.records_app_sound(&settings_file);
+    let capture = match params.window_style {
+        WindowStyle::Screen => frameever_recording::WindowCapture::Screen,
+        WindowStyle::Window => frameever_recording::WindowCapture::Window,
+        WindowStyle::Client => frameever_recording::WindowCapture::Client,
+    };
+    let app_audio = (cfg!(windows)
+        && params.system_audio
+        && target.window().is_some()
+        && params.records_app_sound(&settings_file))
+    .then(AppAudioMonitor::default);
     let mut studio_builder = studio_recording::Actor::builder(path.clone(), target.clone())
-        .with_window_only(window_only)
-        .with_window_audio_only(window_audio_only)
+        .with_window_capture(capture)
+        .with_app_audio(app_audio.clone())
         .with_system_audio(params.system_audio);
     let mut instant_builder = instant_recording::Actor::builder(path.clone(), target)
-        .with_window_only(window_only)
-        .with_window_audio_only(window_audio_only)
+        .with_window_capture(capture)
+        .with_app_audio(app_audio.clone())
         .with_click_highlight(params.click_highlight)
         .with_input_display(params.show_input.then(Default::default))
         .with_system_audio(params.system_audio);
@@ -1900,7 +1980,7 @@ async fn start_recording(
     }
 
     let defaults = app_defaults(&settings_file);
-    match mode {
+    let actor = match mode {
         RecordMode::Studio => {
             let mut builder = defaults.apply_to_studio_builder(studio_builder, params.fps);
             if let Some(quality) = params.quality {
@@ -1955,7 +2035,8 @@ async fn start_recording(
                 _project_lock: project_lock,
             })
         }
-    }
+    }?;
+    Ok((actor, app_audio))
 }
 
 #[cfg(target_os = "macos")]
@@ -2276,6 +2357,7 @@ fn emit_stopped(
     format: OutputFormat,
     completed: &CompletedRecording,
     reason: Option<StopReason>,
+    app_audio: Option<AppAudioStatus>,
 ) -> Result<(), String> {
     if let CompletedRecording::Studio(recording) = completed
         && let Some(at) = recording.screen_stopped_updating_at
@@ -2292,6 +2374,7 @@ fn emit_stopped(
             path: &completed.project_path().display().to_string(),
             recording_meta_exists,
             screen_frames: completed_screen_frames(completed),
+            app_audio,
             reason,
         },
     )
@@ -2503,6 +2586,8 @@ enum RecordEvent<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         screen_frames: Option<ScreenFrameTotals>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        app_audio: Option<AppAudioStatus>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<StopReason>,
     },
     Storage {
@@ -2543,21 +2628,14 @@ fn emit_record_event(format: OutputFormat, event: &RecordEvent<'_>) -> Result<()
                     path,
                     recording_meta_exists,
                     screen_frames,
+                    app_audio,
                     ..
                 } => {
                     println!("Recording stopped: {path}");
                     if !recording_meta_exists {
                         println!("warning: recording-meta.json was not written");
                     }
-                    if let Some(frames) = screen_frames {
-                        println!(
-                            "Screen frames: {} written, {} lost of {} on screen ({:.2}%)",
-                            frames.written,
-                            frames.lost(),
-                            frames.displayed,
-                            frames.lost_pct()
-                        );
-                    }
+                    print_capture_status(*screen_frames, *app_audio);
                 }
                 RecordEvent::Storage {
                     status,
@@ -2655,6 +2733,46 @@ mod tests {
         assert!(!params.records_app_sound(&settings));
         let app = parsed(&["--window", "7", "--system-audio", "--window-audio", "app"]).unwrap();
         assert!(app.records_app_sound(&settings));
+    }
+
+    #[test]
+    fn window_game_example_in_the_record_guide_preserves_scope_and_fps() {
+        let example = include_str!("../guide/record.md")
+            .lines()
+            .find_map(|line| line.strip_prefix("frameever record start --window <id> "))
+            .expect("a game recording example");
+        let args = example.strip_suffix(" --detach --json").unwrap();
+        let mut flags = vec!["--window", "7"];
+        flags.extend(args.split_whitespace());
+        let params = forwarded(&parsed(&flags).unwrap());
+        assert_eq!(params.window_style, WindowStyle::Client);
+        assert_eq!(params.window_audio, Some(WindowAudio::App));
+        assert!(params.system_audio);
+        assert!(params.mic.is_none() && params.camera.is_none());
+        assert_eq!(params.fps, Some(60));
+        assert_eq!(params.recording_mode(), RecordMode::Studio);
+        assert_eq!(params.validate().is_ok(), cfg!(windows));
+    }
+
+    #[test]
+    fn window_client_area_survives_detach_without_switching_to_display_capture() {
+        let args = ["--window", "7", "--window-style", "client"];
+        let params = forwarded(&parsed(&args).unwrap());
+        assert_eq!(params.window_style, WindowStyle::Client);
+        assert_eq!(params.window_recorded_alone().as_deref(), Some("7"));
+        assert_eq!(params.validate().is_ok(), cfg!(windows));
+        let instant = forwarded(&parsed(&[&args[..], &["--mode", "instant"]].concat()).unwrap());
+        assert_eq!(instant.validate().is_ok(), cfg!(windows));
+        assert_eq!(instant.window_recorded_alone().as_deref(), Some("7"));
+        let camera =
+            parsed(&[&args[..], &["--mode", "instant", "--camera", "c"]].concat()).unwrap();
+        assert!(
+            camera
+                .validate()
+                .unwrap_err()
+                .contains("--window-style client")
+        );
+        assert!(parsed(&["--screen", "1", "--window-style", "client"]).is_err());
     }
 
     #[test]
@@ -3005,6 +3123,7 @@ mod tests {
             stop_reason: None,
             storage_low: false,
             screen_frames: None,
+            app_audio: None,
         };
         let json = serde_json::to_value(&errored).unwrap();
         assert_eq!(json["errorCode"], "stillFinishing");
@@ -3025,6 +3144,30 @@ mod tests {
         assert_eq!(
             errored_session_failure(&failed),
             ("recording failed".to_string(), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn app_audio_changes_publish_status_without_triggering_a_storage_stop() {
+        let (tx, rx) = tokio::sync::watch::channel(AppAudioStatus::NoSamples);
+        let (send_stop, stop) = tokio::sync::oneshot::channel();
+        let statuses = std::cell::RefCell::new(Vec::new());
+        let observer = rx.clone();
+        let monitor = watch_session(async { stop.await.unwrap() }, Some(rx), || {
+            statuses.borrow_mut().push(*observer.borrow());
+        });
+        tokio::pin!(monitor);
+        for state in [AppAudioStatus::Silent, AppAudioStatus::Signal] {
+            tx.send_replace(state);
+            assert!(futures::poll!(&mut monitor).is_pending());
+        }
+        drop(tx);
+        assert!(futures::poll!(&mut monitor).is_pending());
+        send_stop.send(()).unwrap();
+        assert!(futures::poll!(&mut monitor).is_ready());
+        assert_eq!(
+            statuses.borrow().as_slice(),
+            &[AppAudioStatus::Silent, AppAudioStatus::Signal]
         );
     }
 
@@ -3051,11 +3194,15 @@ mod tests {
             stop_reason: None,
             storage_low: false,
             screen_frames: Some(totals.into()),
+            app_audio: Some(AppAudioStatus::Silent),
         };
         let json = serde_json::to_value(&stopped).unwrap();
         assert_eq!(json["screenFrames"]["displayed"], 2400);
         assert_eq!(json["screenFrames"]["lostInCapture"], 10);
         let loaded: Session = serde_json::from_value(json).unwrap();
+        let status = serde_json::to_value(session_status_row(loaded.clone())).unwrap();
+        assert_eq!(status["screenFrames"]["lostInCapture"], 10);
+        assert_eq!(status["appAudio"], "silent");
         assert_eq!(
             loaded.screen_frames.map(ScreenFrameTotals::from),
             Some(totals)
@@ -3069,6 +3216,12 @@ mod tests {
         }))
         .unwrap();
         assert!(older.screen_frames.is_none());
+        assert!(
+            serde_json::to_value(session_status_row(older))
+                .unwrap()
+                .get("screenFrames")
+                .is_none()
+        );
     }
 
     #[test]
@@ -3088,6 +3241,7 @@ mod tests {
             stop_reason: Some(StopReason::LowStorage),
             storage_low: true,
             screen_frames: None,
+            app_audio: None,
         };
         let json = serde_json::to_value(&stopped).unwrap();
         assert_eq!(json["stopReason"], "lowStorage");
@@ -3157,6 +3311,7 @@ mod tests {
             stop_reason: None,
             storage_low: false,
             screen_frames: None,
+            app_audio: None,
         };
         let current = Session {
             mode: None,
@@ -3665,6 +3820,7 @@ mod tests {
             path: "p",
             recording_meta_exists: true,
             screen_frames: None,
+            app_audio: None,
             reason: None,
         })
         .unwrap();
@@ -3672,12 +3828,14 @@ mod tests {
         assert_eq!(stopped["recordingMetaExists"], true);
         assert!(stopped.get("recording_meta_exists").is_none());
         assert!(stopped.get("screenFrames").is_none());
+        assert!(stopped.get("appAudio").is_none());
         assert!(stopped.get("reason").is_none());
 
         let low_storage = serde_json::to_value(RecordEvent::Stopped {
             path: "p",
             recording_meta_exists: true,
             screen_frames: None,
+            app_audio: None,
             reason: Some(StopReason::LowStorage),
         })
         .unwrap();
@@ -3687,6 +3845,7 @@ mod tests {
             path: "p",
             recording_meta_exists: true,
             screen_frames: None,
+            app_audio: None,
             reason: Some(StopReason::CaptureFailed),
         })
         .unwrap();
@@ -3726,6 +3885,7 @@ mod tests {
         let counted = serde_json::to_value(RecordEvent::Stopped {
             path: "p",
             recording_meta_exists: true,
+            app_audio: Some(AppAudioStatus::Signal),
             screen_frames: Some(ScreenFrameTotals {
                 displayed: 2400,
                 written: 2390,
@@ -3735,6 +3895,7 @@ mod tests {
             reason: None,
         })
         .unwrap();
+        assert_eq!(counted["appAudio"], "signal");
         assert_eq!(counted["screenFrames"]["displayed"], 2400);
         assert_eq!(counted["screenFrames"]["lostInCapture"], 10);
         assert_eq!(counted["screenFrames"]["lostInEncoder"], 0);
@@ -3763,6 +3924,7 @@ mod tests {
             stop_reason: None,
             storage_low: false,
             screen_frames: None,
+            app_audio: None,
         };
         let real_start = session::process_started_at(other_pid).unwrap();
 
@@ -3813,6 +3975,7 @@ mod tests {
             stop_reason: None,
             storage_low: false,
             screen_frames: None,
+            app_audio: None,
         };
 
         session::terminate(&session);
@@ -3848,6 +4011,7 @@ mod tests {
                 stop_reason: None,
                 storage_low: false,
                 screen_frames: None,
+                app_audio: None,
             },
             false,
         );
@@ -4082,6 +4246,7 @@ mod tests {
             stop_reason: Some(StopReason::CaptureFailed),
             storage_low: false,
             screen_frames: None,
+            app_audio: None,
         };
         let error = finish_stopped_session(OutputFormat::Json, &session).unwrap_err();
         assert!(error.contains("capture failed"), "{error}");

@@ -429,6 +429,7 @@ pub type ScreenCaptureMethod = screen_capture::Direct3DCapture;
 
 pub fn target_to_display_and_crop(
     target: &ScreenCaptureTarget,
+    window_capture: crate::WindowCapture,
 ) -> anyhow::Result<(scap_targets::Display, Option<CropBounds>)> {
     use scap_targets::{bounds::*, *};
 
@@ -436,6 +437,10 @@ pub fn target_to_display_and_crop(
         .display()
         .ok_or_else(|| anyhow!("Display not found"))?;
 
+    #[cfg(not(windows))]
+    if window_capture == crate::WindowCapture::Client {
+        return Err(anyhow!("Window client capture requires Windows"));
+    }
     let crop_bounds = match target {
         ScreenCaptureTarget::Display { .. } => None,
         ScreenCaptureTarget::Window { id } => {
@@ -472,6 +477,15 @@ pub fn target_to_display_and_crop(
                     .physical_bounds()
                     .ok_or_else(|| anyhow!("No window bounds"))?;
 
+                let raw_window_bounds = if window_capture == crate::WindowCapture::Client {
+                    screen_capture::window_client_bounds(
+                        raw_window_bounds,
+                        window.raw_handle().physical_client_bounds(),
+                    )
+                    .ok_or_else(|| anyhow!("Window client area unavailable or too small"))?
+                } else {
+                    raw_window_bounds
+                };
                 let relative = PhysicalBounds::new(
                     PhysicalPosition::new(
                         raw_window_bounds.position().x() - raw_display_bounds.position().x(),
@@ -479,10 +493,12 @@ pub fn target_to_display_and_crop(
                     ),
                     raw_window_bounds.size(),
                 );
-                Some(
+                Some(if window_capture == crate::WindowCapture::Client {
+                    relative
+                } else {
                     screen_capture::window_crop_on_display(relative, raw_display_bounds.size())
-                        .unwrap_or(relative),
-                )
+                        .unwrap_or(relative)
+                })
             }
         }
         ScreenCaptureTarget::Area {

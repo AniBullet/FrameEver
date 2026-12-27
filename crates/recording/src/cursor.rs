@@ -61,6 +61,8 @@ pub struct CursorCaptureTarget {
     pub crop_bounds: CursorCropBounds,
     pub display: scap_targets::Display,
     pub window: Option<scap_targets::WindowId>,
+    #[cfg(windows)]
+    pub client_area: bool,
     pub frame_size: Option<(u32, u32)>,
 }
 
@@ -96,6 +98,7 @@ fn window_cursor_crop(
     window: &scap_targets::WindowId,
     display: &scap_targets::Display,
     recorded: Option<RecordedWindow>,
+    client_area: bool,
 ) -> Option<CursorCropBounds> {
     let window = scap_targets::Window::from_id_direct(window)?;
     if window.raw_handle().is_minimized() {
@@ -103,6 +106,14 @@ fn window_cursor_crop(
     }
     let window_bounds = window.raw_handle().physical_bounds()?;
     let display_bounds = display.raw_handle().physical_bounds()?;
+    if client_area {
+        let visible = crate::screen_capture::window_client_bounds(
+            window_bounds,
+            window.raw_handle().physical_client_bounds(),
+        )?;
+        let frame = recorded.map_or(visible, |r| frame_around(visible, r.frame));
+        return Some(window_crop_on_display(frame, display_bounds));
+    }
     if let Some(recorded) = recorded.filter(|recorded| recorded.size != window_bounds.size())
         && let Some(shown_on) = window.display()
         && let Some((bounds, shown_size)) =
@@ -718,10 +729,9 @@ pub fn spawn_cursor_recorder(
                 .as_ref()
                 .and_then(|window| window_cursor_crop(window, &display, window_frame_aspect));
             #[cfg(windows)]
-            let window_crop = target
-                .window
-                .as_ref()
-                .and_then(|window| window_cursor_crop(window, &display, recorded_window));
+            let window_crop = target.window.as_ref().and_then(|window| {
+                window_cursor_crop(window, &display, recorded_window, target.client_area)
+            });
             let window_moved = window_crop.is_some() && window_crop != last_window_crop;
             if window_crop.is_some() {
                 last_window_crop = window_crop;
@@ -2450,6 +2460,8 @@ mod stop_cut_input_tests {
                 crop_bounds,
                 display,
                 window: None,
+                #[cfg(windows)]
+                client_area: false,
                 frame_size: None,
             },
             dir.join("cursors"),

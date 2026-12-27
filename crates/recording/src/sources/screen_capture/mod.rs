@@ -30,6 +30,57 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppAudioStatus {
+    NoSamples,
+    Silent,
+    Signal,
+}
+
+#[derive(Clone, Debug)]
+pub struct AppAudioMonitor(tokio::sync::watch::Sender<AppAudioStatus>);
+
+impl Default for AppAudioMonitor {
+    fn default() -> Self {
+        Self(tokio::sync::watch::Sender::new(AppAudioStatus::NoSamples))
+    }
+}
+
+impl AppAudioMonitor {
+    pub fn status(&self) -> AppAudioStatus {
+        *self.0.borrow()
+    }
+
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<AppAudioStatus> {
+        self.0.subscribe()
+    }
+
+    #[cfg(windows)]
+    fn observe(&self, samples: &[f32]) {
+        let current = self.status();
+        if current == AppAudioStatus::Signal || samples.is_empty() {
+            return;
+        }
+        if samples
+            .iter()
+            .any(|sample| sample.is_finite() && *sample != 0.0)
+        {
+            self.0.send_replace(AppAudioStatus::Signal);
+        } else if current == AppAudioStatus::NoSamples
+            && samples.iter().all(|sample| *sample == 0.0)
+        {
+            self.0.send_if_modified(|state| {
+                if *state != AppAudioStatus::NoSamples {
+                    return false;
+                }
+                *state = AppAudioStatus::Silent;
+                true
+            });
+        }
+    }
+}
+
 pub struct StopCapturing;
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -259,7 +310,7 @@ pub struct ScreenCaptureConfig<TCaptureFormat: ScreenCaptureFormat> {
     start_time: SystemTime,
     pub system_audio: bool,
     #[cfg(windows)]
-    audio_window: Option<WindowId>,
+    audio_window: Option<(WindowId, AppAudioMonitor)>,
     _phantom: std::marker::PhantomData<TCaptureFormat>,
     #[cfg(windows)]
     d3d_device: ::windows::Win32::Graphics::Direct3D11::ID3D11Device,
@@ -351,6 +402,8 @@ pub struct Config {
     display: DisplayId,
     #[cfg(any(windows, target_os = "macos"))]
     window: Option<WindowId>,
+    #[cfg(windows)]
+    client_area: bool,
     crop_bounds: Option<CropBounds>,
     fps: u32,
     show_cursor: bool,
@@ -554,8 +607,18 @@ pub enum ScreenCaptureInitError {
 
 impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
     #[cfg(windows)]
-    pub fn with_sound_of(mut self, window: Option<WindowId>) -> Self {
-        self.audio_window = window;
+    pub(crate) fn with_client_area(mut self, enabled: bool) -> Self {
+        self.config.client_area = enabled;
+        self
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn with_sound_of(
+        mut self,
+        window: Option<WindowId>,
+        monitor: Option<AppAudioMonitor>,
+    ) -> Self {
+        self.audio_window = window.zip(monitor);
         self
     }
 
@@ -644,6 +707,8 @@ impl<TCaptureFormat: ScreenCaptureFormat> ScreenCaptureConfig<TCaptureFormat> {
                 display: display.id(),
                 #[cfg(any(windows, target_os = "macos"))]
                 window,
+                #[cfg(windows)]
+                client_area: false,
                 crop_bounds,
                 fps,
                 show_cursor,

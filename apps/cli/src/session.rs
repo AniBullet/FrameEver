@@ -53,6 +53,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen_frames: Option<SessionFrames>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_audio: Option<frameever_recording::screen_capture::AppAudioStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,

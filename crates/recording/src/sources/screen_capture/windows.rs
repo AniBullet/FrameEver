@@ -1,3 +1,4 @@
+use super::AppAudioMonitor;
 use super::process_audio::{self, ProcessAudioCapture};
 use crate::capture_plan::{CaptureApi, CapturePlan, GraphicsCaptureSupport, PlannedTarget};
 use crate::{
@@ -462,6 +463,36 @@ pub(crate) fn window_on_display(
     ))
 }
 
+pub(crate) fn window_client_bounds(
+    frame: PhysicalBounds,
+    client: Option<PhysicalBounds>,
+) -> Option<PhysicalBounds> {
+    let client = client?;
+    let origin = frame.position();
+    let relative = PhysicalBounds::new(
+        PhysicalPosition::new(
+            client.position().x() - origin.x(),
+            client.position().y() - origin.y(),
+        ),
+        client.size(),
+    );
+    let clipped = super::window_crop_on_display(relative, frame.size())?;
+    Some(PhysicalBounds::new(
+        PhysicalPosition::new(
+            origin.x() + clipped.position().x(),
+            origin.y() + clipped.position().y(),
+        ),
+        clipped.size().map(|v| (v / 2.0).floor() * 2.0),
+    ))
+}
+
+fn window_client_crop(id: &WindowId) -> Option<D3D11_BOX> {
+    let window = Window::from_id_direct(id)?;
+    let frame = window.raw_handle().physical_bounds()?;
+    let client = window_client_bounds(frame, window.raw_handle().physical_client_bounds())?;
+    Some(window_frame_crop(client, frame.position()))
+}
+
 fn window_frame_crop(visible: CropBounds, frame_origin: PhysicalPosition) -> D3D11_BOX {
     let position = visible.position();
     let size = visible.size().map(|v| (v / 2.0).floor() * 2.0);
@@ -482,7 +513,28 @@ impl ScreenCaptureConfig<Direct3DCapture> {
         &self,
     ) -> anyhow::Result<(VideoSourceConfig, Option<SystemAudioSourceConfig>)> {
         let window_id = self.config.window.clone();
+        let client_area = self.config.client_area;
         let crop = match &window_id {
+            Some(window) if client_area => {
+                let region = window_client_crop(window)
+                    .ok_or_else(|| anyhow!("Window client area unavailable"))?;
+                let size = self
+                    .config
+                    .crop_bounds
+                    .ok_or_else(|| anyhow!("Missing window client bounds"))?
+                    .size();
+                if (region.right - region.left, region.bottom - region.top)
+                    != (size.width() as u32, size.height() as u32)
+                {
+                    return Err(anyhow!(
+                        "Window client size changed during capture setup. Retry recording"
+                    ));
+                }
+                Some(region)
+            }
+            None if client_area => {
+                return Err(anyhow!("Client capture requires an isolated window"));
+            }
             None => self
                 .config
                 .crop_bounds
@@ -494,6 +546,9 @@ impl ScreenCaptureConfig<Direct3DCapture> {
             }),
         };
         let resized = window_id.clone().map(|window| {
+            if client_area {
+                return scap_direct3d::ResizedRegion::client(move || window_client_crop(&window));
+            }
             scap_direct3d::ResizedRegion::new(move || {
                 let window = Window::from_id_direct(&window)?;
                 let (window, display) = window_on_display(&window, &window.display()?)?;
@@ -543,9 +598,15 @@ impl ScreenCaptureConfig<Direct3DCapture> {
                 d3d_device: self.d3d_device.clone(),
                 frame_accounting: Arc::new(ScreenFrameAccounting::default()),
             },
-            self.system_audio.then(|| SystemAudioSourceConfig {
-                process_id: self.audio_window.as_ref().and_then(sound_process),
-            }),
+            if self.system_audio {
+                let app = match &self.audio_window {
+                    Some((window, monitor)) => Some((sound_process(window)?, monitor.clone())),
+                    None => None,
+                };
+                Some(SystemAudioSourceConfig { app })
+            } else {
+                None
+            },
         ))
     }
 }
@@ -1653,9 +1714,9 @@ const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SILENCE_CHUNK_DURATION: Duration = Duration::from_millis(20);
 const SILENCE_CHUNKS_ON_SWITCH: usize = 5;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct SystemAudioSourceConfig {
-    pub process_id: Option<u32>,
+    app: Option<(u32, AppAudioMonitor)>,
 }
 
 enum SystemAudioCapturer {
@@ -1762,12 +1823,15 @@ impl SystemAudioResampler {
     }
 }
 
-fn sound_process(window: &WindowId) -> Option<u32> {
+fn sound_process(window: &WindowId) -> anyhow::Result<u32> {
     if !process_audio::is_supported() {
-        warn!("This Windows version cannot record one app's sound; recording all system audio");
-        return None;
+        return Err(anyhow!("This Windows version cannot isolate app audio"));
     }
-    Window::from_id(window)?.raw_handle().app_process_id()
+    Window::from_id_direct(window)
+        .and_then(|window| window.raw_handle().app_process_id())
+        .ok_or_else(|| {
+            anyhow!("Cannot isolate app audio because the window's process is unavailable")
+        })
 }
 
 fn get_current_device_name() -> String {
@@ -1822,9 +1886,9 @@ fn create_system_audio_capturer(
     last_timestamp: Arc<std::sync::Mutex<Option<Timestamp>>>,
     _target_info: AudioInfo,
     stall_health_tx: output_pipeline::HealthSender,
-    process_id: Option<u32>,
+    app: Option<(u32, AppAudioMonitor)>,
 ) -> anyhow::Result<SystemAudioCapturer> {
-    if let Some(process_id) = process_id {
+    if let Some((process_id, monitor)) = app {
         let on_audio = move |samples: &[f32], timestamp| {
             let mut frame = create_silence_frame(
                 &process_audio::INFO,
@@ -1847,7 +1911,7 @@ fn create_system_audio_capturer(
             warn!(%error, "App sound stream error");
             error_flag.store(true, atomic::Ordering::Relaxed);
         };
-        return ProcessAudioCapture::new(process_id, on_audio, on_error)
+        return ProcessAudioCapture::monitored(process_id, monitor, on_audio, on_error)
             .map(SystemAudioCapturer::Process);
     }
     let device_info = Direct3DCapture::audio_info();
@@ -1941,7 +2005,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
     type Config = SystemAudioSourceConfig;
 
     fn setup(
-        SystemAudioSourceConfig { process_id }: Self::Config,
+        SystemAudioSourceConfig { app }: Self::Config,
         tx: mpsc::Sender<AudioFrame>,
         ctx: &mut SetupCtx,
     ) -> impl Future<Output = anyhow::Result<Self>> + 'static
@@ -1969,6 +2033,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
         let device_switch_count: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
         let silence_frame_count: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
 
+        let process_id = app.as_ref().map(|(pid, _)| *pid);
         let stall_health_tx_for_setup = ctx.health_tx().clone();
         let setup_result = create_system_audio_capturer(
             tx.clone(),
@@ -1978,7 +2043,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
             last_timestamp.clone(),
             audio_info,
             stall_health_tx_for_setup,
-            process_id,
+            app.clone(),
         );
 
         let state = Arc::new(std::sync::Mutex::new(CapturerState {
@@ -2090,7 +2155,7 @@ impl output_pipeline::AudioSource for SystemAudioSource {
                         last_timestamp.clone(),
                         audio_info,
                         stall_health_tx.clone(),
-                        process_id,
+                        app.clone(),
                     ) {
                         Ok(new_capturer) => {
                             if was_started {
@@ -2451,6 +2516,135 @@ mod window_frame_crop_tests {
     use scap_targets::bounds::{PhysicalBounds, PhysicalPosition, PhysicalSize};
 
     #[test]
+    fn window_client_area_uses_the_frame_origin_and_keeps_even_pixels() {
+        let bounds =
+            |x, y, w, h| PhysicalBounds::new(PhysicalPosition::new(x, y), PhysicalSize::new(w, h));
+        let frame = bounds(-2314.0, -46.0, 1936.0, 1134.0);
+        let client = bounds(-2306.0, 0.0, 1921.0, 1081.0);
+        let visible = window_client_bounds(frame, Some(client)).unwrap();
+        let crop = window_frame_crop(visible, frame.position());
+        assert_eq!(
+            (crop.left, crop.top, crop.right, crop.bottom),
+            (8, 46, 1928, 1126)
+        );
+        for client in [frame, bounds(-2400.0, -50.0, 3000.0, 2000.0)] {
+            let clipped = window_client_bounds(frame, Some(client)).unwrap();
+            let crop = window_frame_crop(clipped, frame.position());
+            assert_eq!(
+                (crop.left, crop.top, crop.right, crop.bottom),
+                (0, 0, 1936, 1134)
+            );
+        }
+        assert!(window_client_bounds(frame, None).is_none());
+        assert!(window_client_bounds(frame, Some(bounds(0.0, 0.0, 20.0, 20.0))).is_none());
+    }
+
+    #[test]
+    #[ignore = "shows a synthetic titled window for a few seconds"]
+    fn window_client_area_captures_the_first_row_below_the_caption() {
+        use ::windows::{
+            Win32::{
+                Foundation::{COLORREF, RECT},
+                Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, GetDC, ReleaseDC},
+                UI::{
+                    HiDpi::{
+                        GetProcessDpiAwareness, PROCESS_PER_MONITOR_DPI_AWARE, SetProcessDpiAwareness,
+                    },
+                    WindowsAndMessaging::{
+                        CreateWindowExW, DestroyWindow, DispatchMessageW, GetClientRect, MSG,
+                        PM_REMOVE, PeekMessageW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                        WS_POPUP, WS_VISIBLE,
+                    },
+                },
+            },
+            core::w,
+        };
+        let hwnd = unsafe {
+            if GetProcessDpiAwareness(None).expect("read process DPI awareness")
+                != PROCESS_PER_MONITOR_DPI_AWARE
+            {
+                SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE)
+                    .expect("match CLI per-monitor DPI awareness");
+            }
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("FrameEver client area test"),
+                WS_POPUP | WS_VISIBLE | WS_CAPTION,
+                60,
+                60,
+                420,
+                260,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let id: WindowId = (hwnd.0 as u64).to_string().parse().unwrap();
+        let mut rect = RECT::default();
+        unsafe { GetClientRect(hwnd, &mut rect) }.unwrap();
+        let crop = window_client_crop(&id).unwrap();
+        assert!(crop.top > 0);
+        let item = Window::from_id_direct(&id)
+            .unwrap()
+            .raw_handle()
+            .try_as_capture_item()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut capturer = scap_direct3d::Capturer::new(
+            item,
+            scap_direct3d::Settings {
+                crop: Some(crop),
+                resized: Some(scap_direct3d::ResizedRegion::client(move || {
+                    window_client_crop(&id)
+                })),
+                pixel_format: Direct3DCapture::PIXEL_FORMAT,
+                ..Default::default()
+            },
+            move |frame| {
+                let pixels = frame.as_buffer()?;
+                let x = (pixels.width() / 2 * 4) as usize;
+                let rgb = &pixels.data()[x..x + 3];
+                if rgb[0] > 180 && rgb[1] < 30 && rgb[2] < 30 {
+                    let _ = tx.send((pixels.width(), pixels.height()));
+                }
+                Ok(())
+            },
+            || Ok(()),
+            None,
+        )
+        .unwrap();
+        capturer.start().unwrap();
+        let mut seen = None;
+        for tick in 0..100 {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                let dc = GetDC(Some(hwnd));
+                let brush = CreateSolidBrush(COLORREF(200 + tick % 50));
+                FillRect(dc, &rect, brush);
+                let _ = DeleteObject(brush.into());
+                ReleaseDC(Some(hwnd), dc);
+            }
+            if let Ok(size) = rx.recv_timeout(Duration::from_millis(20)) {
+                seen = Some(size);
+                break;
+            }
+        }
+        capturer.stop().unwrap();
+        drop(capturer);
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        assert_eq!(
+            seen,
+            Some((rect.right as u32 & !1, rect.bottom as u32 & !1))
+        );
+    }
+
+    #[test]
     fn area_dpi_preserves_physical_edges_for_landscape_and_portrait() {
         use scap_targets::bounds::{LogicalBounds, LogicalPosition, LogicalSize};
         for (w, h) in [
@@ -2535,6 +2729,60 @@ mod area_source_tests {
     use super::*;
     use scap_targets::bounds::{PhysicalBounds, PhysicalSize};
     use std::time::SystemTime;
+
+    #[test]
+    fn window_recording_distinguishes_silence_from_missing_samples_across_segments() {
+        use crate::screen_capture::AppAudioStatus;
+        let monitor = AppAudioMonitor::default();
+        let mut status = monitor.subscribe();
+        monitor.observe(&[]);
+        monitor.observe(&[f32::NAN]);
+        assert_eq!(monitor.status(), AppAudioStatus::NoSamples);
+        monitor.observe(&[0.0, -0.0]);
+        assert_eq!(*status.borrow_and_update(), AppAudioStatus::Silent);
+        monitor.observe(&[0.0]);
+        assert!(!status.has_changed().unwrap());
+        let resumed = monitor.clone();
+        resumed.observe(&[0.0, -0.0001]);
+        assert_eq!(*status.borrow_and_update(), AppAudioStatus::Signal);
+        resumed.observe(&[0.0]);
+        assert!(!status.has_changed().unwrap());
+        assert_eq!(monitor.status(), AppAudioStatus::Signal);
+        assert_eq!(
+            AppAudioMonitor::default().status(),
+            AppAudioStatus::NoSamples
+        );
+    }
+
+    #[tokio::test]
+    async fn window_recording_never_widens_missing_app_audio_to_the_system() {
+        let engine = crate::capture_engine::CaptureEngine::Smooth;
+        let device = crate::capture_pipeline::create_d3d_device(engine).unwrap();
+        let config = ScreenCaptureConfig::<Direct3DCapture>::init(
+            Display::primary(),
+            None,
+            false,
+            60,
+            None,
+            SystemTime::now(),
+            true,
+            None,
+            device,
+            engine,
+        )
+        .await
+        .unwrap();
+        let (_, all) = config.to_sources().await.unwrap();
+        assert!(all.unwrap().app.is_none());
+        let mut app =
+            config.with_sound_of(Some("0".parse().unwrap()), Some(AppAudioMonitor::default()));
+        match app.to_sources().await {
+            Err(error) => assert!(error.to_string().contains("app audio"), "{error}"),
+            Ok(_) => panic!("A missing window must not start system-wide sound capture"),
+        }
+        app.system_audio = false;
+        assert!(app.to_sources().await.unwrap().1.is_none());
+    }
 
     #[tokio::test]
     async fn an_area_always_records_the_display_never_a_single_window_under_it() {

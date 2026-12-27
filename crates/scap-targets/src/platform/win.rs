@@ -13,10 +13,10 @@ use windows::{
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
-                BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap,
-                CreateCompatibleDC, CreateSolidBrush, DEVMODEW, DIB_RGB_COLORS,
-                DISPLAY_DEVICE_STATE_FLAGS, DISPLAY_DEVICEW, DeleteDC, DeleteObject,
-                ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
+                BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen,
+                CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DEVMODEW,
+                DIB_RGB_COLORS, DISPLAY_DEVICE_STATE_FLAGS, DISPLAY_DEVICEW, DeleteDC,
+                DeleteObject, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
                 EnumDisplaySettingsW, FillRect, GetDC, GetDIBits, GetMonitorInfoW, GetObjectA,
                 HBRUSH, HDC, HGDIOBJ, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
                 MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow, ReleaseDC, SelectObject,
@@ -534,7 +534,7 @@ impl WindowImpl {
 
     pub fn app_process_id(&self) -> Option<u32> {
         let frame = window_process_id(self.0)?;
-        if window_class(self.0).as_deref() != Some("ApplicationFrameWindow") {
+        if window_class(self.0)? != "ApplicationFrameWindow" {
             return Some(frame);
         }
         let mut child = None;
@@ -551,7 +551,7 @@ impl WindowImpl {
             }
             child = Some(next);
         }
-        Some(frame)
+        None
     }
 
     pub fn owner_name(&self) -> Option<String> {
@@ -1101,6 +1101,22 @@ impl WindowImpl {
                 height: (rect.bottom - rect.top) as f64 / scale_factor,
             })
         }
+    }
+
+    pub fn physical_client_bounds(&self) -> Option<PhysicalBounds> {
+        let mut rect = RECT::default();
+        let mut origin = POINT::default();
+        unsafe {
+            GetClientRect(self.0, &mut rect).ok()?;
+            ClientToScreen(self.0, &mut origin).ok().ok()?;
+        }
+        if self.is_minimized() || rect.right <= 0 || rect.bottom <= 0 {
+            return None;
+        }
+        Some(PhysicalBounds::new(
+            PhysicalPosition::new(f64::from(origin.x), f64::from(origin.y)),
+            PhysicalSize::new(f64::from(rect.right), f64::from(rect.bottom)),
+        ))
     }
 
     pub fn physical_bounds(&self) -> Option<PhysicalBounds> {

@@ -673,6 +673,7 @@ impl Capturer {
                     let crop_pool = crop_pool.clone();
                     let bridge = bridge.clone();
                     let pool_size = Mutex::new(start_size);
+                    let missing_region = AtomicBool::new(false);
                     let fitter = Mutex::new(None::<fit::Fitter>);
                     let out = crop_data
                         .map(|crop| (crop.right - crop.left, crop.bottom - crop.top))
@@ -738,25 +739,67 @@ impl Capturer {
                         } else {
                             let mut desc = D3D11_TEXTURE2D_DESC::default();
                             unsafe { texture.GetDesc(&mut desc) };
-                            let refit = settings.resized.as_ref().filter(|_| size != start_size);
-                            let crop = refit
-                                .map(|_| D3D11_BOX {
+                            let release_frame = || -> windows::core::Result<()> {
+                                drop(frame);
+                                let mut pool_size =
+                                    pool_size.lock().unwrap_or_else(PoisonError::into_inner);
+                                if settings.resized.is_some()
+                                    && size != *pool_size
+                                    && size.Width > 0
+                                    && size.Height > 0
+                                {
+                                    unsafe { d3d_device.GetDeviceRemovedReason() }?;
+                                    frame_pool.Recreate(
+                                        direct3d_device.get(),
+                                        settings.pixel_format.as_directx(),
+                                        frame_pool_size,
+                                        size,
+                                    )?;
+                                    *pool_size = size;
+                                }
+                                Ok(())
+                            };
+                            let content = (
+                                (size.Width.max(0) as u32).min(desc.Width),
+                                (size.Height.max(0) as u32).min(desc.Height),
+                            );
+                            let dynamic = settings.resized.as_ref()
+                                .filter(|r| r.client_only || size != start_size);
+                            let region = if let Some(resized) = dynamic {
+                                let Some(region) = resized.within(content) else {
+                                    if !missing_region.swap(true, Ordering::Relaxed) {
+                                        tracing::warn!("Skipping frames until the capture region fits the window");
+                                    }
+                                    release_frame()?;
+                                    return Ok(());
+                                };
+                                missing_region.store(false, Ordering::Relaxed);
+                                Some(region)
+                            } else {
+                                None
+                            };
+                            let refit = region.filter(|r| {
+                                (r.right - r.left, r.bottom - r.top) != out
+                            });
+                            let crop = if refit.is_some() {
+                                D3D11_BOX {
                                     left: 0,
                                     top: 0,
                                     right: out.0,
                                     bottom: out.1,
                                     front: 0,
                                     back: 1,
-                                })
-                                .or(crop_data)
-                                .unwrap_or(D3D11_BOX {
+                                }
+                            } else {
+                                region.or(crop_data).unwrap_or(D3D11_BOX {
                                     left: 0,
                                     top: 0,
-                                    right: (size.Width.max(0) as u32).min(desc.Width),
-                                    bottom: (size.Height.max(0) as u32).min(desc.Height),
+                                    right: content.0,
+                                    bottom: content.1,
                                     front: 0,
                                     back: 1,
-                                });
+                                })
+                            };
                             let mut cropped_texture =
                                 crop_pool.take(|| create_crop_texture(crop))?;
                             let mut own = D3D11_TEXTURE2D_DESC::default();
@@ -766,27 +809,20 @@ impl Capturer {
                             {
                                 cropped_texture = create_crop_texture(crop)?;
                             }
-                            if let Some(resized) = refit {
-                                let content = (
-                                    (size.Width.max(0) as u32).min(desc.Width),
-                                    (size.Height.max(0) as u32).min(desc.Height),
-                                );
-                                if content.0 > 0 && content.1 > 0 {
-                                    let region = resized.within(content);
-                                    let mut fitter =
-                                        fitter.lock().unwrap_or_else(PoisonError::into_inner);
-                                    if fitter.is_none() {
-                                        *fitter = Some(fit::Fitter::new(&d3d_device)?);
-                                    }
-                                    if let Some(fitter) = fitter.as_mut() {
-                                        fitter.draw(
-                                            &texture,
-                                            region,
-                                            &cropped_texture,
-                                            out,
-                                            &create_crop_texture,
-                                        )?;
-                                    }
+                            if let Some(region) = refit {
+                                let mut fitter =
+                                    fitter.lock().unwrap_or_else(PoisonError::into_inner);
+                                if fitter.is_none() {
+                                    *fitter = Some(fit::Fitter::new(&d3d_device)?);
+                                }
+                                if let Some(fitter) = fitter.as_mut() {
+                                    fitter.draw(
+                                        &texture,
+                                        region,
+                                        &cropped_texture,
+                                        out,
+                                        &create_crop_texture,
+                                    )?;
                                 }
                             } else {
                                 unsafe {
@@ -803,24 +839,7 @@ impl Capturer {
                                 }
                             }
 
-                            drop(frame);
-                            let mut pool_size =
-                                pool_size.lock().unwrap_or_else(PoisonError::into_inner);
-                            if settings.resized.is_some()
-                                && size != *pool_size
-                                && size.Width > 0
-                                && size.Height > 0
-                            {
-                                unsafe { d3d_device.GetDeviceRemovedReason() }?;
-                                frame_pool.Recreate(
-                                    direct3d_device.get(),
-                                    settings.pixel_format.as_directx(),
-                                    frame_pool_size,
-                                    size,
-                                )?;
-                                *pool_size = size;
-                            }
-                            drop(pool_size);
+                            release_frame()?;
                             let crop_pool = crop_pool.clone();
                             let returned = cropped_texture.clone();
                             Frame {

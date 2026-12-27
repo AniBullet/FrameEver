@@ -9,14 +9,30 @@ use crate::cursor::CursorPainter;
 type Region = dyn Fn() -> Option<D3D11_BOX> + Send + Sync;
 
 #[derive(Clone)]
-pub struct ResizedRegion(Arc<Region>);
+pub struct ResizedRegion {
+    region: Arc<Region>,
+    pub(crate) client_only: bool,
+}
 
 impl ResizedRegion {
     pub fn new(region: impl Fn() -> Option<D3D11_BOX> + Send + Sync + 'static) -> Self {
-        Self(Arc::new(region))
+        Self {
+            region: Arc::new(region),
+            client_only: false,
+        }
     }
 
-    pub(crate) fn within(&self, (width, height): (u32, u32)) -> D3D11_BOX {
+    pub fn client(region: impl Fn() -> Option<D3D11_BOX> + Send + Sync + 'static) -> Self {
+        Self {
+            region: Arc::new(region),
+            client_only: true,
+        }
+    }
+
+    pub(crate) fn within(&self, (width, height): (u32, u32)) -> Option<D3D11_BOX> {
+        if width == 0 || height == 0 {
+            return None;
+        }
         let whole = D3D11_BOX {
             left: 0,
             top: 0,
@@ -25,16 +41,20 @@ impl ResizedRegion {
             front: 0,
             back: 1,
         };
-        let region = (self.0)().unwrap_or(whole);
+        let fallback = (!self.client_only).then_some(whole);
+        let region = (self.region)().or(fallback)?;
+        if self.client_only && (region.right > width || region.bottom > height) {
+            return None;
+        }
         let region = D3D11_BOX {
             right: region.right.min(width),
             bottom: region.bottom.min(height),
             ..region
         };
         if region.left < region.right && region.top < region.bottom {
-            region
+            Some(region)
         } else {
-            whole
+            fallback
         }
     }
 }
@@ -173,6 +193,23 @@ mod tests {
     }
 
     #[test]
+    fn window_client_area_never_falls_back_to_the_whole_frame() {
+        let client = ResizedRegion::client(|| {
+            Some(D3D11_BOX {
+                left: 4,
+                top: 32,
+                right: 404,
+                bottom: 332,
+                front: 0,
+                back: 1,
+            })
+        });
+        assert!(client.within((400, 300)).is_none());
+        assert_eq!(client.within((408, 336)).unwrap().top, 32);
+        assert!(ResizedRegion::client(|| None).within((408, 336)).is_none());
+    }
+
+    #[test]
     fn the_region_after_a_resize_stays_inside_the_picture() {
         let part = ResizedRegion::new(|| {
             Some(D3D11_BOX {
@@ -184,13 +221,21 @@ mod tests {
                 back: 1,
             })
         });
-        let region = part.within((400, 300));
+        assert!(part.within((0, 300)).is_none());
+        assert!(part.within((400, 0)).is_none());
+        let region = part.within((400, 300)).unwrap();
         assert_eq!(
             (region.left, region.top, region.right, region.bottom),
             (8, 8, 400, 300)
         );
-        assert_eq!((part.within((8, 300)).left, part.within((8, 300)).right), (0, 8));
-        let whole = ResizedRegion::new(|| None).within((400, 300));
+        assert_eq!(
+            (
+                part.within((8, 300)).unwrap().left,
+                part.within((8, 300)).unwrap().right
+            ),
+            (0, 8)
+        );
+        let whole = ResizedRegion::new(|| None).within((400, 300)).unwrap();
         assert_eq!((whole.right, whole.bottom), (400, 300));
     }
 

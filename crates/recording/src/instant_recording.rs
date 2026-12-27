@@ -601,8 +601,8 @@ pub struct ActorBuilder {
     camera_feed: Option<Arc<crate::feeds::camera::CameraFeedLock>>,
     max_output_size: Option<u32>,
     max_fps: u32,
-    window_only: bool,
-    window_audio_only: bool,
+    window_capture: crate::WindowCapture,
+    app_audio: Option<crate::screen_capture::AppAudioMonitor>,
     click_highlight: bool,
     input_display: Option<InstantInputDisplay>,
     #[cfg(target_os = "macos")]
@@ -620,8 +620,8 @@ impl ActorBuilder {
             camera_feed: None,
             max_output_size: None,
             max_fps: crate::defaults::DEFAULT_INSTANT_MODE_FPS,
-            window_only: false,
-            window_audio_only: false,
+            window_capture: crate::WindowCapture::Screen,
+            app_audio: None,
             capture_engine: Default::default(),
             click_highlight: false,
             input_display: None,
@@ -651,13 +651,28 @@ impl ActorBuilder {
         self
     }
 
-    pub fn with_window_audio_only(mut self, window_audio_only: bool) -> Self {
-        self.window_audio_only = window_audio_only;
+    pub fn with_window_audio_only(self, enabled: bool) -> Self {
+        self.with_app_audio(enabled.then(crate::screen_capture::AppAudioMonitor::default))
+    }
+
+    pub fn with_app_audio(
+        mut self,
+        monitor: Option<crate::screen_capture::AppAudioMonitor>,
+    ) -> Self {
+        self.app_audio = monitor;
         self
     }
 
-    pub fn with_window_only(mut self, window_only: bool) -> Self {
-        self.window_only = window_only;
+    pub fn with_window_only(self, window_only: bool) -> Self {
+        self.with_window_capture(if window_only {
+            crate::WindowCapture::Window
+        } else {
+            crate::WindowCapture::Screen
+        })
+    }
+
+    pub fn with_window_capture(mut self, capture: crate::WindowCapture) -> Self {
+        self.window_capture = capture;
         self
     }
 
@@ -710,8 +725,8 @@ impl ActorBuilder {
             self.output_path,
             RecordingBaseInputs {
                 capture_target: self.capture_target,
-                window_only: self.window_only,
-                window_audio_only: self.window_audio_only,
+                window_capture: self.window_capture,
+                app_audio: self.app_audio,
                 capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
@@ -918,8 +933,9 @@ async fn build_instant_recording_actor(
             #[cfg(windows)]
             let d3d_device = crate::capture_pipeline::create_d3d_device(inputs.capture_engine)?;
 
-            let (display, crop_bounds) = target_to_display_and_crop(&inputs.capture_target)
-                .context("target_display_crop")?;
+            let (display, crop_bounds) =
+                target_to_display_and_crop(&inputs.capture_target, inputs.window_capture)
+                    .context("target_display_crop")?;
 
             #[cfg(windows)]
             let click_highlight = click_highlight
@@ -964,7 +980,7 @@ async fn build_instant_recording_actor(
                 #[cfg(any(windows, target_os = "macos"))]
                 instant_capture_window(
                     &inputs.capture_target,
-                    inputs.window_only,
+                    inputs.window_capture.isolated(),
                     inputs.camera_feed.is_some(),
                 ),
                 #[cfg(windows)]
@@ -982,10 +998,9 @@ async fn build_instant_recording_actor(
             .await
             .context("screen capture init")?;
             #[cfg(windows)]
-            let screen_source = screen_source.with_sound_of(crate::window_only_target(
-                &inputs.capture_target,
-                inputs.window_audio_only,
-            ));
+            let screen_source = screen_source
+                .with_client_area(inputs.window_capture == crate::WindowCapture::Client)
+                .with_sound_of(inputs.capture_target.window(), inputs.app_audio.clone());
 
             debug!("screen capture: {screen_source:#?}");
 

@@ -63,6 +63,22 @@ pub struct ProcessAudioCapture {
 }
 
 impl ProcessAudioCapture {
+    pub(super) fn monitored(
+        process_id: u32,
+        monitor: super::AppAudioMonitor,
+        mut on_audio: impl FnMut(&[f32], Timestamp) + Send + 'static,
+        on_error: impl FnOnce(windows::core::Error) + Send + 'static,
+    ) -> anyhow::Result<Self> {
+        Self::new(
+            process_id,
+            move |samples, at| {
+                monitor.observe(samples);
+                on_audio(samples, at);
+            },
+            on_error,
+        )
+    }
+
     pub fn new(
         process_id: u32,
         on_audio: impl FnMut(&[f32], Timestamp) + Send + 'static,
@@ -379,8 +395,10 @@ mod tests {
             .unwrap();
         let _other = tone(OTHER_HZ);
         let heard = Arc::new(Mutex::new(Vec::<(Timestamp, Instant, Vec<f32>)>::new()));
-        let capture = ProcessAudioCapture::new(
+        let monitor = crate::screen_capture::AppAudioMonitor::default();
+        let capture = ProcessAudioCapture::monitored(
             child.id(),
+            monitor.clone(),
             {
                 let heard = heard.clone();
                 move |samples, at| {
@@ -395,6 +413,7 @@ mod tests {
         .unwrap();
         capture.play();
         std::thread::sleep(Duration::from_millis(1000));
+        let initial_status = monitor.status();
         let silent_samples: usize = heard.lock().unwrap().iter().map(|p| p.2.len()).sum();
         std::thread::sleep(Duration::from_millis(2500));
         drop(capture);
@@ -424,5 +443,13 @@ mod tests {
         assert!(other < app / 50.0);
         assert!(late < 0.5);
         assert!(silent_samples > 48_000);
+        assert_eq!(
+            initial_status,
+            crate::screen_capture::AppAudioStatus::Silent
+        );
+        assert_eq!(
+            monitor.status(),
+            crate::screen_capture::AppAudioStatus::Signal
+        );
     }
 }

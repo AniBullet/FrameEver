@@ -2152,8 +2152,8 @@ pub struct ActorBuilder {
     quality: crate::StudioQuality,
     video_bitrate: Option<u32>,
     video_encoder: VideoEncoderChoice,
-    window_only: bool,
-    window_audio_only: bool,
+    window_capture: crate::WindowCapture,
+    app_audio: Option<crate::screen_capture::AppAudioMonitor>,
     #[cfg(target_os = "macos")]
     excluded_windows: Vec<scap_targets::WindowId>,
     start_gate: Option<RecordingStartGate>,
@@ -2177,8 +2177,8 @@ impl ActorBuilder {
             quality: crate::StudioQuality::Balanced,
             video_bitrate: None,
             video_encoder: VideoEncoderChoice::Automatic,
-            window_only: false,
-            window_audio_only: false,
+            window_capture: crate::WindowCapture::Screen,
+            app_audio: None,
             #[cfg(target_os = "macos")]
             excluded_windows: Vec::new(),
             start_gate: None,
@@ -2199,13 +2199,28 @@ impl ActorBuilder {
         self
     }
 
-    pub fn with_window_audio_only(mut self, window_audio_only: bool) -> Self {
-        self.window_audio_only = window_audio_only;
+    pub fn with_window_audio_only(self, enabled: bool) -> Self {
+        self.with_app_audio(enabled.then(crate::screen_capture::AppAudioMonitor::default))
+    }
+
+    pub fn with_app_audio(
+        mut self,
+        monitor: Option<crate::screen_capture::AppAudioMonitor>,
+    ) -> Self {
+        self.app_audio = monitor;
         self
     }
 
-    pub fn with_window_only(mut self, window_only: bool) -> Self {
-        self.window_only = window_only;
+    pub fn with_window_only(self, window_only: bool) -> Self {
+        self.with_window_capture(if window_only {
+            crate::WindowCapture::Window
+        } else {
+            crate::WindowCapture::Screen
+        })
+    }
+
+    pub fn with_window_capture(mut self, capture: crate::WindowCapture) -> Self {
+        self.window_capture = capture;
         self
     }
 
@@ -2298,8 +2313,8 @@ impl ActorBuilder {
             self.output_path,
             RecordingBaseInputs {
                 capture_target: self.capture_target,
-                window_only: self.window_only,
-                window_audio_only: self.window_audio_only,
+                window_capture: self.window_capture,
+                app_audio: self.app_audio,
                 capture_engine: self.capture_engine,
                 capture_system_audio: self.system_audio,
                 mic_feed: self.mic_feed,
@@ -3462,7 +3477,8 @@ async fn create_segment_pipeline(
         let d3d_device = d3d_device;
 
         let (display, crop) =
-            target_to_display_and_crop(&capture_target).context("target_display_crop")?;
+            target_to_display_and_crop(&capture_target, base_inputs.window_capture)
+                .context("target_display_crop")?;
         let max_capture_size = studio_max_capture_size(quality, camera_active);
 
         let screen_config = ScreenCaptureConfig::<ScreenCaptureMethod>::init(
@@ -3474,7 +3490,7 @@ async fn create_segment_pipeline(
             start_time.system_time(),
             base_inputs.capture_system_audio,
             #[cfg(any(windows, target_os = "macos"))]
-            crate::window_only_target(&capture_target, base_inputs.window_only),
+            crate::window_only_target(&capture_target, base_inputs.window_capture.isolated()),
             #[cfg(windows)]
             d3d_device,
             #[cfg(windows)]
@@ -3490,10 +3506,9 @@ async fn create_segment_pipeline(
         .await
         .context("screen capture init")?;
         #[cfg(windows)]
-        let screen_config = screen_config.with_sound_of(crate::window_only_target(
-            &capture_target,
-            base_inputs.window_audio_only,
-        ));
+        let screen_config = screen_config
+            .with_client_area(base_inputs.window_capture == crate::WindowCapture::Client)
+            .with_sound_of(capture_target.window(), base_inputs.app_audio.clone());
 
         let screen_info = screen_config.info();
         let output_size = calculate_gpu_compatible_size(
@@ -3692,8 +3707,10 @@ async fn create_segment_pipeline(
             let input_incremental_output = fragmented.then(|| input_output_path.clone());
 
             let cursor_display = cursor_display.ok_or(CreateSegmentPipelineError::NoDisplay)?;
-            let followed_window =
-                crate::window_only_target(&base_inputs.capture_target, base_inputs.window_only);
+            let followed_window = crate::window_only_target(
+                &base_inputs.capture_target,
+                base_inputs.window_capture.isolated(),
+            );
             #[cfg(target_os = "macos")]
             let followed_window =
                 followed_window.filter(|window| !base_inputs.excluded_windows.contains(window));
@@ -3703,6 +3720,8 @@ async fn create_segment_pipeline(
                     crop_bounds: cursor_crop_bounds,
                     display: cursor_display,
                     window: followed_window,
+                    #[cfg(windows)]
+                    client_area: base_inputs.window_capture == crate::WindowCapture::Client,
                     frame_size: screen_frame_size,
                 },
                 cursors_dir.to_path_buf(),
@@ -4182,8 +4201,8 @@ mod tests {
                     root.join("content/cursors"),
                     RecordingBaseInputs {
                         capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                        window_only: false,
-                        window_audio_only: false,
+                        window_capture: crate::WindowCapture::Screen,
+                        app_audio: None,
                         capture_engine: Default::default(),
                         capture_system_audio: false,
                         mic_feed: None,
@@ -4299,8 +4318,8 @@ mod tests {
             path.join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: target.clone(),
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -4510,8 +4529,8 @@ mod tests {
             path.join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: target.clone(),
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5008,8 +5027,8 @@ mod tests {
             temp.path().join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5061,8 +5080,8 @@ mod tests {
             path.join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: target.clone(),
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5178,8 +5197,8 @@ mod tests {
             dir.path().join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5219,8 +5238,8 @@ mod tests {
             dir.path().join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -5305,8 +5324,8 @@ mod tests {
                 path.join("content/cursors"),
                 RecordingBaseInputs {
                     capture_target: target.clone(),
-                    window_only: false,
-                    window_audio_only: false,
+                    window_capture: crate::WindowCapture::Screen,
+                    app_audio: None,
                     capture_engine: Default::default(),
                     capture_system_audio: false,
                     mic_feed: None,
@@ -7433,8 +7452,8 @@ mod tests {
             recording_dir.join("content/cursors"),
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
@@ -7679,8 +7698,8 @@ mod windows_cancel_tests {
             PathBuf::new(),
             RecordingBaseInputs {
                 capture_target: screen_capture::ScreenCaptureTarget::CameraOnly,
-                window_only: false,
-                window_audio_only: false,
+                window_capture: crate::WindowCapture::Screen,
+                app_audio: None,
                 capture_engine: Default::default(),
                 capture_system_audio: false,
                 mic_feed: None,
