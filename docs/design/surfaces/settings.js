@@ -40,7 +40,7 @@ const v = {
 	inputPos: { x: 0, y: 1 },
 	windowStyle: "region",
 	focusCenter: false,
-	windowAudio: true,
+	windowAudio: false,
 	isolation: "balanced",
 	afterShot: "edit",
 	afterStudio: "edit",

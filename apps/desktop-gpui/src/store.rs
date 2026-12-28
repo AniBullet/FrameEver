@@ -1788,7 +1788,11 @@ impl GeneralSettings {
             post_screenshot_behaviour: enum_at(general, "postScreenshotBehaviour"),
             window_capture_style: enum_at(general, "windowCaptureStyle"),
             focus_center: bool_at(general, "focusCenter", false),
-            window_audio_only: bool_at(general, "windowAudioOnly", true),
+            window_audio_only: bool_at(
+                general,
+                "windowAudioOnly",
+                frameever_utils::storage::DEFAULT_WINDOW_AUDIO_ONLY,
+            ),
             post_deletion_behaviour: enum_at(general, "postDeletionBehaviour"),
             keep_main_hidden_after_editor: bool_at(general, "keepMainHiddenAfterEditor", false),
             keep_main_hidden_on_cancel: bool_at(general, "keepMainHiddenOnCancel", false),

@@ -187,6 +187,7 @@ pub fn settings_file() -> PathBuf {
 pub const RECORD_INPUT_KEY: &str = "captureKeyboardEvents";
 const CLASSIC_CAPTURE_KEY: &str = "classicCapture";
 pub const WINDOW_AUDIO_ONLY_KEY: &str = "windowAudioOnly";
+pub const DEFAULT_WINDOW_AUDIO_ONLY: bool = false;
 
 pub fn records_input(settings_file: &Path) -> bool {
     general_switch(settings_file, RECORD_INPUT_KEY).unwrap_or(true)
@@ -197,7 +198,7 @@ pub fn classic_capture(settings_file: &Path) -> bool {
 }
 
 pub fn window_audio_only(settings_file: &Path) -> bool {
-    general_switch(settings_file, WINDOW_AUDIO_ONLY_KEY).unwrap_or(true)
+    general_switch(settings_file, WINDOW_AUDIO_ONLY_KEY).unwrap_or(DEFAULT_WINDOW_AUDIO_ONLY)
 }
 
 pub fn change_settings<T>(

@@ -2724,7 +2724,15 @@ mod tests {
         let settings = folder.path().join("settings.json");
         let params = parsed(&["--window", "7", "--system-audio"]).unwrap();
         assert_eq!(params.window_style, WindowStyle::Window);
+        assert!(!params.records_app_sound(&settings));
+        std::fs::write(
+            &settings,
+            r#"{"general_settings":{"windowAudioOnly":true}}"#,
+        )
+        .unwrap();
         assert!(params.records_app_sound(&settings));
+        let all = parsed(&["--window", "7", "--system-audio", "--window-audio", "all"]).unwrap();
+        assert!(!all.records_app_sound(&settings));
         std::fs::write(
             &settings,
             r#"{"general_settings":{"windowAudioOnly":false}}"#,
@@ -2746,7 +2754,7 @@ mod tests {
         flags.extend(args.split_whitespace());
         let params = forwarded(&parsed(&flags).unwrap());
         assert_eq!(params.window_style, WindowStyle::Client);
-        assert_eq!(params.window_audio, Some(WindowAudio::App));
+        assert_eq!(params.window_audio, None);
         assert!(params.system_audio);
         assert!(params.mic.is_none() && params.camera.is_none());
         assert_eq!(params.fps, Some(60));

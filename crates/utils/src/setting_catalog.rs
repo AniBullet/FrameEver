@@ -99,8 +99,8 @@ pub const SETTINGS: &[Setting] = &[
         "What the app records for a window: its place on the screen, or focusedWindow for the window alone",
     ),
     general(
-        "windowAudioOnly",
-        Kind::Switch(true),
+        crate::storage::WINDOW_AUDIO_ONLY_KEY,
+        Kind::Switch(crate::storage::DEFAULT_WINDOW_AUDIO_ONLY),
         "When a window is recorded, take only the sound of its program",
     ),
     general(
@@ -518,14 +518,14 @@ mod tests {
         }
         assert_eq!(store, before);
 
-        named("windowAudioOnly")
-            .change(&mut store, "false")
-            .unwrap();
-        assert_eq!(store["general_settings"]["windowAudioOnly"], false);
+        assert_eq!(named("windowAudioOnly").value(&store), false);
+        named("windowAudioOnly").change(&mut store, "true").unwrap();
+        assert_eq!(store["general_settings"]["windowAudioOnly"], true);
         assert_eq!(store["general_settings"]["theme"], "dark");
         assert_eq!(store["general_settings"]["agentContentProtection"], true);
         assert_eq!(store["presets"], before["presets"]);
         named("windowAudioOnly").reset(&mut store);
+        assert_eq!(named("windowAudioOnly").value(&store), false);
         assert_eq!(store, before);
     }
 

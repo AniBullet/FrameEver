@@ -153,12 +153,12 @@ mod tests {
         store::set_test_tauri_store_path(Some(directory.path().join("store")));
         let saved = || GeneralSettings::load().window_audio_only;
         let first = saved();
-        let written = save(false);
-        let all = saved();
-        let written_again = save(true);
+        let written = save(true);
         let app_only = saved();
+        let written_again = save(false);
+        let all = saved();
         store::set_test_tauri_store_path(None);
-        assert!(first && written && !all && written_again && app_only);
+        assert!(!first && written && app_only && written_again && !all);
     }
 
     #[test]

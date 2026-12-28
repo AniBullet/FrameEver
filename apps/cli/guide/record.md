@@ -6,11 +6,12 @@ and keep the returned `recordingId`. Without `--detach`, pass `--duration <secon
 
 ## Windows gameplay
 
-To capture up to 60 fps without a system title bar and with only the game's audio, use the game's
-window ID, even when it runs from an editor.
+Use the game's own window ID. This example records up to 60 fps without the system title bar.
+Include `--system-audio` when sound is wanted. It captures all system sounds by default.
+Add `--window-audio app` if the user wants only game audio.
 
 ```sh
-frameever record start --window <id> --window-style client --system-audio --window-audio app --fps 60 --detach --json
+frameever record start --window <id> --window-style client --system-audio --fps 60 --detach --json
 ```
 
 This starts Studio without the microphone or camera. Check the session while the game is playing.
@@ -40,7 +41,7 @@ Add `--camera`, `--mic` and `--system-audio` to a screen or window as needed. Wh
 
 - `--window` records that window alone. It can stay behind other windows and without focus. With `--mode instant` and `--camera` together it records the window's place on the screen, with whatever covers it: use Studio then.
 - On Windows, `--window-style client` keeps the window isolated and removes its system frame. Title bars drawn by the app stay. With a camera, use Studio for this style.
-- On Windows, use `--system-audio --window-audio app` for the program and its child processes. Without `--window-audio`, FrameEver follows the app setting. If a game stops sending audio in the background, app capture cannot recover it. If isolation is unavailable, app capture fails. Only use `--window-audio all` when the user wants all system sound.
+- On Windows, `--system-audio` follows the saved sound setting. By default it includes other apps and notifications. Use `--window-audio app` only when the user wants just the program and its child processes. If a game stops sending audio in the background, app capture cannot recover it. If isolation is unavailable, app capture fails. Only use `--window-audio all` when the user wants all system sound.
 - A minimized window draws nothing. It is opened again behind the others when recording starts. If `frameever record status --json` shows `windowMinimized` later, the picture stands still: tell the user.
 - Some programs slow down without focus. In Unreal Editor, turn off Editor Preferences > Use Less CPU when in Background.
 - A window resized while recording is fitted into the starting size with black bars.
